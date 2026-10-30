@@ -88,7 +88,11 @@ impl TorrentSnapshot {
     /// Returning a percentage here would require dividing by zero before the
     /// user selects a file, so callers get an explicit "unknown" instead.
     pub fn progress(&self) -> Option<f64> {
-        (self.wanted_bytes > 0).then(|| self.wanted_done_bytes as f64 / self.wanted_bytes as f64)
+        (self.wanted_bytes > 0).then(|| {
+            // The wanted size may shrink after the fact (a selection change),
+            // so a ratio above one is clamped instead of shown as 102 %.
+            (self.wanted_done_bytes as f64 / self.wanted_bytes as f64).min(1.0)
+        })
     }
 }
 
@@ -175,5 +179,11 @@ mod tests {
         assert_eq!(snapshot(4_194_304, 0).progress(), Some(0.0));
         assert_eq!(snapshot(4_194_304, 2_097_152).progress(), Some(0.5));
         assert_eq!(snapshot(4_194_304, 4_194_304).progress(), Some(1.0));
+    }
+
+    #[test]
+    fn progress_never_exceeds_one() {
+        // A selection change can leave more bytes done than wanted.
+        assert_eq!(snapshot(1_000, 4_000).progress(), Some(1.0));
     }
 }

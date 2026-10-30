@@ -42,6 +42,9 @@ pub struct Settings {
 struct LoadedSettings {
     settings: Settings,
     warnings: Vec<String>,
+    /// False when the file existed but could not be parsed; such a file must
+    /// not be rewritten over the preserved copy.
+    parsed: bool,
 }
 
 impl Settings {
@@ -57,12 +60,14 @@ impl Settings {
             return LoadedSettings {
                 settings,
                 warnings: Vec::new(),
+                parsed: true,
             };
         };
         match serde_json::from_slice::<Settings>(&contents) {
             Ok(settings) => LoadedSettings {
                 settings,
                 warnings: Vec::new(),
+                parsed: true,
             },
             Err(error) => {
                 let backup = path.with_extension(format!("json.broken-{}", now_millis()));
@@ -78,6 +83,7 @@ impl Settings {
                 LoadedSettings {
                     settings,
                     warnings: vec![warning],
+                    parsed: false,
                 }
             }
         }
@@ -105,6 +111,19 @@ impl Settings {
         fs::rename(&tmp, path).map_err(|error| EngineError::Storage {
             message: format!("could not replace {}: {error}", path.display()),
         })
+    }
+
+    /// Rewrites the file when it is not already in the current shape, which is
+    /// how an older `settings.json` migrates its keys on the next start.
+    fn save_if_changed(&self, path: &Path) -> Result<bool, EngineError> {
+        let encoded = serde_json::to_vec_pretty(self).map_err(|error| EngineError::Storage {
+            message: format!("could not encode the settings: {error}"),
+        })?;
+        if fs::read(path).is_ok_and(|current| current == encoded) {
+            return Ok(false);
+        }
+        self.save(path)?;
+        Ok(true)
     }
 }
 
@@ -146,15 +165,20 @@ fn current_download_dir(state: &AppState) -> PathBuf {
     )
 }
 
-#[tauri::command]
-async fn snapshot(state: tauri::State<'_, AppState>) -> Result<SnapshotDto, IpcError> {
+/// The command body. Kept separate from the `#[tauri::command]` wrapper so it
+/// can be tested without a window.
+async fn snapshot_of(state: &AppState) -> Result<SnapshotDto, IpcError> {
     let snapshot = state.engine.snapshot().await.map_err(IpcError::from)?;
     Ok(SnapshotDto::from(snapshot))
 }
 
 #[tauri::command]
-async fn add(
-    state: tauri::State<'_, AppState>,
+async fn snapshot(state: tauri::State<'_, AppState>) -> Result<SnapshotDto, IpcError> {
+    snapshot_of(state.inner()).await
+}
+
+async fn add_to(
+    state: &AppState,
     magnet: Option<String>,
     torrent_path: Option<String>,
     save_path: Option<String>,
@@ -177,7 +201,7 @@ async fn add(
     };
     let save_path = save_path
         .map(PathBuf::from)
-        .unwrap_or_else(|| current_download_dir(&state));
+        .unwrap_or_else(|| current_download_dir(state));
     fs::create_dir_all(&save_path).map_err(|error| {
         IpcError::new(
             "storage",
@@ -190,6 +214,16 @@ async fn add(
         .await
         .map_err(IpcError::from)?;
     Ok(AddOutcomeDto::from(outcome))
+}
+
+#[tauri::command]
+async fn add(
+    state: tauri::State<'_, AppState>,
+    magnet: Option<String>,
+    torrent_path: Option<String>,
+    save_path: Option<String>,
+) -> Result<AddOutcomeDto, IpcError> {
+    add_to(state.inner(), magnet, torrent_path, save_path).await
 }
 
 #[tauri::command]
@@ -288,8 +322,7 @@ fn settings(state: tauri::State<'_, AppState>) -> Result<Settings, IpcError> {
     Ok(settings.clone())
 }
 
-#[tauri::command]
-fn set_download_dir(state: tauri::State<'_, AppState>, path: String) -> Result<Settings, IpcError> {
+fn set_download_dir_of(state: &AppState, path: String) -> Result<Settings, IpcError> {
     let path = PathBuf::from(path.trim());
     if path.as_os_str().is_empty() {
         return Err(IpcError::new(
@@ -315,10 +348,19 @@ fn set_download_dir(state: tauri::State<'_, AppState>, path: String) -> Result<S
 }
 
 #[tauri::command]
-fn diagnostics(state: tauri::State<'_, AppState>) -> Diagnostics {
+fn set_download_dir(state: tauri::State<'_, AppState>, path: String) -> Result<Settings, IpcError> {
+    set_download_dir_of(state.inner(), path)
+}
+
+fn diagnostics_of(state: &AppState) -> Diagnostics {
     Diagnostics {
         warnings: state.startup.clone(),
     }
+}
+
+#[tauri::command]
+fn diagnostics(state: tauri::State<'_, AppState>) -> Diagnostics {
+    diagnostics_of(state.inner())
 }
 
 #[tauri::command]
@@ -392,11 +434,16 @@ pub fn run() {
                 }
             }
             // Write the defaults once, so the file the user may edit exists
-            // before the first setting changes.
-            if !settings_path.exists()
-                && let Err(error) = settings.save(&settings_path)
+            // before the first setting changes; migrate older keys when the
+            // file was readable.
+            if !settings_path.exists() {
+                if let Err(error) = settings.save(&settings_path) {
+                    warnings.push(format!("could not write the default settings: {error}"));
+                }
+            } else if loaded.parsed
+                && let Err(error) = settings.save_if_changed(&settings_path)
             {
-                warnings.push(format!("could not write the default settings: {error}"));
+                warnings.push(format!("could not migrate settings.json: {error}"));
             }
 
             let state_dir = app_dir.join("engine");
@@ -477,4 +524,161 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "anova-shell-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    /// The commands are tested through the same bodies the window invokes,
+    /// with a real loopback session behind them. The Tauri mock runtime cannot
+    /// start in this environment, so the IPC plumbing itself stays covered by
+    /// the serialization tests in `ipc`.
+    fn test_state(dir: &Path) -> AppState {
+        let download = dir.join("download");
+        fs::create_dir_all(&download).expect("download dir");
+        let limits = SessionLimits::unlimited();
+        let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("session");
+        let engine = tauri::async_runtime::block_on(EngineService::open(
+            backend,
+            dir.join("engine"),
+            limits,
+        ))
+        .expect("engine");
+        AppState {
+            engine: Arc::new(engine),
+            settings_path: dir.join("settings.json"),
+            settings: Mutex::new(Settings {
+                limits,
+                download_dir: download.to_string_lossy().into_owned(),
+            }),
+            startup: vec!["test warning".to_owned()],
+        }
+    }
+
+    fn stop(state: &AppState, dir: &Path) {
+        tauri::async_runtime::block_on(state.engine.shutdown()).expect("shutdown");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn snapshot_and_diagnostics_come_from_the_command_bodies() {
+        let dir = test_dir("commands-snapshot");
+        let state = test_state(&dir);
+
+        let snapshot = tauri::async_runtime::block_on(snapshot_of(&state)).expect("snapshot");
+        assert!(snapshot.tasks.is_empty());
+        assert_eq!(snapshot.limits.download_bps, 0);
+        assert_eq!(snapshot.sequence, 0);
+
+        let diagnostics = diagnostics_of(&state);
+        assert_eq!(diagnostics.warnings, vec!["test warning".to_owned()]);
+
+        stop(&state, &dir);
+    }
+
+    #[test]
+    fn add_rejects_ambiguous_input_with_a_stable_code() {
+        let dir = test_dir("commands-add");
+        let state = test_state(&dir);
+
+        let error = tauri::async_runtime::block_on(add_to(
+            &state,
+            Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned()),
+            Some(r"C:\example.torrent".to_owned()),
+            None,
+        ))
+        .expect_err("both inputs must be rejected");
+        assert_eq!(error.code, "invalid_input");
+        assert!(
+            error.message.contains("either"),
+            "unexpected message: {}",
+            error.message
+        );
+
+        stop(&state, &dir);
+    }
+
+    #[test]
+    fn set_download_dir_persists_camel_case_settings() {
+        let dir = test_dir("commands-download-dir");
+        let state = test_state(&dir);
+
+        let empty = set_download_dir_of(&state, "   ".to_owned())
+            .expect_err("an empty folder must be rejected");
+        assert_eq!(empty.code, "invalid_input");
+
+        let target = dir.join("new-download");
+        let saved = set_download_dir_of(&state, target.to_string_lossy().into_owned())
+            .expect("set download dir");
+        assert_eq!(saved.download_dir, target.to_string_lossy());
+
+        let raw = fs::read_to_string(dir.join("settings.json")).expect("settings file");
+        assert!(
+            raw.contains("\"downloadDir\""),
+            "missing downloadDir: {raw}"
+        );
+        assert!(
+            raw.contains("\"downloadBytesPerSec\""),
+            "limits must be camelCase: {raw}"
+        );
+        assert!(
+            !raw.contains("download_bytes_per_sec"),
+            "old keys must not be written: {raw}"
+        );
+
+        stop(&state, &dir);
+    }
+
+    #[test]
+    fn an_old_settings_file_migrates_without_losing_limits() {
+        let dir = test_dir("settings-migration");
+        let path = dir.join("settings.json");
+        let old = serde_json::json!({
+            "limits": {
+                "download_bytes_per_sec": 262_144,
+                "upload_bytes_per_sec": 1_024,
+            },
+            "downloadDir": dir.join("downloads").to_string_lossy(),
+        });
+        fs::write(&path, serde_json::to_vec_pretty(&old).expect("json")).expect("write old");
+
+        let loaded = Settings::load(&path, &dir);
+        assert!(loaded.parsed, "an old file must still parse");
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.settings.limits.download_bytes_per_sec(), 262_144);
+
+        assert!(
+            loaded.settings.save_if_changed(&path).expect("migrate"),
+            "an old file must be rewritten"
+        );
+        let raw = fs::read_to_string(&path).expect("migrated file");
+        assert!(raw.contains("\"downloadBytesPerSec\""), "{raw}");
+        assert!(!raw.contains("download_bytes_per_sec"), "{raw}");
+
+        let reloaded = Settings::load(&path, &dir);
+        assert_eq!(reloaded.settings.limits, loaded.settings.limits);
+        assert!(
+            !loaded
+                .settings
+                .save_if_changed(&path)
+                .expect("second write"),
+            "an unchanged file must not be rewritten"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

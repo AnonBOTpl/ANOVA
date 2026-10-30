@@ -17,16 +17,21 @@ use crate::EngineError;
 pub const MAX_LIMIT_BPS: i64 = i32::MAX as i64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "SessionLimitsWire")]
+#[serde(try_from = "SessionLimitsWire", rename_all = "camelCase")]
 pub struct SessionLimits {
     download_bytes_per_sec: u32,
     upload_bytes_per_sec: u32,
 }
 
-/// Deserialization form; validated by the `TryFrom` below.
+/// Deserialization form; validated by the `TryFrom` below. The snake_case
+/// aliases keep a `settings.json` written by an earlier build readable, so the
+/// key migration never turns a configured limit into "unlimited".
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SessionLimitsWire {
+    #[serde(alias = "download_bytes_per_sec")]
     download_bytes_per_sec: u32,
+    #[serde(alias = "upload_bytes_per_sec")]
     upload_bytes_per_sec: u32,
 }
 
@@ -152,6 +157,24 @@ mod tests {
         assert_eq!(limits.upload_bytes_per_sec(), 0);
         assert_eq!(limits.download_bps_i32(), i32::MAX);
         assert_eq!(limits.upload_bps_i32(), 0);
+    }
+
+    #[test]
+    fn serialized_limits_are_camel_case_and_old_keys_still_load() {
+        let limits = SessionLimits::new(262_144, 1_024).expect("valid limits");
+        let json = serde_json::to_value(limits).expect("serialize");
+        assert_eq!(json["downloadBytesPerSec"], 262_144);
+        assert_eq!(json["uploadBytesPerSec"], 1_024);
+        assert!(
+            json.get("download_bytes_per_sec").is_none(),
+            "old keys must not be written: {json}"
+        );
+
+        let old = r#"{"download_bytes_per_sec":262144,"upload_bytes_per_sec":1024}"#;
+        assert_eq!(
+            serde_json::from_str::<SessionLimits>(old).expect("old settings still load"),
+            limits
+        );
     }
 
     #[test]
