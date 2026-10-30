@@ -1,0 +1,103 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [ValidateSet('fetch', 'build', 'test', 'headless', 'all')]
+    [string]$Mode
+)
+$AppRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = Split-Path -Parent $AppRoot
+$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding } catch {}
+$deps = Join-Path $ProjectRoot 'poc\libtorrent\deps'
+$vcpkg = Join-Path $deps 'vcpkg'
+$prefix = Join-Path $vcpkg 'installed\x64-windows-static-md'
+$libclang = Join-Path $deps 'libclang-18.1.1\libclang-18.1.1.data\platlib\clang\native'
+$tmp = Join-Path $deps 'tmp'
+$cmakeDir = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+$ninjaDir = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
+$toolchain = Join-Path $ProjectRoot 'poc\libtorrent\scripts\msvc-static-md.cmake'
+$coreCrate = Join-Path $AppRoot 'crates\anon-engine-core'
+$adapterCrate = Join-Path $AppRoot 'crates\anon-engine-libtorrent'
+foreach ($required in @($coreCrate, $adapterCrate, $deps, $prefix, $libclang, $tmp, $cmakeDir, $ninjaDir)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Container)) { throw ('Required directory missing: {0}' -f $required) }
+}
+if (-not (Test-Path -LiteralPath $toolchain -PathType Leaf)) { throw ('Required toolchain file missing: {0}' -f $toolchain) }
+if (-not (Test-Path -LiteralPath (Join-Path $libclang 'libclang.dll') -PathType Leaf)) { throw 'libclang.dll is missing.' }
+foreach ($rel in @('include\openssl\ssl.h', 'lib\libssl.lib', 'lib\libcrypto.lib', 'include\libtorrent\version.hpp')) {
+    $requiredFile = Join-Path $prefix $rel
+    if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) { throw ('Required local dependency missing: {0}' -f $requiredFile) }
+}
+$cargo = (Get-Command cargo.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$rustc = (Get-Command rustc.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+# Same process-local environment as the PoC, except for the target directory:
+# app artifacts stay in app\target and never mix with the PoC build.
+$env:CARGO_HOME = Join-Path $deps 'cargo-home'
+$env:CARGO_TARGET_DIR = Join-Path $AppRoot 'target'
+$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'
+$env:RUSTFLAGS = '-C target-feature=-crt-static'
+$env:VCPKG_ROOT = $vcpkg
+$env:VCPKG_TARGET_TRIPLET = 'x64-windows-static-md'
+$env:CMAKE_TOOLCHAIN_FILE = $toolchain
+$env:CMAKE_GENERATOR = 'Ninja'
+$env:CTORRENT_LIBTORRENT_PREFIX = $prefix
+$env:OPENSSL_ROOT_DIR = $prefix
+$env:LIBCLANG_PATH = $libclang
+$env:TEMP = $tmp
+$env:TMP = $tmp
+$env:PATH = $cmakeDir + ';' + $ninjaDir + ';' + $env:PATH
+$env:GIT_TERMINAL_PROMPT = '0'
+foreach ($d in @($env:CARGO_HOME, $env:CARGO_TARGET_DIR)) {
+    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d | Out-Null }
+}
+if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw 'The MSVC developer environment is not targeting x64.' }
+Write-Output ('MODE: {0}' -f $Mode)
+Write-Output ('APP_ROOT: {0}' -f $AppRoot)
+foreach ($name in @('CARGO_HOME', 'CARGO_TARGET_DIR', 'RUSTUP_TOOLCHAIN', 'RUSTFLAGS', 'VCPKG_ROOT', 'VCPKG_TARGET_TRIPLET', 'CMAKE_TOOLCHAIN_FILE', 'CMAKE_GENERATOR', 'CTORRENT_LIBTORRENT_PREFIX', 'OPENSSL_ROOT_DIR', 'LIBCLANG_PATH', 'TEMP', 'VSCMD_ARG_TGT_ARCH')) {
+    Write-Output ('{0}: {1}' -f $name, [Environment]::GetEnvironmentVariable($name, 'Process'))
+}
+Write-Output 'COMMAND: rustc --version'
+& $rustc --version
+if ($LASTEXITCODE -ne 0) { throw ('rustc --version failed, exit {0}' -f $LASTEXITCODE) }
+Write-Output 'COMMAND: cargo --version'
+& $cargo --version
+if ($LASTEXITCODE -ne 0) { throw ('cargo --version failed, exit {0}' -f $LASTEXITCODE) }
+
+function Invoke-Fetch {
+    Write-Output 'COMMAND: cargo fetch'
+    & $cargo fetch
+    if ($LASTEXITCODE -ne 0) { throw ('cargo fetch failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'FETCH_RESULT: SUCCESS'
+}
+function Invoke-Build {
+    Write-Output 'COMMAND: cargo build --workspace --locked --offline'
+    & $cargo build --workspace --locked --offline
+    if ($LASTEXITCODE -ne 0) { throw ('cargo build failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'BUILD_RESULT: SUCCESS'
+}
+function Invoke-Test {
+    Write-Output 'COMMAND: cargo test -p anon-engine-core --locked --offline'
+    & $cargo test -p anon-engine-core --locked --offline
+    if ($LASTEXITCODE -ne 0) { throw ('cargo test failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'UNIT_TEST_RESULT: SUCCESS'
+}
+function Invoke-Headless {
+    $testFile = Join-Path $adapterCrate 'tests\headless.rs'
+    if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) {
+        throw 'The headless integration test does not exist yet; it arrives in step 6 of stage 2.'
+    }
+    Write-Output 'COMMAND: cargo test -p anon-engine-libtorrent --test headless --locked --offline -- --nocapture'
+    & $cargo test -p anon-engine-libtorrent --test headless --locked --offline -- --nocapture
+    if ($LASTEXITCODE -ne 0) { throw ('headless test failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'HEADLESS_TEST_RESULT: SUCCESS'
+}
+
+Push-Location $AppRoot
+try {
+    switch ($Mode) {
+        'fetch' { Invoke-Fetch }
+        'build' { Invoke-Build }
+        'test' { Invoke-Test }
+        'headless' { Invoke-Headless }
+        'all' { Invoke-Build; Invoke-Test; Invoke-Headless }
+    }
+} finally { Pop-Location }
+Write-Output ('ENGINE_RESULT: SUCCESS mode={0}' -f $Mode)

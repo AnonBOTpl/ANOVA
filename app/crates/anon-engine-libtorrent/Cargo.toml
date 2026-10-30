@@ -1,0 +1,8 @@
+[package]
+name = "anon-engine-libtorrent"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "libtorrent-backed adapter for the ANON Torrent engine"
+
+[dependencies]
