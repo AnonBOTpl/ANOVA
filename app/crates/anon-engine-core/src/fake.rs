@@ -7,8 +7,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::Notify;
+use tokio::sync::mpsc::UnboundedSender;
 
-use crate::backend::{Backend, BackendAddRequest, BackendStatus};
+use crate::backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 use crate::{AddInput, EngineError, EngineFuture, FileEntry, SessionLimits, TaskId, TorrentKey};
 
 #[derive(Clone)]
@@ -31,6 +32,7 @@ pub(crate) struct FakeBackend {
     limits: Mutex<SessionLimits>,
     selection: Mutex<Vec<u32>>,
     remove_flags: Mutex<Vec<bool>>,
+    sink: Mutex<Option<UnboundedSender<BackendEvent>>>,
     shutdown: AtomicBool,
 }
 
@@ -45,6 +47,7 @@ impl FakeBackend {
             limits: Mutex::new(SessionLimits::unlimited()),
             selection: Mutex::new(Vec::new()),
             remove_flags: Mutex::new(Vec::new()),
+            sink: Mutex::new(None),
             shutdown: AtomicBool::new(false),
         }
     }
@@ -90,12 +93,25 @@ impl FakeBackend {
             .count()
     }
 
+    /// Pretends the engine raised a notification.
+    pub(crate) fn emit(&self, event: BackendEvent) {
+        let sink = self.sink.lock().expect("fake lock");
+        if let Some(sink) = sink.as_ref() {
+            let _ = sink.send(event);
+        }
+    }
+
     fn record(&self, name: &'static str) {
         self.calls.lock().expect("fake lock").push(name);
     }
 }
 
 impl Backend for FakeBackend {
+    fn set_event_sink(&self, sink: UnboundedSender<BackendEvent>) {
+        self.record("set_event_sink");
+        *self.sink.lock().expect("fake lock") = Some(sink);
+    }
+
     fn identify(&self, _input: &AddInput) -> Result<TorrentKey, EngineError> {
         Ok(self.key)
     }

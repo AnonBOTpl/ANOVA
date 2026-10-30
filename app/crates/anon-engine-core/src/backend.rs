@@ -5,6 +5,8 @@
 //! happens behind this trait, but the result is a [`TorrentKey`], never an
 //! engine handle.
 
+use tokio::sync::mpsc::UnboundedSender;
+
 use crate::store::TorrentSource;
 use crate::{
     AddInput, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits, TaskId, TorrentKey,
@@ -28,7 +30,27 @@ pub struct BackendStatus {
     pub total_bytes: u64,
 }
 
+/// Asynchronous notifications raised by the engine itself.
+///
+/// The adapter translates alerts into these before they leave the session
+/// thread, so the service never touches a libtorrent type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BackendEvent {
+    /// Metadata arrived; `files` is the list the engine now knows.
+    MetadataReceived {
+        task_id: TaskId,
+        files: Vec<FileEntry>,
+    },
+    /// The engine reported an error for a torrent.
+    TorrentError { task_id: TaskId, message: String },
+}
+
 pub trait Backend: Send + Sync + 'static {
+    /// Installs the sink for [`BackendEvent`]s. The service calls this once,
+    /// before issuing commands.
+    fn set_event_sink(&self, sink: UnboundedSender<BackendEvent>);
+
     /// Parses the input just enough to learn the torrent identity. Nothing is
     /// added yet, so a rejected input leaves no trace.
     fn identify(&self, input: &AddInput) -> Result<TorrentKey, EngineError>;

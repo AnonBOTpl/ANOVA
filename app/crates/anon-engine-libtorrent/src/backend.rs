@@ -3,25 +3,43 @@
 //! Every call sends a command and awaits a reply. `Backend::status` is
 //! asynchronous because the answer lives on the session thread; nothing here
 //! blocks on libtorrent.
+//!
+//! The backend is cheap to clone so a caller can keep a probe (for the listen
+//! port or a diagnostic peer connection) while the engine service owns
+//! another handle. The session thread stops when the last clone is dropped.
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anon_engine_core::{
-    AddInput, Backend, BackendAddRequest, BackendStatus, EngineError, EngineFuture, FileEntry,
-    SessionLimits, TaskId, TorrentKey,
+    AddInput, Backend, BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineFuture,
+    FileEntry, SessionLimits, TaskId, TorrentKey,
 };
 use rbtorrent::AddTorrentParams;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::sync::oneshot;
 
 use crate::actor::{self, Command};
 use crate::config::SessionConfig;
 use crate::mapping::{key_from_params, map_engine_error};
 
 pub struct LibtorrentBackend {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
     commands: mpsc::UnboundedSender<Command>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     closed: AtomicBool,
+}
+
+impl Clone for LibtorrentBackend {
+    fn clone(&self) -> LibtorrentBackend {
+        LibtorrentBackend {
+            inner: Arc::clone(&self.inner),
+        }
+    }
 }
 
 impl LibtorrentBackend {
@@ -36,9 +54,11 @@ impl LibtorrentBackend {
             })?;
         match startup_rx.recv() {
             Ok(Ok(())) => Ok(LibtorrentBackend {
-                commands,
-                thread: Mutex::new(Some(thread)),
-                closed: AtomicBool::new(false),
+                inner: Arc::new(Inner {
+                    commands,
+                    thread: Mutex::new(Some(thread)),
+                    closed: AtomicBool::new(false),
+                }),
             }),
             Ok(Err(message)) => {
                 let _ = thread.join();
@@ -50,15 +70,40 @@ impl LibtorrentBackend {
         }
     }
 
+    /// The TCP port the session listens on, or `0` while it is not listening.
+    ///
+    /// Adapter-level helper: it is not part of the engine contract, but a
+    /// caller that connects peers directly (tests, diagnostics) needs it.
+    pub async fn listen_port(&self) -> Result<u16, EngineError> {
+        self.roundtrip(|reply| Command::ListenPort { reply }).await
+    }
+
+    /// Asks the engine to connect to a specific peer. Adapter-level helper for
+    /// tests and diagnostics; production peer discovery is the engine's job.
+    pub async fn connect_peer(
+        &self,
+        task_id: &TaskId,
+        addr: SocketAddr,
+    ) -> Result<(), EngineError> {
+        let task_id = task_id.clone();
+        self.roundtrip(move |reply| Command::ConnectPeer {
+            task_id,
+            addr,
+            reply,
+        })
+        .await
+    }
+
     async fn roundtrip<T>(
         &self,
         command: impl FnOnce(oneshot::Sender<Result<T, EngineError>>) -> Command,
     ) -> Result<T, EngineError> {
-        if self.closed.load(Ordering::SeqCst) {
+        if self.inner.closed.load(Ordering::SeqCst) {
             return Err(EngineError::Shutdown);
         }
         let (reply, response) = oneshot::channel();
-        self.commands
+        self.inner
+            .commands
             .send(command(reply))
             .map_err(|_| EngineError::Shutdown)?;
         match response.await {
@@ -68,7 +113,27 @@ impl LibtorrentBackend {
     }
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        let (reply, _response) = oneshot::channel();
+        let _ = self.commands.send(Command::Shutdown { reply });
+        let thread = self
+            .thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+}
+
 impl Backend for LibtorrentBackend {
+    fn set_event_sink(&self, sink: UnboundedSender<BackendEvent>) {
+        let _ = self.inner.commands.send(Command::SetEventSink { sink });
+    }
+
     fn identify(&self, input: &AddInput) -> Result<TorrentKey, EngineError> {
         match input {
             AddInput::Magnet(uri) => {
@@ -144,11 +209,12 @@ impl Backend for LibtorrentBackend {
 
     fn shutdown(&self) -> EngineFuture<'_, ()> {
         Box::pin(async move {
-            if self.closed.swap(true, Ordering::SeqCst) {
+            if self.inner.closed.swap(true, Ordering::SeqCst) {
                 return Ok(());
             }
             let (reply, response) = oneshot::channel();
-            self.commands
+            self.inner
+                .commands
                 .send(Command::Shutdown { reply })
                 .map_err(|_| EngineError::Shutdown)?;
             match response.await {
@@ -156,6 +222,7 @@ impl Backend for LibtorrentBackend {
                 Err(_) => return Err(EngineError::Shutdown),
             }
             let thread = self
+                .inner
                 .thread
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -165,21 +232,5 @@ impl Backend for LibtorrentBackend {
             }
             Ok(())
         })
-    }
-}
-
-impl Drop for LibtorrentBackend {
-    fn drop(&mut self) {
-        self.closed.store(true, Ordering::SeqCst);
-        let (reply, _response) = oneshot::channel();
-        let _ = self.commands.send(Command::Shutdown { reply });
-        let thread = self
-            .thread
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(thread) = thread {
-            let _ = thread.join();
-        }
     }
 }

@@ -154,6 +154,26 @@ impl TaskRegistry {
         state.store.update(record)
     }
 
+    /// Persists the files the user picked. Idempotent, so repeating a
+    /// selection costs no write.
+    pub fn set_selection(&self, task_id: &TaskId, selected: Vec<u32>) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.selected_files == selected {
+            return Ok(());
+        }
+        record.selected_files = selected;
+        state.store.update(record)
+    }
+
     pub fn record(&self, task_id: &TaskId) -> Option<TaskRecord> {
         self.lock()
             .store

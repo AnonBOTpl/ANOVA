@@ -10,18 +10,20 @@
 //! self-referential state.
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anon_engine_core::{
-    BackendAddRequest, BackendStatus, EngineError, FileEntry, SessionLimits, TaskId, TorrentKey,
-    TorrentSource, TorrentState,
+    BackendAddRequest, BackendEvent, BackendStatus, EngineError, FileEntry, SessionLimits, TaskId,
+    TorrentKey, TorrentSource, TorrentState,
 };
 use rbtorrent::{
     AddTorrentParams, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
     TorrentHandle,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::sync::oneshot;
 
 use crate::config::{SessionConfig, new_session};
 use crate::mapping::{key_from_params, map_engine_error, map_state};
@@ -29,6 +31,9 @@ use crate::mapping::{key_from_params, map_engine_error, map_state};
 const ADD_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) enum Command {
+    SetEventSink {
+        sink: UnboundedSender<BackendEvent>,
+    },
     Add {
         task_id: TaskId,
         request: BackendAddRequest,
@@ -66,6 +71,14 @@ pub(crate) enum Command {
     },
     SetSessionLimits {
         limits: SessionLimits,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
+    ListenPort {
+        reply: oneshot::Sender<Result<u16, EngineError>>,
+    },
+    ConnectPeer {
+        task_id: TaskId,
+        addr: SocketAddr,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
     Shutdown {
@@ -113,18 +126,25 @@ fn run(
 
         let mut alerts = session.alerts();
         let mut keys: HashMap<TaskId, TorrentKey> = HashMap::new();
+        let mut sink: Option<UnboundedSender<BackendEvent>> = None;
         let mut shutdown_reply = None;
         loop {
-            tokio::select! {
-                command = commands.recv() => match command {
-                    Some(Command::Shutdown { reply }) => {
-                        shutdown_reply = Some(reply);
-                        break;
-                    }
-                    Some(command) => handle(command, &session, &mut keys).await,
-                    None => break,
-                },
-                batch = alerts.next_batch() => drain_alerts(batch),
+            // The batch is relayed inside the branch, so the alert receiver is
+            // borrowed only for the duration of the `select!` expression.
+            let command = tokio::select! {
+                command = commands.recv() => command,
+                batch = alerts.next_batch() => {
+                    relay_alerts(batch, &keys, sink.as_ref());
+                    continue;
+                }
+            };
+            match command {
+                Some(Command::Shutdown { reply }) => {
+                    shutdown_reply = Some(reply);
+                    break;
+                }
+                Some(command) => handle(command, &session, &mut alerts, &mut keys, &mut sink).await,
+                None => break,
             }
         }
         // Closing the session releases libtorrent threads; do it before the
@@ -137,20 +157,80 @@ fn run(
     });
 }
 
-/// Alerts are drained so that request futures can resolve. Translating them
-/// into domain events needs the event sink and arrives with the next step.
-fn drain_alerts(batch: Result<rbtorrent::Batch<'_, '_>, rbtorrent::Error>) {
-    let _ = batch.map(|batch| batch.iter().count());
+/// Turns the alerts this release cares about into domain notifications.
+///
+/// Everything else is dropped: alerts are drained so request futures can
+/// resolve, but only metadata and torrent errors have a meaning above the
+/// adapter today.
+fn relay_alerts(
+    batch: Result<rbtorrent::Batch<'_, '_>, rbtorrent::Error>,
+    keys: &HashMap<TaskId, TorrentKey>,
+    sink: Option<&UnboundedSender<BackendEvent>>,
+) {
+    let Ok(batch) = batch else {
+        return;
+    };
+    let Some(sink) = sink else {
+        return;
+    };
+    for alert in batch.iter() {
+        let raw = alert.raw();
+        let Some(kind) = raw.alert_type() else {
+            continue;
+        };
+        let metadata = matches!(kind, rbtorrent::AlertType::MetadataReceived);
+        let failed = matches!(
+            kind,
+            rbtorrent::AlertType::MetadataFailed | rbtorrent::AlertType::TorrentError
+        );
+        if !metadata && !failed {
+            continue;
+        }
+        // A batch-scoped handle is enough here: the alert is still alive.
+        let Some(handle) = raw.torrent_handle() else {
+            continue;
+        };
+        let Some(task_id) = task_for(keys, handle.info_hashes()) else {
+            continue;
+        };
+        if metadata {
+            if let Ok(files) = collect_files(&handle) {
+                let _ = sink.send(BackendEvent::MetadataReceived { task_id, files });
+            }
+        } else {
+            let _ = sink.send(BackendEvent::TorrentError {
+                task_id,
+                message: raw.message(),
+            });
+        }
+    }
 }
 
-async fn handle(command: Command, session: &Session, keys: &mut HashMap<TaskId, TorrentKey>) {
+fn task_for(keys: &HashMap<TaskId, TorrentKey>, hashes: rbtorrent::InfoHash) -> Option<TaskId> {
+    let v1 = hashes.v1().map(|hash| hash.0);
+    let v2 = hashes.v2().map(|hash| hash.0);
+    keys.iter()
+        .find(|(_, key)| {
+            (v1.is_some() && key.v1() == v1.as_ref()) || (v2.is_some() && key.v2() == v2.as_ref())
+        })
+        .map(|(task_id, _)| task_id.clone())
+}
+
+async fn handle(
+    command: Command,
+    session: &Session,
+    alerts: &mut rbtorrent::Alerts<'_>,
+    keys: &mut HashMap<TaskId, TorrentKey>,
+    sink: &mut Option<UnboundedSender<BackendEvent>>,
+) {
     match command {
+        Command::SetEventSink { sink: new_sink } => *sink = Some(new_sink),
         Command::Add {
             task_id,
             request,
             reply,
         } => {
-            let _ = reply.send(add(session, keys, task_id, request).await);
+            let _ = reply.send(add(alerts, session, keys, task_id, request, sink.as_ref()).await);
         }
         Command::CancelAdd { task_id, reply } => {
             let _ = reply.send(cancel_add(keys, task_id));
@@ -184,6 +264,16 @@ async fn handle(command: Command, session: &Session, keys: &mut HashMap<TaskId, 
         Command::SetSessionLimits { limits, reply } => {
             let _ = reply.send(apply_session_limits(session, limits));
         }
+        Command::ListenPort { reply } => {
+            let _ = reply.send(listen_port(session));
+        }
+        Command::ConnectPeer {
+            task_id,
+            addr,
+            reply,
+        } => {
+            let _ = reply.send(connect_peer(session, keys, &task_id, addr));
+        }
         // Intercepted by the loop; kept exhaustive on purpose.
         Command::Shutdown { reply } => {
             let _ = reply.send(Ok(()));
@@ -212,16 +302,18 @@ fn params_for(request: &BackendAddRequest) -> Result<AddTorrentParams, EngineErr
 }
 
 async fn add(
+    alerts: &mut rbtorrent::Alerts<'_>,
     session: &Session,
     keys: &mut HashMap<TaskId, TorrentKey>,
     task_id: TaskId,
     request: BackendAddRequest,
+    sink: Option<&UnboundedSender<BackendEvent>>,
 ) -> Result<(), EngineError> {
     let params = params_for(&request)?;
     let key = key_from_params(&params)?;
 
-    // The add future resolves as a side effect of polling the alert stream.
-    let mut add_alerts = session.alerts();
+    // The add future resolves only while the session's single alert stream is
+    // polled; that is also where metadata alerts arrive during the add.
     let add = session.add_torrent(&params, Arc::new(()));
     tokio::pin!(add);
     let timeout = tokio::time::sleep(ADD_TIMEOUT);
@@ -233,7 +325,7 @@ async fn add(
                 keys.insert(task_id, key);
                 return Ok(());
             }
-            batch = add_alerts.next_batch() => drain_alerts(batch),
+            batch = alerts.next_batch() => relay_alerts(batch, keys, sink),
             () = &mut timeout => {
                 return Err(EngineError::Engine {
                     message: "the engine did not accept the torrent within 30 s".to_owned(),
@@ -315,12 +407,7 @@ fn remove(
     Ok(())
 }
 
-fn files(
-    session: &Session,
-    keys: &HashMap<TaskId, TorrentKey>,
-    task_id: &TaskId,
-) -> Result<Vec<FileEntry>, EngineError> {
-    let handle = find_handle(session, keys, task_id)?;
+fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineError> {
     let Some(info) = handle.torrent_file().map_err(map_engine_error)? else {
         // No metadata yet: the list is genuinely unknown, not empty by choice.
         return Ok(Vec::new());
@@ -336,6 +423,14 @@ fn files(
         });
     }
     Ok(files)
+}
+
+fn files(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+) -> Result<Vec<FileEntry>, EngineError> {
+    collect_files(&find_handle(session, keys, task_id)?)
 }
 
 fn set_selection(
@@ -390,6 +485,24 @@ fn status(
         uploaded_bytes: status.total_payload_upload().max(0) as u64,
         total_bytes: status.total_wanted().max(0) as u64,
     }))
+}
+
+fn listen_port(session: &Session) -> Result<u16, EngineError> {
+    if !session.is_listening().map_err(map_engine_error)? {
+        return Ok(0);
+    }
+    session.listen_port().map_err(map_engine_error)
+}
+
+fn connect_peer(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+    addr: SocketAddr,
+) -> Result<(), EngineError> {
+    find_handle(session, keys, task_id)?
+        .connect_peer(addr)
+        .map_err(map_engine_error)
 }
 
 fn apply_session_limits(session: &Session, limits: SessionLimits) -> Result<(), EngineError> {

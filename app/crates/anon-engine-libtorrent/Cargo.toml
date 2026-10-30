@@ -11,4 +11,4 @@ rbtorrent = { path = "../../../poc/libtorrent/deps/rsbtd/rbtorrent" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time"] }

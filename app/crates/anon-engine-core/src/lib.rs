@@ -24,7 +24,7 @@ mod task_id;
 mod test_support;
 mod torrent_key;
 
-pub use backend::{Backend, BackendAddRequest, BackendStatus};
+pub use backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 pub use dto::{
     AddInput, AddOptions, AddOutcome, EngineEvent, EngineEventKind, FileEntry, FileSelection,
     Snapshot, TorrentSnapshot,

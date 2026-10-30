@@ -42,6 +42,10 @@ pub struct TaskRecord {
     /// The user's pause intent, kept so a restart does not silently resume a
     /// torrent the user stopped.
     pub paused: bool,
+    /// File indices the user picked, so a restart can restore the choice.
+    /// Older files have no such field and read as "nothing selected".
+    #[serde(default)]
+    pub selected_files: Vec<u32>,
     pub created_at_ms: u64,
 }
 
@@ -60,6 +64,7 @@ impl TaskRecord {
             source,
             save_path,
             paused,
+            selected_files: Vec::new(),
             created_at_ms: now_millis(),
         }
     }

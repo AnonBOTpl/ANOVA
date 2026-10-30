@@ -112,6 +112,11 @@ pub enum EngineEventKind {
         task_id: TaskId,
         selected: Vec<u32>,
     },
+    /// An error the engine reported for a torrent, already summarised.
+    TaskError {
+        task_id: TaskId,
+        message: String,
+    },
     LimitsChanged {
         limits: SessionLimits,
     },

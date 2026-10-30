@@ -9,23 +9,21 @@
 //! [`EngineError::NotImplemented`]. They never pretend to work.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use tokio::sync::broadcast;
+use tokio::sync::mpsc;
 
-use crate::backend::{Backend, BackendAddRequest};
+use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::dto::{
-    AddInput, AddOptions, AddOutcome, EngineEvent, EngineEventKind, FileEntry, FileSelection,
-    Snapshot, TorrentSnapshot,
+    AddInput, AddOptions, AddOutcome, EngineEventKind, FileEntry, FileSelection, Snapshot,
+    TorrentSnapshot,
 };
-use crate::events::EventStream;
+use crate::events::{EventBus, EventStream};
 use crate::store::TorrentSource;
 use crate::{
     AddDecision, EngineError, EngineFuture, SessionLimits, TaskId, TaskRegistry, TorrentState,
 };
-
-const EVENT_CAPACITY: usize = 256;
 
 pub trait TorrentEngine {
     fn add(&self, input: AddInput, options: AddOptions) -> EngineFuture<'_, AddOutcome>;
@@ -76,9 +74,10 @@ pub trait TorrentEngine {
 pub struct EngineService<B: Backend> {
     backend: B,
     registry: TaskRegistry,
-    /// `None` after shutdown, which closes every subscriber's stream.
-    events: Mutex<Option<broadcast::Sender<EngineEvent>>>,
-    sequence: AtomicU64,
+    /// Shared with the task that forwards backend notifications, so those
+    /// reach subscribers even when nobody is calling the service.
+    bus: Arc<EventBus>,
+    pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     limits: Mutex<SessionLimits>,
     closed: AtomicBool,
 }
@@ -92,12 +91,15 @@ impl<B: Backend> EngineService<B> {
     ) -> Result<EngineService<B>, EngineError> {
         let registry = TaskRegistry::open(state_dir)?;
         backend.set_session_limits(limits).await?;
-        let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        let bus = Arc::new(EventBus::new());
+        let (sink, receiver) = mpsc::unbounded_channel();
+        backend.set_event_sink(sink);
+        let pump = tokio::spawn(forward_backend_events(Arc::clone(&bus), receiver));
         Ok(EngineService {
             backend,
             registry,
-            events: Mutex::new(Some(events)),
-            sequence: AtomicU64::new(0),
+            bus,
+            pump: Mutex::new(Some(pump)),
             limits: Mutex::new(limits),
             closed: AtomicBool::new(false),
         })
@@ -117,12 +119,7 @@ impl<B: Backend> EngineService<B> {
     }
 
     fn publish(&self, kind: EngineEventKind) {
-        let sequence = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
-        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-        // A missing subscriber, or a closed engine, is not an error here.
-        if let Some(sender) = events.as_ref() {
-            let _ = sender.send(EngineEvent { sequence, kind });
-        }
+        self.bus.publish(kind);
     }
 
     #[cfg(test)]
@@ -289,6 +286,10 @@ impl<B: Backend> EngineService<B> {
         self.backend
             .set_selection(task_id, selection.selected.clone())
             .await?;
+        // Persisted after the engine accepted it, so a restart restores the
+        // selection the user actually got.
+        self.registry
+            .set_selection(task_id, selection.selected.clone())?;
         self.publish(EngineEventKind::SelectionChanged {
             task_id: task_id.clone(),
             selected: selection.selected,
@@ -342,7 +343,7 @@ impl<B: Backend> EngineService<B> {
         Ok(Snapshot {
             tasks,
             limits: self.current_limits(),
-            sequence: self.sequence.load(Ordering::SeqCst),
+            sequence: self.bus.sequence(),
         })
     }
 
@@ -352,14 +353,17 @@ impl<B: Backend> EngineService<B> {
         }
         self.backend.shutdown().await?;
         self.publish(EngineEventKind::Shutdown);
-        // Dropping the sender closes the stream once subscribers drain the
-        // last event, so nobody waits forever on a stopped engine.
-        let sender = self
-            .events
+        // Closing the bus lets subscribers drain the last event and then see
+        // `Closed`; stopping the pump releases the backend sink.
+        self.bus.close();
+        let pump = self
+            .pump
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        drop(sender);
+        if let Some(pump) = pump {
+            pump.abort();
+        }
         Ok(())
     }
 
@@ -369,6 +373,28 @@ impl<B: Backend> EngineService<B> {
             .ok_or_else(|| EngineError::NotFound {
                 task_id: task_id.clone(),
             })
+    }
+}
+
+/// Publishes backend notifications on the bus until the sink closes.
+///
+/// The sink is unbounded on the adapter side so the session thread never
+/// blocks on a slow subscriber; the bus itself is bounded and reports
+/// `Lagged` instead of stalling.
+async fn forward_backend_events(
+    bus: Arc<EventBus>,
+    mut receiver: mpsc::UnboundedReceiver<BackendEvent>,
+) {
+    while let Some(event) = receiver.recv().await {
+        let kind = match event {
+            BackendEvent::MetadataReceived { task_id, files } => {
+                EngineEventKind::MetadataReceived { task_id, files }
+            }
+            BackendEvent::TorrentError { task_id, message } => {
+                EngineEventKind::TaskError { task_id, message }
+            }
+        };
+        bus.publish(kind);
     }
 }
 
@@ -426,15 +452,7 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
     }
 
     fn subscribe(&self) -> EventStream {
-        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-        match events.as_ref() {
-            Some(sender) => EventStream::new(sender.subscribe()),
-            None => {
-                let (sender, receiver) = broadcast::channel(1);
-                drop(sender);
-                EventStream::new(receiver)
-            }
-        }
+        self.bus.subscribe()
     }
 
     fn shutdown(&self) -> EngineFuture<'_, ()> {
@@ -500,6 +518,91 @@ mod tests {
             size,
             selected: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_metadata_notification_from_the_engine_reaches_subscribers() {
+        let dir = temp_dir("engine-metadata");
+        let backend = FakeBackend::new(key(9));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        let _ = events.recv().await.expect("task added");
+
+        let files = vec![file(0, "a.bin", 10), file(1, "b.bin", 20)];
+        engine.backend().emit(BackendEvent::MetadataReceived {
+            task_id: outcome.task_id.clone(),
+            files: files.clone(),
+        });
+
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+            .await
+            .expect("no metadata event")
+            .expect("event");
+        assert_eq!(
+            event.kind,
+            EngineEventKind::MetadataReceived {
+                task_id: outcome.task_id.clone(),
+                files,
+            }
+        );
+        assert_eq!(event.sequence, 2);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_engine_error_becomes_a_task_error_event() {
+        let dir = temp_dir("engine-error-event");
+        let backend = FakeBackend::new(key(11));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        let _ = events.recv().await.expect("task added");
+
+        engine.backend().emit(BackendEvent::TorrentError {
+            task_id: outcome.task_id.clone(),
+            message: "tracker rejected the request".to_owned(),
+        });
+
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+            .await
+            .expect("no error event")
+            .expect("event");
+        assert_eq!(
+            event.kind,
+            EngineEventKind::TaskError {
+                task_id: outcome.task_id.clone(),
+                message: "tracker rejected the request".to_owned(),
+            }
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_file_selection_is_persisted_for_the_next_start() {
+        let dir = temp_dir("engine-selection");
+        let backend = FakeBackend::new(key(12));
+        backend.set_files(vec![file(0, "a.bin", 10), file(1, "b.bin", 20)]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        engine
+            .set_selection(&outcome.task_id, FileSelection { selected: vec![1] })
+            .await
+            .expect("set selection");
+        assert_eq!(engine.backend().selection(), vec![1]);
+        engine.shutdown().await.expect("shutdown");
+
+        let registry = TaskRegistry::open(&dir).expect("reopen");
+        let record = registry
+            .records()
+            .into_iter()
+            .find(|record| record.task_id == outcome.task_id)
+            .expect("stored record");
+        assert_eq!(record.selected_files, vec![1]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -864,7 +967,7 @@ mod tests {
         let engine = service(&dir, backend).await;
         let mut events = engine.subscribe();
 
-        for _ in 0..(EVENT_CAPACITY + 44) {
+        for _ in 0..(crate::events::EVENT_CAPACITY + 44) {
             engine
                 .set_session_limits(SessionLimits::unlimited())
                 .await
@@ -878,7 +981,7 @@ mod tests {
         }
         // After a lag, the snapshot is still a complete and consistent view.
         let snapshot = engine.snapshot().await.expect("snapshot");
-        assert!(snapshot.sequence >= (EVENT_CAPACITY + 44) as u64);
+        assert!(snapshot.sequence >= (crate::events::EVENT_CAPACITY + 44) as u64);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
