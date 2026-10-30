@@ -31,6 +31,8 @@ pub enum EngineError {
     /// The operation exists in the contract but is deliberately not
     /// implemented in v0.1. It never pretends to have run.
     NotImplemented { operation: &'static str },
+    /// The engine has been shut down and accepts no further work.
+    Shutdown,
     /// Persisting or reading adapter state failed.
     Storage { message: String },
     /// The engine reported an error; the message is a copy, not a view.
@@ -77,6 +79,7 @@ impl fmt::Display for EngineError {
             EngineError::NotImplemented { operation } => {
                 write!(f, "{operation} is not implemented in this version")
             }
+            EngineError::Shutdown => f.write_str("the engine has been shut down"),
             EngineError::Storage { message } => write!(f, "state storage failed: {message}"),
             EngineError::Engine { message } => write!(f, "engine error: {message}"),
             EngineError::Internal { message } => write!(f, "internal error: {message}"),

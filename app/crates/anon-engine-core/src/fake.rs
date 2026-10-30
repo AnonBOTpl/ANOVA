@@ -1,0 +1,175 @@
+//! A test double for [`Backend`](crate::backend::Backend).
+//!
+//! It records what the service asked for and can fail or block deliberately,
+//! so the service's ordering and cleanup can be tested without libtorrent.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tokio::sync::Notify;
+
+use crate::backend::{Backend, BackendAddRequest, BackendStatus};
+use crate::{AddInput, EngineError, EngineFuture, FileEntry, SessionLimits, TaskId, TorrentKey};
+
+#[derive(Clone)]
+pub(crate) enum AddBehaviour {
+    Ok,
+    Fail(String),
+    /// Signals `started`, waits for `gate`, then succeeds.
+    Blocked {
+        started: std::sync::Arc<Notify>,
+        gate: std::sync::Arc<Notify>,
+    },
+}
+
+pub(crate) struct FakeBackend {
+    key: TorrentKey,
+    add_behaviour: Mutex<AddBehaviour>,
+    calls: Mutex<Vec<&'static str>>,
+    files: Mutex<Vec<FileEntry>>,
+    status: Mutex<Option<BackendStatus>>,
+    limits: Mutex<SessionLimits>,
+    selection: Mutex<Vec<u32>>,
+    remove_flags: Mutex<Vec<bool>>,
+    shutdown: AtomicBool,
+}
+
+impl FakeBackend {
+    pub(crate) fn new(key: TorrentKey) -> FakeBackend {
+        FakeBackend {
+            key,
+            add_behaviour: Mutex::new(AddBehaviour::Ok),
+            calls: Mutex::new(Vec::new()),
+            files: Mutex::new(Vec::new()),
+            status: Mutex::new(None),
+            limits: Mutex::new(SessionLimits::unlimited()),
+            selection: Mutex::new(Vec::new()),
+            remove_flags: Mutex::new(Vec::new()),
+            shutdown: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn set_add_behaviour(&self, behaviour: AddBehaviour) {
+        *self.add_behaviour.lock().expect("fake lock") = behaviour;
+    }
+
+    pub(crate) fn set_files(&self, files: Vec<FileEntry>) {
+        *self.files.lock().expect("fake lock") = files;
+    }
+
+    pub(crate) fn set_status(&self, status: Option<BackendStatus>) {
+        *self.status.lock().expect("fake lock") = status;
+    }
+
+    pub(crate) fn limits(&self) -> SessionLimits {
+        *self.limits.lock().expect("fake lock")
+    }
+
+    pub(crate) fn selection(&self) -> Vec<u32> {
+        self.selection.lock().expect("fake lock").clone()
+    }
+
+    pub(crate) fn remove_flags(&self) -> Vec<bool> {
+        self.remove_flags.lock().expect("fake lock").clone()
+    }
+
+    pub(crate) fn is_shutdown(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn clear_calls(&self) {
+        self.calls.lock().expect("fake lock").clear();
+    }
+
+    pub(crate) fn count_calls(&self, name: &str) -> usize {
+        self.calls
+            .lock()
+            .expect("fake lock")
+            .iter()
+            .filter(|call| **call == name)
+            .count()
+    }
+
+    fn record(&self, name: &'static str) {
+        self.calls.lock().expect("fake lock").push(name);
+    }
+}
+
+impl Backend for FakeBackend {
+    fn identify(&self, _input: &AddInput) -> Result<TorrentKey, EngineError> {
+        Ok(self.key)
+    }
+
+    fn add(&self, _task_id: TaskId, _request: BackendAddRequest) -> EngineFuture<'_, ()> {
+        self.record("add");
+        let behaviour = self.add_behaviour.lock().expect("fake lock").clone();
+        Box::pin(async move {
+            match behaviour {
+                AddBehaviour::Ok => Ok(()),
+                AddBehaviour::Fail(message) => Err(EngineError::Engine { message }),
+                AddBehaviour::Blocked { started, gate } => {
+                    started.notify_one();
+                    gate.notified().await;
+                    Ok(())
+                }
+            }
+        })
+    }
+
+    fn cancel_add<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        self.record("cancel_add");
+        Box::pin(async { Ok(()) })
+    }
+
+    fn pause<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        self.record("pause");
+        Box::pin(async { Ok(()) })
+    }
+
+    fn resume<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        self.record("resume");
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(&'a self, _task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
+        self.record("remove");
+        self.remove_flags
+            .lock()
+            .expect("fake lock")
+            .push(delete_data);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn files<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>> {
+        self.record("files");
+        let files = self.files.lock().expect("fake lock").clone();
+        Box::pin(async move { Ok(files) })
+    }
+
+    fn set_selection<'a>(
+        &'a self,
+        _task_id: &'a TaskId,
+        selected: Vec<u32>,
+    ) -> EngineFuture<'a, ()> {
+        self.record("set_selection");
+        *self.selection.lock().expect("fake lock") = selected;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn status(&self, _task_id: &TaskId) -> Result<Option<BackendStatus>, EngineError> {
+        self.record("status");
+        Ok(self.status.lock().expect("fake lock").clone())
+    }
+
+    fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()> {
+        self.record("set_session_limits");
+        *self.limits.lock().expect("fake lock") = limits;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn shutdown(&self) -> EngineFuture<'_, ()> {
+        self.record("shutdown");
+        self.shutdown.store(true, Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+}

@@ -1,0 +1,967 @@
+//! The public engine contract and its implementation over a [`Backend`].
+//!
+//! [`EngineService`] owns the durable task index and the event sequence; the
+//! backend owns the session. Operations are ordered so that the durable record
+//! exists before the engine is asked to do anything, and a failed backend call
+//! never leaves a task behind.
+//!
+//! Methods outside v0.1 exist in the contract and always return
+//! [`EngineError::NotImplemented`]. They never pretend to work.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use tokio::sync::broadcast;
+
+use crate::backend::{Backend, BackendAddRequest};
+use crate::dto::{
+    AddInput, AddOptions, AddOutcome, EngineEvent, EngineEventKind, FileEntry, FileSelection,
+    Snapshot, TorrentSnapshot,
+};
+use crate::events::EventStream;
+use crate::store::TorrentSource;
+use crate::{
+    AddDecision, EngineError, EngineFuture, SessionLimits, TaskId, TaskRegistry, TorrentState,
+};
+
+const EVENT_CAPACITY: usize = 256;
+
+pub trait TorrentEngine {
+    fn add(&self, input: AddInput, options: AddOptions) -> EngineFuture<'_, AddOutcome>;
+
+    fn cancel_add<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    fn pause<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    fn resume<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    /// Removes the task. Downloaded data is deleted only when `delete_data` is
+    /// explicitly set.
+    fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
+
+    fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>>;
+
+    fn set_selection<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        selection: FileSelection,
+    ) -> EngineFuture<'a, ()>;
+
+    fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()>;
+
+    fn snapshot(&self) -> EngineFuture<'_, Snapshot>;
+
+    fn subscribe(&self) -> EventStream;
+
+    fn shutdown(&self) -> EngineFuture<'_, ()>;
+
+    // Outside v0.1. Present in the contract, never implemented here.
+    fn queue_move<'a>(&'a self, task_id: &'a TaskId, position: u32) -> EngineFuture<'a, ()>;
+
+    fn set_torrent_limits<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        download_bps: i64,
+        upload_bps: i64,
+    ) -> EngineFuture<'a, ()>;
+
+    fn set_file_priorities<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        priorities: Vec<(u32, u8)>,
+    ) -> EngineFuture<'a, ()>;
+}
+
+pub struct EngineService<B: Backend> {
+    backend: B,
+    registry: TaskRegistry,
+    /// `None` after shutdown, which closes every subscriber's stream.
+    events: Mutex<Option<broadcast::Sender<EngineEvent>>>,
+    sequence: AtomicU64,
+    limits: Mutex<SessionLimits>,
+    closed: AtomicBool,
+}
+
+impl<B: Backend> EngineService<B> {
+    /// Opens the durable state, applies the session limits and starts serving.
+    pub async fn open(
+        backend: B,
+        state_dir: impl AsRef<Path>,
+        limits: SessionLimits,
+    ) -> Result<EngineService<B>, EngineError> {
+        let registry = TaskRegistry::open(state_dir)?;
+        backend.set_session_limits(limits).await?;
+        let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        Ok(EngineService {
+            backend,
+            registry,
+            events: Mutex::new(Some(events)),
+            sequence: AtomicU64::new(0),
+            limits: Mutex::new(limits),
+            closed: AtomicBool::new(false),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    fn ensure_running(&self) -> Result<(), EngineError> {
+        if self.closed.load(Ordering::SeqCst) {
+            Err(EngineError::Shutdown)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn publish(&self, kind: EngineEventKind) {
+        let sequence = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
+        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        // A missing subscriber, or a closed engine, is not an error here.
+        if let Some(sender) = events.as_ref() {
+            let _ = sender.send(EngineEvent { sequence, kind });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registry_is_adding(&self, task_id: &TaskId) -> bool {
+        self.registry.is_adding(task_id)
+    }
+
+    fn current_limits(&self) -> SessionLimits {
+        *self.limits.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn add_impl(
+        &self,
+        input: AddInput,
+        options: AddOptions,
+    ) -> Result<AddOutcome, EngineError> {
+        self.ensure_running()?;
+        if let AddInput::Magnet(uri) = &input
+            && uri.trim().is_empty()
+        {
+            return Err(EngineError::invalid_input("magnet", "must not be empty"));
+        }
+        let key = self.backend.identify(&input)?;
+        let source = into_source(input)?;
+        let save_path = options
+            .save_path
+            .to_str()
+            .ok_or_else(|| EngineError::invalid_input("save_path", "the path is not valid UTF-8"))?
+            .to_owned();
+
+        let decision = self
+            .registry
+            .begin_add(key, source.clone(), save_path.clone())?;
+        let task_id = match decision {
+            AddDecision::Duplicate(task_id) => {
+                self.publish(EngineEventKind::TaskAdded {
+                    task_id: task_id.clone(),
+                    duplicate: true,
+                });
+                return Ok(AddOutcome {
+                    task_id,
+                    is_duplicate: true,
+                });
+            }
+            AddDecision::New(task_id) => task_id,
+        };
+
+        let request = BackendAddRequest { source, save_path };
+        match self.backend.add(task_id.clone(), request).await {
+            Ok(()) => match self.registry.commit_add(&task_id) {
+                Ok(()) => {
+                    self.publish(EngineEventKind::TaskAdded {
+                        task_id: task_id.clone(),
+                        duplicate: false,
+                    });
+                    Ok(AddOutcome {
+                        task_id,
+                        is_duplicate: false,
+                    })
+                }
+                // The task was cancelled while the engine was accepting it.
+                Err(EngineError::NotFound { .. }) => Err(EngineError::InvalidState {
+                    task_id,
+                    operation: "add",
+                    state: None,
+                }),
+                Err(error) => Err(error),
+            },
+            Err(error) => {
+                // Leave no record of an add that the engine rejected. If even
+                // the cleanup fails, report the cleanup failure: the state is
+                // inconsistent and the caller must know.
+                self.registry.abort_add(&task_id)?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        if !self.registry.is_adding(task_id) {
+            return Err(match self.registry.record(task_id) {
+                Some(_) => EngineError::InvalidState {
+                    task_id: task_id.clone(),
+                    operation: "cancel_add",
+                    state: None,
+                },
+                None => EngineError::NotFound {
+                    task_id: task_id.clone(),
+                },
+            });
+        }
+        self.backend.cancel_add(task_id).await?;
+        self.registry.abort_add(task_id)
+    }
+
+    async fn pause_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        let record = self.record(task_id)?;
+        if record.paused {
+            return Ok(());
+        }
+        self.backend.pause(task_id).await?;
+        self.registry.set_paused(task_id, true)?;
+        self.publish(EngineEventKind::PauseChanged {
+            task_id: task_id.clone(),
+            paused: true,
+        });
+        Ok(())
+    }
+
+    async fn resume_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        let record = self.record(task_id)?;
+        if !record.paused {
+            return Ok(());
+        }
+        self.backend.resume(task_id).await?;
+        self.registry.set_paused(task_id, false)?;
+        self.publish(EngineEventKind::PauseChanged {
+            task_id: task_id.clone(),
+            paused: false,
+        });
+        Ok(())
+    }
+
+    async fn remove_impl(&self, task_id: &TaskId, delete_data: bool) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        if self.registry.is_adding(task_id) {
+            return Err(EngineError::InvalidState {
+                task_id: task_id.clone(),
+                operation: "remove",
+                state: None,
+            });
+        }
+        self.backend.remove(task_id, delete_data).await?;
+        self.registry.remove(task_id)?;
+        self.publish(EngineEventKind::TaskRemoved {
+            task_id: task_id.clone(),
+        });
+        Ok(())
+    }
+
+    async fn files_impl(&self, task_id: &TaskId) -> Result<Vec<FileEntry>, EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        self.backend.files(task_id).await
+    }
+
+    async fn set_selection_impl(
+        &self,
+        task_id: &TaskId,
+        selection: FileSelection,
+    ) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        let files = self.backend.files(task_id).await?;
+        selection.validate(files.len())?;
+        self.backend
+            .set_selection(task_id, selection.selected.clone())
+            .await?;
+        self.publish(EngineEventKind::SelectionChanged {
+            task_id: task_id.clone(),
+            selected: selection.selected,
+        });
+        Ok(())
+    }
+
+    async fn set_session_limits_impl(&self, limits: SessionLimits) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.backend.set_session_limits(limits).await?;
+        *self.limits.lock().unwrap_or_else(PoisonError::into_inner) = limits;
+        self.publish(EngineEventKind::LimitsChanged { limits });
+        Ok(())
+    }
+
+    async fn snapshot_impl(&self) -> Result<Snapshot, EngineError> {
+        self.ensure_running()?;
+        let mut tasks = Vec::new();
+        for record in self.registry.records() {
+            let status = self.backend.status(&record.task_id)?;
+            let task = match status {
+                Some(status) => TorrentSnapshot {
+                    task_id: record.task_id.clone(),
+                    state: TorrentState::from_engine(
+                        status.state,
+                        record.paused,
+                        status.error.as_deref(),
+                    ),
+                    save_path: record.save_path.clone(),
+                    paused: record.paused,
+                    files: self.backend.files(&record.task_id).await?,
+                    downloaded_bytes: status.downloaded_bytes,
+                    uploaded_bytes: status.uploaded_bytes,
+                    total_bytes: status.total_bytes,
+                },
+                // Restored from disk but not attached: the adapter says so
+                // instead of pretending the torrent runs.
+                None => TorrentSnapshot {
+                    task_id: record.task_id.clone(),
+                    state: TorrentState::NotRunning,
+                    save_path: record.save_path.clone(),
+                    paused: record.paused,
+                    files: Vec::new(),
+                    downloaded_bytes: 0,
+                    uploaded_bytes: 0,
+                    total_bytes: 0,
+                },
+            };
+            tasks.push(task);
+        }
+        Ok(Snapshot {
+            tasks,
+            limits: self.current_limits(),
+            sequence: self.sequence.load(Ordering::SeqCst),
+        })
+    }
+
+    async fn shutdown_impl(&self) -> Result<(), EngineError> {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.backend.shutdown().await?;
+        self.publish(EngineEventKind::Shutdown);
+        // Dropping the sender closes the stream once subscribers drain the
+        // last event, so nobody waits forever on a stopped engine.
+        let sender = self
+            .events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(sender);
+        Ok(())
+    }
+
+    fn record(&self, task_id: &TaskId) -> Result<crate::TaskRecord, EngineError> {
+        self.registry
+            .record(task_id)
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })
+    }
+}
+
+fn into_source(input: AddInput) -> Result<TorrentSource, EngineError> {
+    match input {
+        AddInput::Magnet(uri) => Ok(TorrentSource::Magnet(uri)),
+        AddInput::TorrentFile(path) => {
+            let text = path.to_str().ok_or_else(|| {
+                EngineError::invalid_input("torrent_file", "the path is not valid UTF-8")
+            })?;
+            Ok(TorrentSource::TorrentFile(text.to_owned()))
+        }
+    }
+}
+
+impl<B: Backend> TorrentEngine for EngineService<B> {
+    fn add(&self, input: AddInput, options: AddOptions) -> EngineFuture<'_, AddOutcome> {
+        Box::pin(self.add_impl(input, options))
+    }
+
+    fn cancel_add<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        Box::pin(self.cancel_add_impl(task_id))
+    }
+
+    fn pause<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        Box::pin(self.pause_impl(task_id))
+    }
+
+    fn resume<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        Box::pin(self.resume_impl(task_id))
+    }
+
+    fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
+        Box::pin(self.remove_impl(task_id, delete_data))
+    }
+
+    fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>> {
+        Box::pin(self.files_impl(task_id))
+    }
+
+    fn set_selection<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        selection: FileSelection,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(self.set_selection_impl(task_id, selection))
+    }
+
+    fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()> {
+        Box::pin(self.set_session_limits_impl(limits))
+    }
+
+    fn snapshot(&self) -> EngineFuture<'_, Snapshot> {
+        Box::pin(self.snapshot_impl())
+    }
+
+    fn subscribe(&self) -> EventStream {
+        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        match events.as_ref() {
+            Some(sender) => EventStream::new(sender.subscribe()),
+            None => {
+                let (sender, receiver) = broadcast::channel(1);
+                drop(sender);
+                EventStream::new(receiver)
+            }
+        }
+    }
+
+    fn shutdown(&self) -> EngineFuture<'_, ()> {
+        Box::pin(self.shutdown_impl())
+    }
+
+    fn queue_move<'a>(&'a self, _task_id: &'a TaskId, _position: u32) -> EngineFuture<'a, ()> {
+        Box::pin(async { Err(EngineError::not_implemented("queue_move")) })
+    }
+
+    fn set_torrent_limits<'a>(
+        &'a self,
+        _task_id: &'a TaskId,
+        _download_bps: i64,
+        _upload_bps: i64,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(async { Err(EngineError::not_implemented("set_torrent_limits")) })
+    }
+
+    fn set_file_priorities<'a>(
+        &'a self,
+        _task_id: &'a TaskId,
+        _priorities: Vec<(u32, u8)>,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(async { Err(EngineError::not_implemented("set_file_priorities")) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::BackendStatus;
+    use crate::fake::{AddBehaviour, FakeBackend};
+    use crate::test_support::temp_dir;
+    use crate::{EngineState, FileEntry, TorrentKey};
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    fn key(byte: u8) -> TorrentKey {
+        TorrentKey::from_v1([byte; 20])
+    }
+
+    fn magnet() -> AddInput {
+        AddInput::Magnet("magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned())
+    }
+
+    fn options(dir: &std::path::Path) -> AddOptions {
+        AddOptions {
+            save_path: dir.join("downloads"),
+        }
+    }
+
+    async fn service(dir: &std::path::Path, backend: FakeBackend) -> EngineService<FakeBackend> {
+        EngineService::open(backend, dir, SessionLimits::unlimited())
+            .await
+            .expect("open")
+    }
+
+    fn file(index: u32, name: &str, size: u64) -> FileEntry {
+        FileEntry {
+            index,
+            path: name.to_owned(),
+            size,
+            selected: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn add_creates_a_task_and_emits_a_sequenced_event() {
+        let dir = temp_dir("engine-add");
+        let backend = FakeBackend::new(key(1));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        assert!(!outcome.is_duplicate);
+
+        let event = events.recv().await.expect("event");
+        assert_eq!(event.sequence, 1);
+        assert_eq!(
+            event.kind,
+            EngineEventKind::TaskAdded {
+                task_id: outcome.task_id.clone(),
+                duplicate: false
+            }
+        );
+
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks.len(), 1);
+        assert_eq!(snapshot.tasks[0].task_id, outcome.task_id);
+        assert_eq!(snapshot.sequence, 1);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_add_returns_the_existing_task_and_skips_the_backend() {
+        let dir = temp_dir("engine-duplicate");
+        let backend = FakeBackend::new(key(2));
+        let engine = service(&dir, backend).await;
+        engine.backend().clear_calls();
+        let mut events = engine.subscribe();
+
+        let first = engine.add(magnet(), options(&dir)).await.expect("first");
+        let second = engine.add(magnet(), options(&dir)).await.expect("second");
+
+        assert_eq!(first.task_id, second.task_id);
+        assert!(!first.is_duplicate);
+        assert!(second.is_duplicate);
+        assert_eq!(engine.backend().count_calls("add"), 1);
+        assert_eq!(engine.snapshot().await.expect("snapshot").tasks.len(), 1);
+
+        let duplicate_event = events.recv().await.expect("first event");
+        assert_eq!(
+            duplicate_event.kind,
+            EngineEventKind::TaskAdded {
+                task_id: first.task_id.clone(),
+                duplicate: false
+            }
+        );
+        let second_event = events.recv().await.expect("second event");
+        assert_eq!(
+            second_event.kind,
+            EngineEventKind::TaskAdded {
+                task_id: first.task_id.clone(),
+                duplicate: true
+            }
+        );
+        assert_eq!(second_event.sequence, duplicate_event.sequence + 1);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_add_leaves_no_task_and_the_next_add_succeeds() {
+        let dir = temp_dir("engine-add-failure");
+        let backend = FakeBackend::new(key(3));
+        backend.set_add_behaviour(AddBehaviour::Fail("no space left".to_owned()));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+
+        match engine.add(magnet(), options(&dir)).await {
+            Err(EngineError::Engine { message }) => assert!(message.contains("no space")),
+            other => panic!("expected an engine error, got {other:?}"),
+        }
+        assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+
+        engine.backend().set_add_behaviour(AddBehaviour::Ok);
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("retry");
+        assert!(!outcome.is_duplicate);
+        assert_eq!(engine.snapshot().await.expect("snapshot").tasks.len(), 1);
+
+        // Only the successful add produced an event.
+        let event = events.recv().await.expect("event");
+        assert_eq!(
+            event.kind,
+            EngineEventKind::TaskAdded {
+                task_id: outcome.task_id,
+                duplicate: false
+            }
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_input_never_reaches_the_registry() {
+        let dir = temp_dir("engine-bad-input");
+        let backend = FakeBackend::new(key(4));
+        let engine = service(&dir, backend).await;
+        let empty = AddInput::Magnet("   ".to_owned());
+
+        match engine.add(empty, options(&dir)).await {
+            Err(EngineError::InvalidInput { field, .. }) => assert_eq!(field, "magnet"),
+            other => panic!("expected invalid input, got {other:?}"),
+        }
+        assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancel_add_removes_a_pending_task() {
+        let dir = temp_dir("engine-cancel");
+        let started = Arc::new(Notify::new());
+        let gate = Arc::new(Notify::new());
+        let backend = FakeBackend::new(key(5));
+        backend.set_add_behaviour(AddBehaviour::Blocked {
+            started: Arc::clone(&started),
+            gate: Arc::clone(&gate),
+        });
+        let engine = Arc::new(service(&dir, backend).await);
+
+        let add_engine = Arc::clone(&engine);
+        let add_dir = dir.clone();
+        let pending = tokio::spawn(async move {
+            add_engine
+                .add(
+                    AddInput::Magnet("magnet:?xt=urn:btih:bbbb".to_owned()),
+                    AddOptions {
+                        save_path: add_dir.clone(),
+                    },
+                )
+                .await
+        });
+
+        started.notified().await;
+        let task_id = engine
+            .snapshot()
+            .await
+            .expect("snapshot")
+            .tasks
+            .first()
+            .expect("the add is recorded while pending")
+            .task_id
+            .clone();
+        assert!(engine.registry_is_adding(&task_id));
+
+        engine.cancel_add(&task_id).await.expect("cancel");
+        assert_eq!(engine.backend().count_calls("cancel_add"), 1);
+        assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+
+        // The engine still completes the add it was given; the service must
+        // report that the task no longer exists instead of resurrecting it.
+        gate.notify_one();
+        match pending.await.expect("join") {
+            Err(EngineError::InvalidState { operation, .. }) => assert_eq!(operation, "add"),
+            other => panic!("expected an invalid-state error, got {other:?}"),
+        }
+        assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancel_add_after_the_engine_accepted_it_is_invalid_state() {
+        let dir = temp_dir("engine-cancel-late");
+        let backend = FakeBackend::new(key(6));
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        match engine.cancel_add(&outcome.task_id).await {
+            Err(EngineError::InvalidState { operation, .. }) => {
+                assert_eq!(operation, "cancel_add")
+            }
+            other => panic!("expected an invalid-state error, got {other:?}"),
+        }
+        match engine
+            .cancel_add(&TaskId::generate().expect("random"))
+            .await
+        {
+            Err(EngineError::NotFound { .. }) => {}
+            other => panic!("expected not-found, got {other:?}"),
+        }
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pause_and_resume_are_idempotent_and_survive_a_restart() {
+        let dir = temp_dir("engine-pause");
+        let backend = FakeBackend::new(key(7));
+        backend.set_status(Some(BackendStatus {
+            state: EngineState::Downloading,
+            paused: false,
+            error: None,
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            total_bytes: 0,
+        }));
+        let engine = service(&dir, backend).await;
+        engine.backend().clear_calls();
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        engine.pause(&outcome.task_id).await.expect("pause");
+        engine.pause(&outcome.task_id).await.expect("pause again");
+        assert_eq!(engine.backend().count_calls("pause"), 1);
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].state, TorrentState::Paused);
+        assert!(snapshot.tasks[0].paused);
+        engine.shutdown().await.expect("shutdown");
+
+        // A new process would see the task restored, along with the intent.
+        let restored =
+            EngineService::open(FakeBackend::new(key(7)), &dir, SessionLimits::unlimited())
+                .await
+                .expect("reopen");
+        let snapshot = restored.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks.len(), 1);
+        assert_eq!(snapshot.tasks[0].state, TorrentState::NotRunning);
+        assert!(snapshot.tasks[0].paused, "pause intent must survive");
+        assert!(snapshot.tasks[0].files.is_empty());
+        restored.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn remove_forwards_the_delete_flag_and_drops_the_record() {
+        let dir = temp_dir("engine-remove");
+        let backend = FakeBackend::new(key(8));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        let _ = events.recv().await.expect("add event");
+
+        engine.remove(&outcome.task_id, true).await.expect("remove");
+        assert_eq!(engine.backend().remove_flags(), vec![true]);
+        assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+        let event = events.recv().await.expect("remove event");
+        assert_eq!(
+            event.kind,
+            EngineEventKind::TaskRemoved {
+                task_id: outcome.task_id.clone()
+            }
+        );
+
+        match engine.remove(&outcome.task_id, false).await {
+            Err(EngineError::NotFound { .. }) => {}
+            other => panic!("expected not-found, got {other:?}"),
+        }
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn files_come_from_the_backend_and_unknown_tasks_fail() {
+        let dir = temp_dir("engine-files");
+        let backend = FakeBackend::new(key(9));
+        backend.set_files(vec![
+            file(0, "bundle/file-a.bin", 4_194_304),
+            file(1, "bundle/file-b.bin", 2_097_152),
+        ]);
+        backend.set_status(Some(BackendStatus {
+            state: EngineState::DownloadingMetadata,
+            paused: false,
+            error: None,
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            total_bytes: 6_291_456,
+        }));
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        let files = engine.files(&outcome.task_id).await.expect("files");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].size, 4_194_304);
+        assert_eq!(
+            engine.snapshot().await.expect("snapshot").tasks[0]
+                .files
+                .len(),
+            2
+        );
+
+        match engine.files(&TaskId::generate().expect("random")).await {
+            Err(EngineError::NotFound { .. }) => {}
+            other => panic!("expected not-found, got {other:?}"),
+        }
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn set_selection_validates_indices_before_touching_the_backend() {
+        let dir = temp_dir("engine-selection");
+        let backend = FakeBackend::new(key(10));
+        backend.set_files(vec![file(0, "a.bin", 1), file(1, "b.bin", 2)]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        engine
+            .set_selection(&outcome.task_id, FileSelection { selected: vec![1] })
+            .await
+            .expect("selection");
+        assert_eq!(engine.backend().selection(), vec![1]);
+
+        match engine
+            .set_selection(&outcome.task_id, FileSelection { selected: vec![2] })
+            .await
+        {
+            Err(EngineError::InvalidInput { field, .. }) => assert_eq!(field, "selection"),
+            other => panic!("expected invalid input, got {other:?}"),
+        }
+        match engine
+            .set_selection(
+                &outcome.task_id,
+                FileSelection {
+                    selected: vec![0, 0],
+                },
+            )
+            .await
+        {
+            Err(EngineError::InvalidInput { .. }) => {}
+            other => panic!("expected invalid input, got {other:?}"),
+        }
+        // An empty selection is allowed: it means "download nothing".
+        engine
+            .set_selection(&outcome.task_id, FileSelection { selected: vec![] })
+            .await
+            .expect("empty selection");
+        assert!(engine.backend().selection().is_empty());
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn session_limits_are_forwarded_and_visible_in_the_snapshot() {
+        let dir = temp_dir("engine-limits");
+        let backend = FakeBackend::new(key(11));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+        let limits = SessionLimits::new(256 * 1024, 0).expect("valid limits");
+
+        engine.set_session_limits(limits).await.expect("limits");
+        assert_eq!(engine.snapshot().await.expect("snapshot").limits, limits);
+        assert_eq!(engine.backend().limits(), limits);
+
+        let event = events.recv().await.expect("event");
+        assert_eq!(event.kind, EngineEventKind::LimitsChanged { limits });
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_lagging_subscriber_learns_how_much_it_missed() {
+        let dir = temp_dir("engine-lag");
+        let backend = FakeBackend::new(key(12));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+
+        for _ in 0..(EVENT_CAPACITY + 44) {
+            engine
+                .set_session_limits(SessionLimits::unlimited())
+                .await
+                .expect("limits");
+        }
+        match events.recv().await {
+            Err(crate::EventStreamError::Lagged(missed)) => {
+                assert!(missed > 0, "lag must report a positive count")
+            }
+            other => panic!("expected a lag error, got {other:?}"),
+        }
+        // After a lag, the snapshot is still a complete and consistent view.
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert!(snapshot.sequence >= (EVENT_CAPACITY + 44) as u64);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn shutdown_is_idempotent_and_blocks_later_calls() {
+        let dir = temp_dir("engine-shutdown");
+        let backend = FakeBackend::new(key(13));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+
+        engine.shutdown().await.expect("shutdown");
+        engine.shutdown().await.expect("shutdown again");
+        assert!(engine.backend().is_shutdown());
+
+        let event = events.recv().await.expect("shutdown event");
+        assert_eq!(event.kind, EngineEventKind::Shutdown);
+        match events.recv().await {
+            Err(crate::EventStreamError::Closed) => {}
+            other => panic!("expected a closed stream, got {other:?}"),
+        }
+
+        match engine.add(magnet(), options(&dir)).await {
+            Err(EngineError::Shutdown) => {}
+            other => panic!("expected a shutdown error, got {other:?}"),
+        }
+        assert!(matches!(
+            engine.snapshot().await,
+            Err(EngineError::Shutdown)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn operations_outside_the_release_say_they_are_not_implemented() {
+        let dir = temp_dir("engine-not-implemented");
+        let backend = FakeBackend::new(key(14));
+        let engine = service(&dir, backend).await;
+        let task_id = TaskId::generate().expect("random");
+
+        for (operation, result) in [
+            ("queue_move", engine.queue_move(&task_id, 1).await),
+            (
+                "set_torrent_limits",
+                engine.set_torrent_limits(&task_id, 0, 0).await,
+            ),
+            (
+                "set_file_priorities",
+                engine.set_file_priorities(&task_id, vec![(0, 4)]).await,
+            ),
+        ] {
+            match result {
+                Err(EngineError::NotImplemented {
+                    operation: reported,
+                }) => {
+                    assert_eq!(reported, operation)
+                }
+                other => panic!("expected not-implemented for {operation}, got {other:?}"),
+            }
+        }
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_running_task_reports_its_engine_state() {
+        let dir = temp_dir("engine-state");
+        let backend = FakeBackend::new(key(15));
+        backend.set_status(Some(BackendStatus {
+            state: EngineState::Downloading,
+            paused: false,
+            error: None,
+            downloaded_bytes: 512,
+            uploaded_bytes: 64,
+            total_bytes: 4096,
+        }));
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        assert_eq!(task.task_id, outcome.task_id);
+        assert_eq!(task.state, TorrentState::Downloading);
+        assert_eq!(task.downloaded_bytes, 512);
+        assert_eq!(task.uploaded_bytes, 64);
+        assert_eq!(task.total_bytes, 4096);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

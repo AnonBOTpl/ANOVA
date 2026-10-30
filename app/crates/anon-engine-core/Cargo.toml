@@ -9,3 +9,7 @@ description = "Engine-neutral types and rules for the ANON Torrent engine adapte
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.3"
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }

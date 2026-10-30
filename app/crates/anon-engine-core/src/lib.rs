@@ -2,10 +2,19 @@
 //!
 //! Nothing in this crate depends on libtorrent or on its Rust binding. The
 //! public API of the engine uses only the types defined here; the
-//! libtorrent-backed adapter lives in `anon-engine-libtorrent` and translates
-//! into these types at its boundary.
+//! libtorrent-backed adapter lives in `anon-engine-libtorrent` and implements
+//! [`Backend`] by translating into these types.
 
+use std::future::Future;
+use std::pin::Pin;
+
+mod backend;
+mod dto;
+mod engine;
 mod error;
+mod events;
+#[cfg(test)]
+mod fake;
 mod limits;
 mod registry;
 mod state;
@@ -15,10 +24,20 @@ mod task_id;
 mod test_support;
 mod torrent_key;
 
+pub use backend::{Backend, BackendAddRequest, BackendStatus};
+pub use dto::{
+    AddInput, AddOptions, AddOutcome, EngineEvent, EngineEventKind, FileEntry, FileSelection,
+    Snapshot, TorrentSnapshot,
+};
+pub use engine::{EngineService, TorrentEngine};
 pub use error::EngineError;
+pub use events::{EventStream, EventStreamError};
 pub use limits::{MAX_LIMIT_BPS, SessionLimits, validate_limit_bps};
 pub use registry::{AddDecision, TaskRegistry};
 pub use state::{EngineState, TorrentState};
 pub use store::{TaskRecord, TaskStore, TorrentSource};
 pub use task_id::TaskId;
 pub use torrent_key::TorrentKey;
+
+/// A boxed, `Send` future used by both sides of the engine contract.
+pub type EngineFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, EngineError>> + Send + 'a>>;
