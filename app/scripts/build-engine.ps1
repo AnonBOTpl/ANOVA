@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('fetch', 'build', 'test', 'headless', 'all')]
+    [ValidateSet('fetch', 'build', 'test', 'headless', 'fmt', 'clippy', 'all')]
     [string]$Mode
 )
 $AppRoot = Split-Path -Parent $PSScriptRoot
@@ -79,6 +79,18 @@ function Invoke-Test {
     if ($LASTEXITCODE -ne 0) { throw ('cargo test failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'UNIT_TEST_RESULT: SUCCESS'
 }
+function Invoke-Fmt {
+    Write-Output 'COMMAND: cargo fmt --all -- --check'
+    & $cargo fmt --all -- --check
+    if ($LASTEXITCODE -ne 0) { throw ('cargo fmt --check failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'FMT_RESULT: SUCCESS'
+}
+function Invoke-Clippy {
+    Write-Output 'COMMAND: cargo clippy --workspace --all-targets --locked --offline -- -D warnings'
+    & $cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+    if ($LASTEXITCODE -ne 0) { throw ('cargo clippy failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'CLIPPY_RESULT: SUCCESS'
+}
 function Invoke-Headless {
     $testFile = Join-Path $adapterCrate 'tests\headless.rs'
     if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) {
@@ -97,6 +109,8 @@ try {
         'build' { Invoke-Build }
         'test' { Invoke-Test }
         'headless' { Invoke-Headless }
+        'fmt' { Invoke-Fmt }
+        'clippy' { Invoke-Clippy }
         'all' { Invoke-Build; Invoke-Test; Invoke-Headless }
     }
 } finally { Pop-Location }

@@ -11,7 +11,7 @@ if not defined ACTION goto :usage
 if /I "%ACTION%"=="help" goto :usage
 
 set "VALID="
-for %%M in (fetch build test headless all) do if /I "%ACTION%"=="%%M" set "VALID=1"
+for %%M in (fetch build test headless fmt clippy all) do if /I "%ACTION%"=="%%M" set "VALID=1"
 if not defined VALID (
     echo Unknown action: %ACTION%
     echo Run app.bat help for supported actions.
@@ -64,6 +64,8 @@ echo   fetch    one-time download of missing crates into the local deps\cargo-ho
 echo   build    cargo build --workspace --locked --offline
 echo   test     unit tests of anon-engine-core
 echo   headless headless integration test of anon-engine-libtorrent (stage 2, step 6)
+echo   fmt      cargo fmt --all -- --check
+echo   clippy   cargo clippy --workspace --all-targets -- -D warnings
 echo   all      build, unit tests and the headless test
 echo Each run creates a new log under app\logs and refuses to overwrite one.
 exit /b 0

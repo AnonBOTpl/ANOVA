@@ -20,11 +20,13 @@ pub enum EngineError {
     },
     /// No task with this identifier is known.
     NotFound { task_id: TaskId },
-    /// The operation is not valid for the task's current state.
+    /// The operation is not valid for the task's current state. `state` is
+    /// `None` when only the adapter's task phase is known, which is more
+    /// honest than inventing a domain state.
     InvalidState {
         task_id: TaskId,
         operation: &'static str,
-        state: TorrentState,
+        state: Option<TorrentState>,
     },
     /// The operation exists in the contract but is deliberately not
     /// implemented in v0.1. It never pretends to have run.
@@ -65,8 +67,13 @@ impl fmt::Display for EngineError {
             EngineError::InvalidState {
                 task_id,
                 operation,
-                state,
+                state: Some(state),
             } => write!(f, "cannot {operation} task {task_id} in state {state:?}"),
+            EngineError::InvalidState {
+                task_id,
+                operation,
+                state: None,
+            } => write!(f, "cannot {operation} task {task_id} in its current phase"),
             EngineError::NotImplemented { operation } => {
                 write!(f, "{operation} is not implemented in this version")
             }

@@ -55,14 +55,17 @@ impl TorrentKey {
     /// Whether the two keys identify the same torrent through any shared hash
     /// version.
     pub fn overlaps(&self, other: &TorrentKey) -> bool {
-        (self.v1.is_some() && self.v1 == other.v1)
-            || (self.v2.is_some() && self.v2 == other.v2)
+        (self.v1.is_some() && self.v1 == other.v1) || (self.v2.is_some() && self.v2 == other.v2)
     }
 
     /// Parses the persisted text form: 40 hex characters for v1, 64 for v2.
     pub fn parse_hex(v1: Option<&str>, v2: Option<&str>) -> Result<TorrentKey, EngineError> {
-        let v1 = v1.map(|text| parse_hex_bytes::<V1_LEN>("info_hash_v1", text)).transpose()?;
-        let v2 = v2.map(|text| parse_hex_bytes::<V2_LEN>("info_hash_v2", text)).transpose()?;
+        let v1 = v1
+            .map(|text| parse_hex_bytes::<V1_LEN>("info_hash_v1", text))
+            .transpose()?;
+        let v2 = v2
+            .map(|text| parse_hex_bytes::<V2_LEN>("info_hash_v2", text))
+            .transpose()?;
         TorrentKey::new(v1, v2)
     }
 
@@ -87,11 +90,11 @@ fn parse_hex_bytes<const N: usize>(
     }
     let mut out = [0_u8; N];
     let bytes = text.as_bytes();
-    for (index, chunk) in bytes.chunks_exact(2).enumerate() {
-        let high = hex_value(chunk[0]).ok_or_else(|| {
+    for index in 0..N {
+        let high = hex_value(bytes[index * 2]).ok_or_else(|| {
             EngineError::invalid_input(field, "must contain only lowercase hexadecimal characters")
         })?;
-        let low = hex_value(chunk[1]).ok_or_else(|| {
+        let low = hex_value(bytes[index * 2 + 1]).ok_or_else(|| {
             EngineError::invalid_input(field, "must contain only lowercase hexadecimal characters")
         })?;
         out[index] = (high << 4) | low;
@@ -135,7 +138,10 @@ mod tests {
         assert!(hybrid.overlaps(&by_v1));
         assert!(hybrid.overlaps(&by_v2));
         assert!(by_v1.overlaps(&hybrid), "overlap is symmetric");
-        assert!(!by_v1.overlaps(&by_v2), "different hash versions do not overlap");
+        assert!(
+            !by_v1.overlaps(&by_v2),
+            "different hash versions do not overlap"
+        );
         assert_ne!(hybrid, by_v1, "identity is not plain equality");
     }
 

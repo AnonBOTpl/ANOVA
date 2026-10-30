@@ -16,6 +16,7 @@ poc/libtorrent/fixtures/**
 /poc/libtorrent/BUILD.md
 /poc/libtorrent/POC-REPORT.md
 /poc/libtorrent/logs/*.md
+/devlog.md
 
 # Wyniki kompilacji i zależności frontendu
 target/

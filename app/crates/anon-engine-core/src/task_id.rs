@@ -31,7 +31,9 @@ impl TaskId {
     /// Validates a persisted or received identifier.
     pub fn parse(text: &str) -> Result<TaskId, EngineError> {
         if text.len() != TEXT_LEN {
-            return Err(reject("must be exactly 32 lowercase hexadecimal characters"));
+            return Err(reject(
+                "must be exactly 32 lowercase hexadecimal characters",
+            ));
         }
         if !text.bytes().all(is_lower_hex) {
             return Err(reject("must contain only lowercase hexadecimal characters"));
@@ -144,7 +146,10 @@ mod tests {
         let id = TaskId::generate().expect("random source unavailable");
         let json = serde_json::to_string(&id).expect("serialize");
         assert_eq!(json, format!("\"{}\"", id.as_str()));
-        assert_eq!(serde_json::from_str::<TaskId>(&json).expect("deserialize"), id);
+        assert_eq!(
+            serde_json::from_str::<TaskId>(&json).expect("deserialize"),
+            id
+        );
 
         assert!(serde_json::from_str::<TaskId>("\"not-a-task-id\"").is_err());
         assert!(serde_json::from_str::<TaskId>("\"\"").is_err());

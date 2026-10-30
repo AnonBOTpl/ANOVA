@@ -7,7 +7,5 @@ description = "Engine-neutral types and rules for the ANON Torrent engine adapte
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-getrandom = "0.3"
-
-[dev-dependencies]
 serde_json = "1"
+getrandom = "0.3"

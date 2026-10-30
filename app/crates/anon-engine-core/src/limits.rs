@@ -4,6 +4,10 @@
 //! settings. Negative values are rejected rather than silently reinterpreted,
 //! and values above the engine's `i32` range are rejected because the engine
 //! cannot represent them.
+//!
+//! The fields are private and every constructor validates, including
+//! deserialization: a JSON payload from the UI cannot smuggle in a limit the
+//! adapter would later truncate when handing it to the engine.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,9 +17,28 @@ use crate::EngineError;
 pub const MAX_LIMIT_BPS: i64 = i32::MAX as i64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SessionLimitsWire")]
 pub struct SessionLimits {
-    pub download_bytes_per_sec: u32,
-    pub upload_bytes_per_sec: u32,
+    download_bytes_per_sec: u32,
+    upload_bytes_per_sec: u32,
+}
+
+/// Deserialization form; validated by the `TryFrom` below.
+#[derive(Deserialize)]
+struct SessionLimitsWire {
+    download_bytes_per_sec: u32,
+    upload_bytes_per_sec: u32,
+}
+
+impl TryFrom<SessionLimitsWire> for SessionLimits {
+    type Error = EngineError;
+
+    fn try_from(wire: SessionLimitsWire) -> Result<SessionLimits, EngineError> {
+        SessionLimits::new(
+            i64::from(wire.download_bytes_per_sec),
+            i64::from(wire.upload_bytes_per_sec),
+        )
+    }
 }
 
 impl SessionLimits {
@@ -32,6 +55,25 @@ impl SessionLimits {
             download_bytes_per_sec: 0,
             upload_bytes_per_sec: 0,
         }
+    }
+
+    pub fn download_bytes_per_sec(&self) -> u32 {
+        self.download_bytes_per_sec
+    }
+
+    pub fn upload_bytes_per_sec(&self) -> u32 {
+        self.upload_bytes_per_sec
+    }
+
+    /// The engine limit for the download direction, safe to pass through
+    /// unchanged because construction caps the value at [`MAX_LIMIT_BPS`].
+    pub fn download_bps_i32(&self) -> i32 {
+        self.download_bytes_per_sec as i32
+    }
+
+    /// The engine limit for the upload direction, safe for the same reason.
+    pub fn upload_bps_i32(&self) -> i32 {
+        self.upload_bytes_per_sec as i32
     }
 
     pub fn download_is_unlimited(&self) -> bool {
@@ -73,6 +115,8 @@ mod tests {
         assert_eq!(limits, SessionLimits::unlimited());
         assert!(limits.download_is_unlimited());
         assert!(limits.upload_is_unlimited());
+        assert_eq!(limits.download_bps_i32(), 0);
+        assert_eq!(limits.upload_bps_i32(), 0);
     }
 
     #[test]
@@ -96,16 +140,18 @@ mod tests {
 
     #[test]
     fn maximum_is_inclusive_and_above_it_is_rejected() {
-        assert_eq!(validate_limit_bps("upload_bytes_per_sec", MAX_LIMIT_BPS), Ok(2_147_483_647));
+        assert_eq!(
+            validate_limit_bps("upload_bytes_per_sec", MAX_LIMIT_BPS),
+            Ok(2_147_483_647)
+        );
         assert!(validate_limit_bps("upload_bytes_per_sec", MAX_LIMIT_BPS + 1).is_err());
         assert!(validate_limit_bps("upload_bytes_per_sec", i64::MAX).is_err());
-        assert_eq!(
-            SessionLimits::new(MAX_LIMIT_BPS, 0),
-            Ok(SessionLimits {
-                download_bytes_per_sec: 2_147_483_647,
-                upload_bytes_per_sec: 0
-            })
-        );
+
+        let limits = SessionLimits::new(MAX_LIMIT_BPS, 0).expect("maximum is valid");
+        assert_eq!(limits.download_bytes_per_sec(), 2_147_483_647);
+        assert_eq!(limits.upload_bytes_per_sec(), 0);
+        assert_eq!(limits.download_bps_i32(), i32::MAX);
+        assert_eq!(limits.upload_bps_i32(), 0);
     }
 
     #[test]
@@ -116,11 +162,28 @@ mod tests {
             serde_json::from_str::<SessionLimits>(&json).expect("deserialize"),
             limits
         );
+        assert_eq!(limits.download_bytes_per_sec(), 262_144);
     }
 
     #[test]
     fn serde_rejects_negative_limits() {
         let json = r#"{"download_bytes_per_sec":-1,"upload_bytes_per_sec":0}"#;
         assert!(serde_json::from_str::<SessionLimits>(json).is_err());
+    }
+
+    #[test]
+    fn serde_rejects_values_above_the_engine_maximum() {
+        // `u32` accepts this value, so only the validating `TryFrom` catches it.
+        let above_download = r#"{"download_bytes_per_sec":4000000000,"upload_bytes_per_sec":0}"#;
+        match serde_json::from_str::<SessionLimits>(above_download) {
+            Err(error) => assert!(
+                error.to_string().contains("download_bytes_per_sec"),
+                "unexpected error: {error}"
+            ),
+            Ok(limits) => panic!("accepted a limit the engine cannot represent: {limits:?}"),
+        }
+
+        let above_upload = r#"{"download_bytes_per_sec":0,"upload_bytes_per_sec":4000000000}"#;
+        assert!(serde_json::from_str::<SessionLimits>(above_upload).is_err());
     }
 }

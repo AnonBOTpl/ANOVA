@@ -7,12 +7,18 @@
 
 mod error;
 mod limits;
+mod registry;
 mod state;
+mod store;
 mod task_id;
+#[cfg(test)]
+mod test_support;
 mod torrent_key;
 
 pub use error::EngineError;
 pub use limits::{MAX_LIMIT_BPS, SessionLimits, validate_limit_bps};
+pub use registry::{AddDecision, TaskRegistry};
 pub use state::{EngineState, TorrentState};
+pub use store::{TaskRecord, TaskStore, TorrentSource};
 pub use task_id::TaskId;
 pub use torrent_key::TorrentKey;

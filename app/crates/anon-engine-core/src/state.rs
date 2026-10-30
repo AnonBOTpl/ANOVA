@@ -39,7 +39,9 @@ pub enum TorrentState {
     /// adapter never reports this for a task it has just added.
     NotRunning,
     /// The engine reported an error; the message is a copy.
-    Error { message: String },
+    Error {
+        message: String,
+    },
     /// A state this version does not know.
     Unknown,
 }
@@ -78,11 +80,17 @@ mod tests {
     fn every_engine_state_has_a_domain_counterpart() {
         let cases = [
             (EngineState::CheckingFiles, TorrentState::CheckingFiles),
-            (EngineState::DownloadingMetadata, TorrentState::FetchingMetadata),
+            (
+                EngineState::DownloadingMetadata,
+                TorrentState::FetchingMetadata,
+            ),
             (EngineState::Downloading, TorrentState::Downloading),
             (EngineState::Finished, TorrentState::Finished),
             (EngineState::Seeding, TorrentState::Seeding),
-            (EngineState::CheckingResumeData, TorrentState::CheckingResumeData),
+            (
+                EngineState::CheckingResumeData,
+                TorrentState::CheckingResumeData,
+            ),
             (EngineState::Unknown, TorrentState::Unknown),
         ];
         for (engine, expected) in cases {
