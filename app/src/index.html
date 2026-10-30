@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ANOVA</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand">
+        <span class="mark">A</span>
+        <div>
+          <h1>ANOVA</h1>
+          <p class="muted">Panel diagnostyczny silnika</p>
+        </div>
+      </div>
+      <div class="bar-actions">
+        <button id="refresh" class="ghost">Odśwież snapshot</button>
+        <button id="shutdown" class="danger">Zamknij silnik</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="card">
+        <h2>Dodaj zadanie</h2>
+        <div class="field">
+          <label for="magnet">Magnet</label>
+          <div class="inline">
+            <input id="magnet" placeholder="magnet:?xt=urn:btih:…" autocomplete="off" />
+            <button id="add-magnet">Dodaj</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="torrent-path">Plik .torrent (ścieżka)</label>
+          <div class="inline">
+            <input id="torrent-path" placeholder="C:\…\plik.torrent" autocomplete="off" />
+            <button id="add-torrent">Dodaj</button>
+          </div>
+        </div>
+        <p class="muted" id="download-dir">Katalog pobierania: —</p>
+      </section>
+
+      <section class="card">
+        <h2>Limity sesji</h2>
+        <div class="limits">
+          <label for="limit-down">Pobieranie (KiB/s)</label>
+          <input id="limit-down" type="number" min="0" step="16" value="0" />
+          <label for="limit-up">Wysyłanie (KiB/s)</label>
+          <input id="limit-up" type="number" min="0" step="16" value="0" />
+          <button id="apply-limits">Zastosuj</button>
+        </div>
+        <p class="muted">0 oznacza brak limitu. Limit dotyczy całej sesji.</p>
+      </section>
+
+      <section class="card">
+        <h2>Zadania <span id="task-count" class="pill">0</span></h2>
+        <div id="tasks" class="tasks"></div>
+        <p id="empty" class="muted">Brak zadań. Dodaj magnet albo plik .torrent.</p>
+      </section>
+
+      <section class="card">
+        <h2>Zdarzenia <span id="sequence" class="pill">seq 0</span></h2>
+        <div id="events" class="events"></div>
+      </section>
+    </main>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

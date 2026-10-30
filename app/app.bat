@@ -62,7 +62,7 @@ echo Usage: app.bat ACTION [unique-run-id]
 echo Build and tests of the engine workspace (app\).
 echo   fetch    one-time download of missing crates into the local deps\cargo-home
 echo   build    cargo build --workspace --locked --offline
-echo   test     unit tests of anon-engine-core
+echo   test     cargo test --workspace (engine, adapter and shell)
 echo   headless headless integration test of anon-engine-libtorrent (stage 2, step 6)
 echo   fmt      cargo fmt --all -- --check
 echo   clippy   cargo clippy --workspace --all-targets -- -D warnings

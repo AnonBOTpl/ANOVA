@@ -1,0 +1,299 @@
+//! JSON shapes for the IPC boundary.
+//!
+//! Everything the window receives is defined here: command results use
+//! camelCase fields, failures carry a stable code the UI can switch on, and
+//! engine events travel inside a versioned envelope so a later shape change is
+//! recognisable instead of guessed.
+
+use anon_engine_core::{
+    AddOutcome, EngineError, EngineEvent, EngineEventKind, FileEntry, SessionLimits, Snapshot,
+    TorrentSnapshot, TorrentState,
+};
+use serde::Serialize;
+
+/// Version of the event envelope; bumped only when its shape breaks.
+pub const EVENT_VERSION: u8 = 1;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpcError {
+    /// Stable, machine-readable identifier. The UI switches on this, never on
+    /// the message.
+    pub code: &'static str,
+    pub message: String,
+    /// Present when the failure names a task.
+    pub task_id: Option<String>,
+}
+
+impl IpcError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> IpcError {
+        IpcError {
+            code,
+            message: message.into(),
+            task_id: None,
+        }
+    }
+}
+
+impl From<EngineError> for IpcError {
+    fn from(error: EngineError) -> IpcError {
+        let (code, task_id) = match &error {
+            EngineError::InvalidInput { .. } => ("invalid_input", None),
+            EngineError::InvalidLimit { .. } => ("invalid_limit", None),
+            EngineError::NotFound { task_id } => ("not_found", Some(task_id.to_string())),
+            EngineError::InvalidState { task_id, .. } => {
+                ("invalid_state", Some(task_id.to_string()))
+            }
+            EngineError::NotImplemented { .. } => ("not_implemented", None),
+            EngineError::Shutdown => ("shutdown", None),
+            EngineError::Storage { .. } => ("storage", None),
+            EngineError::Engine { .. } => ("engine", None),
+            EngineError::Internal { .. } => ("internal", None),
+            // The enum is non-exhaustive: a new adapter error must not become a
+            // panic in the shell.
+            _ => ("internal", None),
+        };
+        IpcError {
+            code,
+            message: error.to_string(),
+            task_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDto {
+    pub index: u32,
+    pub path: String,
+    pub size: u64,
+    pub selected: bool,
+}
+
+impl From<FileEntry> for FileDto {
+    fn from(file: FileEntry) -> FileDto {
+        FileDto {
+            index: file.index,
+            path: file.path,
+            size: file.size,
+            selected: file.selected,
+        }
+    }
+}
+
+/// Domain state in a shape the UI can switch on.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum StateDto {
+    FetchingMetadata,
+    CheckingFiles,
+    CheckingResumeData,
+    AwaitingSelection,
+    Downloading,
+    Finished,
+    Seeding,
+    Paused,
+    NotRunning,
+    Error { message: String },
+    Unknown,
+}
+
+impl From<TorrentState> for StateDto {
+    fn from(state: TorrentState) -> StateDto {
+        match state {
+            TorrentState::FetchingMetadata => StateDto::FetchingMetadata,
+            TorrentState::CheckingFiles => StateDto::CheckingFiles,
+            TorrentState::CheckingResumeData => StateDto::CheckingResumeData,
+            TorrentState::AwaitingSelection => StateDto::AwaitingSelection,
+            TorrentState::Downloading => StateDto::Downloading,
+            TorrentState::Finished => StateDto::Finished,
+            TorrentState::Seeding => StateDto::Seeding,
+            TorrentState::Paused => StateDto::Paused,
+            TorrentState::NotRunning => StateDto::NotRunning,
+            TorrentState::Error { message } => StateDto::Error { message },
+            // A state added to the engine later must not break the window.
+            _ => StateDto::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitsDto {
+    pub download_bps: u32,
+    pub upload_bps: u32,
+}
+
+impl From<SessionLimits> for LimitsDto {
+    fn from(limits: SessionLimits) -> LimitsDto {
+        LimitsDto {
+            download_bps: limits.download_bytes_per_sec(),
+            upload_bps: limits.upload_bytes_per_sec(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDto {
+    pub task_id: String,
+    pub state: StateDto,
+    pub save_path: String,
+    pub paused: bool,
+    pub files: Vec<FileDto>,
+    pub downloaded_bytes: u64,
+    pub uploaded_bytes: u64,
+    /// Size of the whole torrent.
+    pub total_bytes: u64,
+    /// Size of the files the user wants.
+    pub wanted_bytes: u64,
+    pub wanted_done_bytes: u64,
+    /// `null` while nothing is wanted, so the UI never divides by zero.
+    pub progress: Option<f64>,
+}
+
+impl From<TorrentSnapshot> for TaskDto {
+    fn from(task: TorrentSnapshot) -> TaskDto {
+        // Computed before the files are moved out of the snapshot.
+        let progress = task.progress();
+        TaskDto {
+            task_id: task.task_id.to_string(),
+            state: StateDto::from(task.state),
+            save_path: task.save_path,
+            paused: task.paused,
+            files: task.files.into_iter().map(FileDto::from).collect(),
+            downloaded_bytes: task.downloaded_bytes,
+            uploaded_bytes: task.uploaded_bytes,
+            total_bytes: task.total_bytes,
+            wanted_bytes: task.wanted_bytes,
+            wanted_done_bytes: task.wanted_done_bytes,
+            progress,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotDto {
+    pub sequence: u64,
+    pub limits: LimitsDto,
+    pub tasks: Vec<TaskDto>,
+}
+
+impl From<Snapshot> for SnapshotDto {
+    fn from(snapshot: Snapshot) -> SnapshotDto {
+        SnapshotDto {
+            sequence: snapshot.sequence,
+            limits: LimitsDto::from(snapshot.limits),
+            tasks: snapshot.tasks.into_iter().map(TaskDto::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddOutcomeDto {
+    pub task_id: String,
+    pub is_duplicate: bool,
+}
+
+impl From<AddOutcome> for AddOutcomeDto {
+    fn from(outcome: AddOutcome) -> AddOutcomeDto {
+        AddOutcomeDto {
+            task_id: outcome.task_id.to_string(),
+            is_duplicate: outcome.is_duplicate,
+        }
+    }
+}
+
+/// The versioned wrapper every engine event arrives in.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventEnvelope {
+    pub v: u8,
+    pub sequence: u64,
+    pub kind: EventKindDto,
+}
+
+impl From<EngineEvent> for EventEnvelope {
+    fn from(event: EngineEvent) -> EventEnvelope {
+        EventEnvelope {
+            v: EVENT_VERSION,
+            sequence: event.sequence,
+            kind: EventKindDto::from(event.kind),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum EventKindDto {
+    TaskAdded {
+        task_id: String,
+        duplicate: bool,
+    },
+    MetadataReceived {
+        task_id: String,
+        files: Vec<FileDto>,
+    },
+    PauseChanged {
+        task_id: String,
+        paused: bool,
+    },
+    SelectionChanged {
+        task_id: String,
+        selected: Vec<u32>,
+    },
+    TaskError {
+        task_id: String,
+        message: String,
+    },
+    LimitsChanged {
+        limits: LimitsDto,
+    },
+    TaskRemoved {
+        task_id: String,
+    },
+    Shutdown,
+    /// An event added to the engine later, forwarded without interpretation.
+    Unknown,
+}
+
+impl From<EngineEventKind> for EventKindDto {
+    fn from(kind: EngineEventKind) -> EventKindDto {
+        match kind {
+            EngineEventKind::TaskAdded { task_id, duplicate } => EventKindDto::TaskAdded {
+                task_id: task_id.to_string(),
+                duplicate,
+            },
+            EngineEventKind::MetadataReceived { task_id, files } => {
+                EventKindDto::MetadataReceived {
+                    task_id: task_id.to_string(),
+                    files: files.into_iter().map(FileDto::from).collect(),
+                }
+            }
+            EngineEventKind::PauseChanged { task_id, paused } => EventKindDto::PauseChanged {
+                task_id: task_id.to_string(),
+                paused,
+            },
+            EngineEventKind::SelectionChanged { task_id, selected } => {
+                EventKindDto::SelectionChanged {
+                    task_id: task_id.to_string(),
+                    selected,
+                }
+            }
+            EngineEventKind::TaskError { task_id, message } => EventKindDto::TaskError {
+                task_id: task_id.to_string(),
+                message,
+            },
+            EngineEventKind::LimitsChanged { limits } => EventKindDto::LimitsChanged {
+                limits: LimitsDto::from(limits),
+            },
+            EngineEventKind::TaskRemoved { task_id } => EventKindDto::TaskRemoved {
+                task_id: task_id.to_string(),
+            },
+            EngineEventKind::Shutdown => EventKindDto::Shutdown,
+            _ => EventKindDto::Unknown,
+        }
+    }
+}

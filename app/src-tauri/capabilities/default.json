@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The main window needs only the core defaults: the engine is reached through commands and events, never through plugins.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

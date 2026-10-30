@@ -1,0 +1,24 @@
+[package]
+name = "anova"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "ANOVA desktop shell: one engine session, IPC commands and versioned events"
+
+[lib]
+name = "anova_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anon-engine-core = { path = "../crates/anon-engine-core" }
+anon-engine-libtorrent = { path = "../crates/anon-engine-libtorrent" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
