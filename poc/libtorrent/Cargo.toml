@@ -1,0 +1,9 @@
+[package]
+name = "poc-libtorrent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rbtorrent = { path = "deps/rsbtd/rbtorrent" }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time"] }

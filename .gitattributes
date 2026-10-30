@@ -1,0 +1,17 @@
+* text=auto
+
+# Pliki binarne
+*.png binary
+*.jpg binary
+*.ico binary
+*.bin binary
+*.torrent binary
+*.fastresume binary
+*.exe binary
+*.dll binary
+*.lib binary
+
+# Skrypty Windows zachowują CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

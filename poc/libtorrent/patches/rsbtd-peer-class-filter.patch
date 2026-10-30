@@ -1,0 +1,19 @@
+--- a/rbtorrent/src/session.rs
++++ b/rbtorrent/src/session.rs
+@@ -423,6 +423,16 @@
+     pub fn set_ip_filter(&self, filter: &IpFilter) -> Result<()> {
+         // SAFETY: both pointers valid; filter is copied.
+         with_error(|err| unsafe { sys::ct_session_set_ip_filter(self.ptr(), filter.as_ptr(), err) })
++    }
++
++    /// Set the peer-class filter (copied). In this context filter values are
++    /// peer-class bit masks, not block/allow decisions. For example bit 0
++    /// assigns peers to libtorrent's global rate-limit class.
++    pub fn set_peer_class_filter(&self, filter: &IpFilter) -> Result<()> {
++        // SAFETY: both pointers valid; the native session copies the filter.
++        with_error(|err| unsafe {
++            sys::ct_session_set_peer_class_filter(self.ptr(), filter.as_ptr(), err)
++        })
+     }
+ 
+     /// Get a copy of the current IP filter.

@@ -1,0 +1,28 @@
+# Lokalne środowisko buildowania PoC (~15 GB): zależności, vcpkg, cache Cargo.
+# Odtworzenie opisuje poc/libtorrent/BUILD.md.
+poc/libtorrent/deps/
+
+# Artefakty testów PoC: duże pliki binarne, odtwarzalne przez poc.bat.
+# Wyjątkiem są małe checkpointy resume z T0.8 — unikalny dowód, dokumentacja się do nich odwołuje.
+poc/libtorrent/fixtures/**
+!poc/libtorrent/fixtures/**/
+!**/*.fastresume
+
+# Dokumentacja wewnętrzna — zostaje na dysku, poza repozytorium
+/AGENTS.md
+/PLAN.md
+/tasks.md
+/REPORT.md
+/poc/libtorrent/BUILD.md
+/poc/libtorrent/POC-REPORT.md
+/poc/libtorrent/logs/*.md
+
+# Wyniki kompilacji i zależności frontendu
+target/
+node_modules/
+dist/
+
+# Pliki systemowe
+Thumbs.db
+desktop.ini
+.DS_Store
