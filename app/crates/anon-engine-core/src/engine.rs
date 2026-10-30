@@ -212,10 +212,14 @@ impl<B: Backend> EngineService<B> {
                 Ok(()) | Err(EngineError::NotFound { .. }) => {}
                 Err(error) => return Err(error),
             }
-            return match self.registry.abort_add(task_id) {
-                Ok(()) | Err(EngineError::NotFound { .. }) => Ok(()),
-                Err(error) => Err(error),
-            };
+            match self.registry.abort_add(task_id) {
+                Ok(()) | Err(EngineError::NotFound { .. }) => return Ok(()),
+                // The add committed between the checks above. Dropping the
+                // record now would leave a torrent running that nothing
+                // tracks, so cancel it as an accepted task instead.
+                Err(EngineError::InvalidState { .. }) => {}
+                Err(error) => return Err(error),
+            }
         }
         // Accepted by the engine: cancelling means dropping the torrent before
         // any payload arrived. Data already transferred is not deleted here;
@@ -349,6 +353,8 @@ impl<B: Backend> EngineService<B> {
                     downloaded_bytes: status.downloaded_bytes,
                     uploaded_bytes: status.uploaded_bytes,
                     total_bytes: status.total_bytes,
+                    wanted_bytes: status.wanted_bytes,
+                    wanted_done_bytes: status.wanted_done_bytes,
                 },
                 // Restored from disk but not attached: the adapter says so
                 // instead of pretending the torrent runs.
@@ -361,6 +367,8 @@ impl<B: Backend> EngineService<B> {
                     downloaded_bytes: 0,
                     uploaded_bytes: 0,
                     total_bytes: 0,
+                    wanted_bytes: 0,
+                    wanted_done_bytes: 0,
                 },
             };
             tasks.push(task);
@@ -588,6 +596,8 @@ mod tests {
             downloaded_bytes: 4096,
             uploaded_bytes: 0,
             total_bytes: 1_000_000,
+            wanted_bytes: 1_000_000,
+            wanted_done_bytes: 4096,
         }));
         let engine = service(&dir, backend).await;
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
@@ -913,6 +923,8 @@ mod tests {
             downloaded_bytes: 0,
             uploaded_bytes: 0,
             total_bytes: 0,
+            wanted_bytes: 0,
+            wanted_done_bytes: 0,
         }));
         let engine = service(&dir, backend).await;
         engine.backend().clear_calls();
@@ -983,6 +995,8 @@ mod tests {
             downloaded_bytes: 0,
             uploaded_bytes: 0,
             total_bytes: 6_291_456,
+            wanted_bytes: 0,
+            wanted_done_bytes: 0,
         }));
         let engine = service(&dir, backend).await;
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
@@ -1163,6 +1177,8 @@ mod tests {
             downloaded_bytes: 512,
             uploaded_bytes: 64,
             total_bytes: 4096,
+            wanted_bytes: 4096,
+            wanted_done_bytes: 512,
         }));
         let engine = service(&dir, backend).await;
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");

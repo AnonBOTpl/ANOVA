@@ -27,7 +27,12 @@ pub struct BackendStatus {
     pub error: Option<String>,
     pub downloaded_bytes: u64,
     pub uploaded_bytes: u64,
+    /// Size of the whole torrent, not of the wanted subset.
     pub total_bytes: u64,
+    /// Size of the files the user wants; zero before a selection.
+    pub wanted_bytes: u64,
+    /// Bytes of the wanted subset already written.
+    pub wanted_done_bytes: u64,
 }
 
 /// Asynchronous notifications raised by the engine itself.
@@ -59,7 +64,11 @@ pub trait Backend: Send + Sync + 'static {
     /// payload progress arrive later.
     fn add(&self, task_id: TaskId, request: BackendAddRequest) -> EngineFuture<'_, ()>;
 
-    /// Aborts an add that has not completed yet.
+    /// Undoes an add: drops the torrent from the engine without touching data.
+    ///
+    /// libtorrent accepts a torrent before its metadata arrives, so the engine
+    /// has no separate "cancel" for one it already holds; this removes the
+    /// torrent and reports `NotFound` when it never held it.
     fn cancel_add<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
     fn pause<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;

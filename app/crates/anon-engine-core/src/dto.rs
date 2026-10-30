@@ -74,8 +74,22 @@ pub struct TorrentSnapshot {
     pub files: Vec<FileEntry>,
     pub downloaded_bytes: u64,
     pub uploaded_bytes: u64,
-    /// Zero while the metadata is unknown.
+    /// Size of the whole torrent; zero while the metadata is unknown.
     pub total_bytes: u64,
+    /// Size of the files the user wants; zero before a selection.
+    pub wanted_bytes: u64,
+    /// Bytes of the wanted subset already written to disk.
+    pub wanted_done_bytes: u64,
+}
+
+impl TorrentSnapshot {
+    /// Progress of the wanted subset, or `None` when nothing is wanted yet.
+    ///
+    /// Returning a percentage here would require dividing by zero before the
+    /// user selects a file, so callers get an explicit "unknown" instead.
+    pub fn progress(&self) -> Option<f64> {
+        (self.wanted_bytes > 0).then(|| self.wanted_done_bytes as f64 / self.wanted_bytes as f64)
+    }
 }
 
 /// Full state plus the sequence number it corresponds to, so a subscriber
@@ -124,4 +138,42 @@ pub enum EngineEventKind {
         task_id: TaskId,
     },
     Shutdown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TorrentState;
+
+    fn snapshot(wanted_bytes: u64, wanted_done_bytes: u64) -> TorrentSnapshot {
+        TorrentSnapshot {
+            task_id: TaskId::generate().expect("random task id"),
+            state: TorrentState::Downloading,
+            save_path: "C:\\downloads".to_owned(),
+            paused: false,
+            files: Vec::new(),
+            downloaded_bytes: wanted_done_bytes,
+            uploaded_bytes: 0,
+            total_bytes: 6_291_456,
+            wanted_bytes,
+            wanted_done_bytes,
+        }
+    }
+
+    #[test]
+    fn progress_of_an_empty_selection_is_unknown() {
+        assert_eq!(snapshot(0, 0).progress(), None);
+        assert_eq!(
+            snapshot(0, 0).progress(),
+            None,
+            "a zero wanted size must never divide"
+        );
+    }
+
+    #[test]
+    fn progress_is_wanted_done_over_wanted_size() {
+        assert_eq!(snapshot(4_194_304, 0).progress(), Some(0.0));
+        assert_eq!(snapshot(4_194_304, 2_097_152).progress(), Some(0.5));
+        assert_eq!(snapshot(4_194_304, 4_194_304).progress(), Some(1.0));
+    }
 }

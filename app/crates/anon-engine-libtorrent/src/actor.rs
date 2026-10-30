@@ -489,12 +489,19 @@ fn status(
     let has_metadata = !files.is_empty();
     let any_selected = files.iter().any(|file| file.selected);
     let downloaded_bytes = status.total_payload_download().max(0) as u64;
-    let state = if has_metadata && !any_selected && downloaded_bytes == 0 {
+    let reported = map_state(status.state());
+    let state = if has_metadata
+        && !any_selected
+        && downloaded_bytes == 0
+        && reported == EngineState::Finished
+    {
         // libtorrent reports `finished` when every priority is zero. Nothing was
-        // chosen yet, so calling that finished would mislead the UI.
+        // chosen yet, so calling that finished would mislead the UI. Only the
+        // finished state is reinterpreted: checking or downloading with no
+        // selection stays what the engine says.
         EngineState::AwaitingSelection
     } else {
-        map_state(status.state())
+        reported
     };
     Ok(Some(BackendStatus {
         state,
@@ -505,6 +512,8 @@ fn status(
         // The size of the torrent, not of the wanted subset: before a selection
         // the wanted size is zero and the user still needs to see the size.
         total_bytes: status.total().max(0) as u64,
+        wanted_bytes: status.total_wanted().max(0) as u64,
+        wanted_done_bytes: status.total_wanted_done().max(0) as u64,
     }))
 }
 

@@ -219,9 +219,20 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
         TorrentState::AwaitingSelection,
         "the engine finished early; the user has not chosen anything"
     );
+    let before_selection = task_snapshot(&after_metadata, &outcome.task_id);
     assert!(
-        task_snapshot(&after_metadata, &outcome.task_id).total_bytes > 0,
+        before_selection.total_bytes > 0,
         "the snapshot must carry the torrent size before a selection"
+    );
+    assert_eq!(
+        before_selection.wanted_bytes, 0,
+        "nothing is wanted before the user chooses a file"
+    );
+    assert_eq!(before_selection.wanted_done_bytes, 0);
+    assert_eq!(
+        before_selection.progress(),
+        None,
+        "progress of an empty selection must be unknown, not a division by zero"
     );
 
     // ---- no payload before selection, observed over three seconds.
@@ -235,15 +246,22 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
     let task = task_snapshot(&after, &outcome.task_id);
     assert_eq!(task.downloaded_bytes, 0, "payload arrived before selection");
     assert_eq!(task.state, TorrentState::AwaitingSelection);
+    assert_eq!(
+        task.wanted_bytes, 0,
+        "the wanted size grew without a selection"
+    );
+    assert_eq!(task.wanted_done_bytes, 0);
     assert!(
         task.files.iter().all(|file| !file.selected),
         "selection changed without a command"
     );
     println!(
-        "HEADLESS_BEFORE_SELECTION: payload_bytes={} files={} total_bytes={} state={:?}",
+        "HEADLESS_BEFORE_SELECTION: payload_bytes={} files={} total_bytes={} wanted_bytes={} wanted_done_bytes={} state={:?}",
         task.downloaded_bytes,
         task.files.len(),
         task.total_bytes,
+        task.wanted_bytes,
+        task.wanted_done_bytes,
         task.state
     );
 
