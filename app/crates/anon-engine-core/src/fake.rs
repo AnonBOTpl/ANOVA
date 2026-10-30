@@ -33,6 +33,7 @@ pub(crate) struct FakeBackend {
     selection: Mutex<Vec<u32>>,
     remove_flags: Mutex<Vec<bool>>,
     sink: Mutex<Option<UnboundedSender<BackendEvent>>>,
+    status_event: Mutex<Option<BackendEvent>>,
     shutdown: AtomicBool,
 }
 
@@ -48,6 +49,7 @@ impl FakeBackend {
             selection: Mutex::new(Vec::new()),
             remove_flags: Mutex::new(Vec::new()),
             sink: Mutex::new(None),
+            status_event: Mutex::new(None),
             shutdown: AtomicBool::new(false),
         }
     }
@@ -99,6 +101,12 @@ impl FakeBackend {
         if let Some(sink) = sink.as_ref() {
             let _ = sink.send(event);
         }
+    }
+
+    /// Publishes `event` from inside the next `status` call, which is how a
+    /// notification lands in the middle of a snapshot.
+    pub(crate) fn emit_on_next_status(&self, event: BackendEvent) {
+        *self.status_event.lock().expect("fake lock") = Some(event);
     }
 
     fn record(&self, name: &'static str) {
@@ -174,6 +182,10 @@ impl Backend for FakeBackend {
 
     fn status<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, Option<BackendStatus>> {
         self.record("status");
+        let pending = self.status_event.lock().expect("fake lock").take();
+        if let Some(event) = pending {
+            self.emit(event);
+        }
         let status = self.status.lock().expect("fake lock").clone();
         Box::pin(async move { Ok(status) })
     }

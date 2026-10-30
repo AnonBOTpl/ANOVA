@@ -204,20 +204,41 @@ impl<B: Backend> EngineService<B> {
 
     async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
-        if !self.registry.is_adding(task_id) {
-            return Err(match self.registry.record(task_id) {
-                Some(_) => EngineError::InvalidState {
-                    task_id: task_id.clone(),
-                    operation: "cancel_add",
-                    state: None,
-                },
-                None => EngineError::NotFound {
-                    task_id: task_id.clone(),
-                },
+        self.record(task_id)?;
+        if self.registry.is_adding(task_id) {
+            // The identifier is durable but the engine may not have the torrent
+            // yet; either way the record must not survive the cancellation.
+            match self.backend.cancel_add(task_id).await {
+                Ok(()) | Err(EngineError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+            return match self.registry.abort_add(task_id) {
+                Ok(()) | Err(EngineError::NotFound { .. }) => Ok(()),
+                Err(error) => Err(error),
+            };
+        }
+        // Accepted by the engine: cancelling means dropping the torrent before
+        // any payload arrived. Data already transferred is not deleted here;
+        // that is what `remove(delete_data)` is for.
+        if let Some(status) = self.backend.status(task_id).await?
+            && status.downloaded_bytes > 0
+        {
+            return Err(EngineError::InvalidState {
+                task_id: task_id.clone(),
+                operation: "cancel_add",
+                state: Some(TorrentState::Downloading),
             });
         }
-        self.backend.cancel_add(task_id).await?;
-        self.registry.abort_add(task_id)
+        match self.backend.cancel_add(task_id).await {
+            // Nothing attached to the engine: there is nothing left to cancel.
+            Ok(()) | Err(EngineError::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        self.registry.remove(task_id)?;
+        self.publish(EngineEventKind::TaskRemoved {
+            task_id: task_id.clone(),
+        });
+        Ok(())
     }
 
     async fn pause_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
@@ -307,6 +328,10 @@ impl<B: Backend> EngineService<B> {
 
     async fn snapshot_impl(&self) -> Result<Snapshot, EngineError> {
         self.ensure_running()?;
+        // Read the sequence first: an event published while the tasks are being
+        // collected must be ahead of this snapshot, so the subscriber refetches
+        // instead of silently missing the change.
+        let sequence = self.bus.sequence();
         let mut tasks = Vec::new();
         for record in self.registry.records() {
             let status = self.backend.status(&record.task_id).await?;
@@ -343,7 +368,7 @@ impl<B: Backend> EngineService<B> {
         Ok(Snapshot {
             tasks,
             limits: self.current_limits(),
-            sequence: self.bus.sequence(),
+            sequence,
         })
     }
 
@@ -518,6 +543,94 @@ mod tests {
             size,
             selected: false,
         }
+    }
+
+    #[tokio::test]
+    async fn cancel_add_drops_a_task_the_engine_accepted_before_any_payload() {
+        let dir = temp_dir("engine-cancel-accepted");
+        let backend = FakeBackend::new(key(14));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        let _ = events.recv().await.expect("task added");
+
+        engine
+            .cancel_add(&outcome.task_id)
+            .await
+            .expect("cancel an accepted task");
+        assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+        assert_eq!(engine.backend().count_calls("cancel_add"), 1);
+
+        let event = events.recv().await.expect("removal event");
+        assert_eq!(
+            event.kind,
+            EngineEventKind::TaskRemoved {
+                task_id: outcome.task_id.clone()
+            }
+        );
+        // The record is gone, so a second cancel is a plain not-found.
+        assert!(matches!(
+            engine.cancel_add(&outcome.task_id).await,
+            Err(EngineError::NotFound { .. })
+        ));
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancel_add_refuses_to_drop_a_task_that_already_downloaded_payload() {
+        let dir = temp_dir("engine-cancel-payload");
+        let backend = FakeBackend::new(key(15));
+        backend.set_status(Some(BackendStatus {
+            state: EngineState::Downloading,
+            paused: false,
+            error: None,
+            downloaded_bytes: 4096,
+            uploaded_bytes: 0,
+            total_bytes: 1_000_000,
+        }));
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        match engine.cancel_add(&outcome.task_id).await {
+            Err(EngineError::InvalidState { operation, .. }) => {
+                assert_eq!(operation, "cancel_add")
+            }
+            other => panic!("expected an invalid-state error, got {other:?}"),
+        }
+        assert_eq!(engine.backend().count_calls("cancel_add"), 0);
+        assert_eq!(engine.snapshot().await.expect("snapshot").tasks.len(), 1);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_reports_the_sequence_from_before_it_collected_tasks() {
+        let dir = temp_dir("engine-snapshot-sequence");
+        let backend = FakeBackend::new(key(16));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        let _ = events.recv().await.expect("task added");
+
+        // The notification is published while the snapshot is collecting.
+        engine
+            .backend()
+            .emit_on_next_status(BackendEvent::MetadataReceived {
+                task_id: outcome.task_id.clone(),
+                files: vec![file(0, "a.bin", 10)],
+            });
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(
+            snapshot.sequence, 1,
+            "an event published during collection must be after this snapshot"
+        );
+
+        let event = events.recv().await.expect("metadata event");
+        assert_eq!(event.sequence, 2);
+        assert!(snapshot.sequence < event.sequence);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -773,18 +886,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancel_add_after_the_engine_accepted_it_is_invalid_state() {
+    async fn cancelling_an_unknown_task_is_not_found() {
         let dir = temp_dir("engine-cancel-late");
         let backend = FakeBackend::new(key(6));
         let engine = service(&dir, backend).await;
-        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
 
-        match engine.cancel_add(&outcome.task_id).await {
-            Err(EngineError::InvalidState { operation, .. }) => {
-                assert_eq!(operation, "cancel_add")
-            }
-            other => panic!("expected an invalid-state error, got {other:?}"),
-        }
         match engine
             .cancel_add(&TaskId::generate().expect("random"))
             .await

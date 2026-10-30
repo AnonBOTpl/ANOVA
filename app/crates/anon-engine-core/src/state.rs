@@ -14,6 +14,9 @@ pub enum EngineState {
     CheckingFiles,
     DownloadingMetadata,
     Downloading,
+    /// Metadata is known, no file is selected yet and no payload arrived.
+    /// libtorrent calls this torrent `finished`; for the user it is not.
+    AwaitingSelection,
     Finished,
     Seeding,
     CheckingResumeData,
@@ -29,6 +32,9 @@ pub enum TorrentState {
     FetchingMetadata,
     CheckingFiles,
     CheckingResumeData,
+    /// The file list is known but nothing is selected, so nothing downloads
+    /// until the user chooses. Showing `Finished` here would be wrong.
+    AwaitingSelection,
     Downloading,
     Finished,
     Seeding,
@@ -63,6 +69,7 @@ impl TorrentState {
         match state {
             EngineState::CheckingFiles => TorrentState::CheckingFiles,
             EngineState::DownloadingMetadata => TorrentState::FetchingMetadata,
+            EngineState::AwaitingSelection => TorrentState::AwaitingSelection,
             EngineState::Downloading => TorrentState::Downloading,
             EngineState::Finished => TorrentState::Finished,
             EngineState::Seeding => TorrentState::Seeding,
@@ -85,6 +92,10 @@ mod tests {
                 TorrentState::FetchingMetadata,
             ),
             (EngineState::Downloading, TorrentState::Downloading),
+            (
+                EngineState::AwaitingSelection,
+                TorrentState::AwaitingSelection,
+            ),
             (EngineState::Finished, TorrentState::Finished),
             (EngineState::Seeding, TorrentState::Seeding),
             (
@@ -111,9 +122,27 @@ mod tests {
     }
 
     #[test]
+    fn no_selection_is_not_finished_and_not_paused() {
+        assert_eq!(
+            TorrentState::from_engine(EngineState::AwaitingSelection, false, None),
+            TorrentState::AwaitingSelection
+        );
+        assert_ne!(
+            TorrentState::from_engine(EngineState::AwaitingSelection, false, None),
+            TorrentState::Finished
+        );
+        // The user's pause intent is still the stronger statement.
+        assert_eq!(
+            TorrentState::from_engine(EngineState::AwaitingSelection, true, None),
+            TorrentState::Paused
+        );
+    }
+
+    #[test]
     fn pause_intent_wins_over_the_engine_state() {
         for engine in [
             EngineState::DownloadingMetadata,
+            EngineState::AwaitingSelection,
             EngineState::Downloading,
             EngineState::Seeding,
         ] {
@@ -152,6 +181,7 @@ mod tests {
     fn states_round_trip_through_json() {
         for state in [
             TorrentState::FetchingMetadata,
+            TorrentState::AwaitingSelection,
             TorrentState::Paused,
             TorrentState::NotRunning,
             TorrentState::Error {

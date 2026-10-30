@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anon_engine_core::{
-    BackendAddRequest, BackendEvent, BackendStatus, EngineError, FileEntry, SessionLimits, TaskId,
-    TorrentKey, TorrentSource, TorrentState,
+    BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState, FileEntry,
+    SessionLimits, TaskId, TorrentKey, TorrentSource, TorrentState,
 };
 use rbtorrent::{
     AddTorrentParams, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -233,7 +233,7 @@ async fn handle(
             let _ = reply.send(add(alerts, session, keys, task_id, request, sink.as_ref()).await);
         }
         Command::CancelAdd { task_id, reply } => {
-            let _ = reply.send(cancel_add(keys, task_id));
+            let _ = reply.send(cancel_add(session, keys, &task_id));
         }
         Command::Pause { task_id, reply } => {
             let _ = reply.send(pause(session, keys, &task_id));
@@ -335,18 +335,16 @@ async fn add(
     }
 }
 
-fn cancel_add(keys: &mut HashMap<TaskId, TorrentKey>, task_id: TaskId) -> Result<(), EngineError> {
-    if keys.contains_key(&task_id) {
-        // libtorrent accepts a torrent before metadata arrives, so by the time
-        // this command is processed the add has completed. Removing is then the
-        // only honest operation.
-        return Err(EngineError::InvalidState {
-            task_id,
-            operation: "cancel_add",
-            state: None,
-        });
-    }
-    Err(EngineError::NotFound { task_id })
+fn cancel_add(
+    session: &Session,
+    keys: &mut HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+) -> Result<(), EngineError> {
+    // libtorrent accepts a torrent before metadata arrives, so a cancelled add
+    // is a torrent the engine already holds. Dropping it without touching the
+    // data is the operation the user asked for; there is no separate "cancel"
+    // in the engine for a torrent that exists.
+    remove(session, keys, task_id, false)
 }
 
 fn find_handle<'s>(
@@ -475,15 +473,38 @@ fn status(
     keys: &HashMap<TaskId, TorrentKey>,
     task_id: &TaskId,
 ) -> Result<Option<BackendStatus>, EngineError> {
-    let handle = find_handle(session, keys, task_id)?;
+    if !keys.contains_key(task_id) {
+        // Restored from disk, or the add has not reached the engine yet.
+        // `None` says "not attached"; an error would break the whole snapshot.
+        return Ok(None);
+    }
+    let handle = match find_handle(session, keys, task_id) {
+        Ok(handle) => handle,
+        // The torrent was removed between the two lookups.
+        Err(EngineError::NotFound { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let status = handle.status(0).map_err(map_engine_error)?;
+    let files = collect_files(&handle)?;
+    let has_metadata = !files.is_empty();
+    let any_selected = files.iter().any(|file| file.selected);
+    let downloaded_bytes = status.total_payload_download().max(0) as u64;
+    let state = if has_metadata && !any_selected && downloaded_bytes == 0 {
+        // libtorrent reports `finished` when every priority is zero. Nothing was
+        // chosen yet, so calling that finished would mislead the UI.
+        EngineState::AwaitingSelection
+    } else {
+        map_state(status.state())
+    };
     Ok(Some(BackendStatus {
-        state: map_state(status.state()),
+        state,
         paused: handle.is_paused(),
         error: status.error().map(|error| error.to_string()),
-        downloaded_bytes: status.total_payload_download().max(0) as u64,
+        downloaded_bytes,
         uploaded_bytes: status.total_payload_upload().max(0) as u64,
-        total_bytes: status.total_wanted().max(0) as u64,
+        // The size of the torrent, not of the wanted subset: before a selection
+        // the wanted size is zero and the user still needs to see the size.
+        total_bytes: status.total().max(0) as u64,
     }))
 }
 

@@ -1,50 +1,85 @@
-//! Smoke test on a real libtorrent session: starting, limits, snapshot and
-//! shutdown. No torrent is added and no network peer is contacted.
+//! Session-level tests on a real libtorrent session, without the network.
+
+mod common;
 
 use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use anon_engine_core::{EngineService, SessionLimits, TorrentEngine};
+use anon_engine_core::{
+    AddInput, AddOptions, EngineService, SessionLimits, TorrentEngine, TorrentState,
+};
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 
-fn temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    let mut path = std::env::temp_dir();
-    path.push(format!(
-        "anon-adapter-{label}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&path).expect("could not create a temporary directory");
-    path
-}
-
-#[tokio::test]
-async fn a_session_starts_answers_commands_and_stops() {
-    let dir = temp_dir("smoke");
-    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("start the session");
-
-    let limits = SessionLimits::new(256 * 1024, 0).expect("valid limits");
-    let engine = EngineService::open(backend, &dir, limits)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_opens_and_accepts_new_limits() {
+    let run = common::temp_dir("session");
+    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("session");
+    let engine = EngineService::open(backend, run.join("state"), SessionLimits::unlimited())
         .await
-        .expect("open the engine");
+        .expect("open");
 
     let snapshot = engine.snapshot().await.expect("snapshot");
     assert!(snapshot.tasks.is_empty());
-    assert_eq!(snapshot.limits, limits);
+    assert_eq!(snapshot.limits, SessionLimits::unlimited());
 
-    engine
-        .set_session_limits(SessionLimits::unlimited())
-        .await
-        .expect("apply limits");
+    let limits = SessionLimits::new(262_144, 262_144).expect("limits");
+    engine.set_session_limits(limits).await.expect("set limits");
     assert_eq!(
         engine.snapshot().await.expect("snapshot").limits,
-        SessionLimits::unlimited()
+        limits,
+        "limits are reported back"
     );
 
     engine.shutdown().await.expect("shutdown");
-    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&run);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_restored_from_disk_is_not_running() {
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
+    let torrent_path = fixture.join("fixture.torrent");
+    let run = common::temp_dir("restart");
+    let state_dir = run.join("state");
+
+    let task_id = {
+        let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("first session");
+        let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+            .await
+            .expect("open");
+        let outcome = engine
+            .add(
+                AddInput::TorrentFile(torrent_path.clone()),
+                AddOptions {
+                    save_path: run.join("download"),
+                },
+            )
+            .await
+            .expect("add");
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks.len(), 1);
+        assert_ne!(
+            snapshot.tasks[0].state,
+            TorrentState::NotRunning,
+            "a task the engine accepted must not look restored"
+        );
+        engine.shutdown().await.expect("shutdown");
+        outcome.task_id
+    };
+
+    // A fresh session over the same state directory: the record is there, the
+    // engine knows nothing about the torrent.
+    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("second session");
+    let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+        .await
+        .expect("reopen");
+    let snapshot = engine.snapshot().await.expect("snapshot after restart");
+    assert_eq!(snapshot.tasks.len(), 1, "the task must survive the restart");
+    assert_eq!(snapshot.tasks[0].task_id, task_id);
+    assert_eq!(snapshot.tasks[0].state, TorrentState::NotRunning);
+    assert!(snapshot.tasks[0].files.is_empty());
+
+    engine.shutdown().await.expect("shutdown");
+    let _ = fs::remove_dir_all(&run);
 }

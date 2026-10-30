@@ -1,15 +1,17 @@
-//! Headless acceptance test: a trackerless magnet from the existing PoC
-//! fixture reaches `FetchingMetadata`, receives metadata from a local seed,
-//! lists both files, and downloads no payload before a file is selected.
+//! Headless acceptance test: a trackerless magnet from a PoC fixture reaches
+//! `FetchingMetadata`, receives metadata from a local seed, lists both files,
+//! reports `AwaitingSelection`, and downloads no payload before a file is
+//! selected.
 //!
 //! Both sessions are loopback-only (DHT, LSD, UPnP, NAT-PMP and uTP disabled)
 //! and the peer is connected explicitly, so the test never touches the network
 //! beyond localhost.
 
+mod common;
+
 use std::fs;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anon_engine_core::{
     AddInput, AddOptions, EngineEventKind, EngineService, FileEntry, FileSelection, SessionLimits,
@@ -19,30 +21,8 @@ use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use rbtorrent::AddTorrentParams;
 use tokio::time::sleep;
 
-const FIXTURE: &str = "poc/libtorrent/fixtures/t03-20261030T145923224-9004";
 const POLL: Duration = Duration::from_millis(100);
 const DEADLINE: Duration = Duration::from_secs(30);
-
-fn project_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("could not resolve the project root")
-}
-
-fn temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    let mut path = std::env::temp_dir();
-    path.push(format!(
-        "anon-headless-{label}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&path).expect("could not create a temporary directory");
-    path
-}
 
 fn task_snapshot<'a>(snapshot: &'a Snapshot, task_id: &TaskId) -> &'a TorrentSnapshot {
     snapshot
@@ -103,21 +83,13 @@ async fn wait_for_files(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
-    let root = project_root();
-    let fixture = root.join(FIXTURE);
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
     let torrent_path = fixture.join("fixture.torrent");
-    assert!(
-        torrent_path.is_file(),
-        "missing fixture torrent: {}",
-        torrent_path.display()
-    );
-    assert!(
-        fixture.join("seed/bundle/file-a.bin").is_file(),
-        "missing fixture payload under {}",
-        fixture.display()
-    );
 
-    let run = temp_dir("magnet");
+    let run = common::temp_dir("magnet");
     let download_root = run.join("download");
     fs::create_dir_all(&download_root).expect("download root");
 
@@ -240,6 +212,18 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
         other => panic!("unexpected event: {other:?}"),
     }
 
+    // Metadata without a selection is not "finished": nothing was downloaded.
+    let after_metadata = downloader.snapshot().await.expect("snapshot");
+    assert_eq!(
+        task_snapshot(&after_metadata, &outcome.task_id).state,
+        TorrentState::AwaitingSelection,
+        "the engine finished early; the user has not chosen anything"
+    );
+    assert!(
+        task_snapshot(&after_metadata, &outcome.task_id).total_bytes > 0,
+        "the snapshot must carry the torrent size before a selection"
+    );
+
     // ---- no payload before selection, observed over three seconds.
     let before = downloader.snapshot().await.expect("snapshot");
     let downloaded_before = task_snapshot(&before, &outcome.task_id).downloaded_bytes;
@@ -250,14 +234,16 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
     let after = downloader.snapshot().await.expect("snapshot");
     let task = task_snapshot(&after, &outcome.task_id);
     assert_eq!(task.downloaded_bytes, 0, "payload arrived before selection");
+    assert_eq!(task.state, TorrentState::AwaitingSelection);
     assert!(
         task.files.iter().all(|file| !file.selected),
         "selection changed without a command"
     );
     println!(
-        "HEADLESS_BEFORE_SELECTION: payload_bytes={} files={} state={:?}",
+        "HEADLESS_BEFORE_SELECTION: payload_bytes={} files={} total_bytes={} state={:?}",
         task.downloaded_bytes,
         task.files.len(),
+        task.total_bytes,
         task.state
     );
 

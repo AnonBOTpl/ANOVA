@@ -24,6 +24,9 @@ target/
 node_modules/
 dist/
 
+# Lokalne pliki narzędzia (project-id itp.)
+.freebuff/
+
 # Pliki systemowe
 Thumbs.db
 desktop.ini
