@@ -54,7 +54,7 @@ pub trait Backend: Send + Sync + 'static {
 
     /// Last known status, or `None` when the task is not attached to the
     /// engine (for example a task restored from disk before a resume).
-    fn status(&self, task_id: &TaskId) -> Result<Option<BackendStatus>, EngineError>;
+    fn status<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Option<BackendStatus>>;
 
     fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()>;
 

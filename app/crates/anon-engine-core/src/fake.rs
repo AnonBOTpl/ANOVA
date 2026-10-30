@@ -156,9 +156,10 @@ impl Backend for FakeBackend {
         Box::pin(async { Ok(()) })
     }
 
-    fn status(&self, _task_id: &TaskId) -> Result<Option<BackendStatus>, EngineError> {
+    fn status<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, Option<BackendStatus>> {
         self.record("status");
-        Ok(self.status.lock().expect("fake lock").clone())
+        let status = self.status.lock().expect("fake lock").clone();
+        Box::pin(async move { Ok(status) })
     }
 
     fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()> {

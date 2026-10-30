@@ -74,10 +74,10 @@ function Invoke-Build {
     Write-Output 'BUILD_RESULT: SUCCESS'
 }
 function Invoke-Test {
-    Write-Output 'COMMAND: cargo test -p anon-engine-core --locked --offline'
-    & $cargo test -p anon-engine-core --locked --offline
+    Write-Output 'COMMAND: cargo test --workspace --locked --offline'
+    & $cargo test --workspace --locked --offline
     if ($LASTEXITCODE -ne 0) { throw ('cargo test failed, exit {0}' -f $LASTEXITCODE) }
-    Write-Output 'UNIT_TEST_RESULT: SUCCESS'
+    Write-Output 'TEST_RESULT: SUCCESS'
 }
 function Invoke-Fmt {
     Write-Output 'COMMAND: cargo fmt --all -- --check'

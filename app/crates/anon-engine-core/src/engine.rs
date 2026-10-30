@@ -192,11 +192,15 @@ impl<B: Backend> EngineService<B> {
                 Err(error) => Err(error),
             },
             Err(error) => {
-                // Leave no record of an add that the engine rejected. If even
-                // the cleanup fails, report the cleanup failure: the state is
-                // inconsistent and the caller must know.
-                self.registry.abort_add(&task_id)?;
-                Err(error)
+                // Leave no record of an add that the engine rejected. A record
+                // that is already gone means the add was cancelled while it
+                // was in flight, which is not a cleanup failure.
+                match self.registry.abort_add(&task_id) {
+                    Ok(()) | Err(EngineError::NotFound { .. }) => Err(error),
+                    // Any other cleanup failure means inconsistent state, and
+                    // the caller must learn about it rather than the add error.
+                    Err(cleanup) => Err(cleanup),
+                }
             }
         }
     }
@@ -304,7 +308,7 @@ impl<B: Backend> EngineService<B> {
         self.ensure_running()?;
         let mut tasks = Vec::new();
         for record in self.registry.records() {
-            let status = self.backend.status(&record.task_id)?;
+            let status = self.backend.status(&record.task_id).await?;
             let task = match status {
                 Some(status) => TorrentSnapshot {
                     task_id: record.task_id.clone(),

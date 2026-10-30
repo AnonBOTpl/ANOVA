@@ -6,3 +6,9 @@ publish.workspace = true
 description = "libtorrent-backed adapter for the ANON Torrent engine"
 
 [dependencies]
+anon-engine-core = { path = "../anon-engine-core" }
+rbtorrent = { path = "../../../poc/libtorrent/deps/rsbtd/rbtorrent" }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }
