@@ -174,6 +174,27 @@ impl TaskRegistry {
         state.store.update(record)
     }
 
+    /// Re-points a stored record at another source, used when a `.torrent` is
+    /// copied into the state directory. The torrent identity is unchanged, so
+    /// the hashes are kept.
+    pub fn set_source(&self, task_id: &TaskId, source: TorrentSource) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.source == source {
+            return Ok(());
+        }
+        record.source = source;
+        state.store.update(record)
+    }
+
     pub fn record(&self, task_id: &TaskId) -> Option<TaskRecord> {
         self.lock()
             .store

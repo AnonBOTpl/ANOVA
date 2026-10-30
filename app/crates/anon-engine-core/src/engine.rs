@@ -8,7 +8,7 @@
 //! Methods outside v0.1 exist in the contract and always return
 //! [`EngineError::NotImplemented`]. They never pretend to work.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -74,6 +74,8 @@ pub trait TorrentEngine {
 pub struct EngineService<B: Backend> {
     backend: B,
     registry: TaskRegistry,
+    /// Where the durable records live; `.torrent` copies go below it.
+    state_dir: PathBuf,
     /// Shared with the task that forwards backend notifications, so those
     /// reach subscribers even when nobody is calling the service.
     bus: Arc<EventBus>,
@@ -89,7 +91,8 @@ impl<B: Backend> EngineService<B> {
         state_dir: impl AsRef<Path>,
         limits: SessionLimits,
     ) -> Result<EngineService<B>, EngineError> {
-        let registry = TaskRegistry::open(state_dir)?;
+        let state_dir = state_dir.as_ref().to_path_buf();
+        let registry = TaskRegistry::open(&state_dir)?;
         backend.set_session_limits(limits).await?;
         let bus = Arc::new(EventBus::new());
         let (sink, receiver) = mpsc::unbounded_channel();
@@ -98,6 +101,7 @@ impl<B: Backend> EngineService<B> {
         Ok(EngineService {
             backend,
             registry,
+            state_dir,
             bus,
             pump: Mutex::new(Some(pump)),
             limits: Mutex::new(limits),
@@ -167,6 +171,18 @@ impl<B: Backend> EngineService<B> {
             AddDecision::New(task_id) => task_id,
         };
 
+        // Keep our own copy of a `.torrent` before the engine sees it: the user
+        // may delete or move the original, but the task must still restore.
+        let source = match self.keep_torrent_copy(&task_id, &source) {
+            Ok(source) => source,
+            Err(error) => {
+                return match self.registry.abort_add(&task_id) {
+                    Ok(()) | Err(EngineError::NotFound { .. }) => Err(error),
+                    Err(cleanup) => Err(cleanup),
+                };
+            }
+        };
+
         let request = BackendAddRequest { source, save_path };
         match self.backend.add(task_id.clone(), request).await {
             Ok(()) => match self.registry.commit_add(&task_id) {
@@ -200,6 +216,88 @@ impl<B: Backend> EngineService<B> {
                 }
             }
         }
+    }
+
+    /// Copies a `.torrent` into the state directory and points the record at
+    /// the copy, so a restart never depends on the file the user picked.
+    fn keep_torrent_copy(
+        &self,
+        task_id: &TaskId,
+        source: &TorrentSource,
+    ) -> Result<TorrentSource, EngineError> {
+        let TorrentSource::TorrentFile(original) = source else {
+            return Ok(source.clone());
+        };
+        let dir = self.state_dir.join("torrents");
+        std::fs::create_dir_all(&dir).map_err(|error| EngineError::Storage {
+            message: format!("could not create {}: {error}", dir.display()),
+        })?;
+        let target = dir.join(format!("{task_id}.torrent"));
+        std::fs::copy(original, &target).map_err(|error| EngineError::Storage {
+            message: format!("could not copy {original} to {}: {error}", target.display()),
+        })?;
+        let stored = target
+            .to_str()
+            .ok_or_else(|| {
+                EngineError::invalid_input("torrent", "the state path is not valid UTF-8")
+            })?
+            .to_owned();
+        let stored = TorrentSource::TorrentFile(stored);
+        self.registry.set_source(task_id, stored.clone())?;
+        Ok(stored)
+    }
+
+    /// Re-attaches every task stored on disk to this session.
+    ///
+    /// The `TaskId`, the saved selection and the pause intent are applied, so a
+    /// restart looks like the session was never closed. One unusable record
+    /// must not hide the rest: its error is published as a task event and the
+    /// task stays `NotRunning`.
+    pub async fn restore(&self) -> Vec<(TaskId, EngineError)> {
+        let mut failures = Vec::new();
+        if self.ensure_running().is_err() {
+            return failures;
+        }
+        for record in self.registry.records() {
+            // Already attached (a second call, or a task added after open).
+            if let Ok(Some(_)) = self.backend.status(&record.task_id).await {
+                continue;
+            }
+            let request = BackendAddRequest {
+                source: record.source.clone(),
+                save_path: record.save_path.clone(),
+            };
+            if let Err(error) = self.backend.add(record.task_id.clone(), request).await {
+                failures.push((record.task_id.clone(), error.clone()));
+                self.publish(EngineEventKind::TaskError {
+                    task_id: record.task_id.clone(),
+                    message: error.to_string(),
+                });
+                continue;
+            }
+            if !record.selected_files.is_empty()
+                && let Err(error) = self
+                    .backend
+                    .set_selection(&record.task_id, record.selected_files.clone())
+                    .await
+            {
+                failures.push((record.task_id.clone(), error.clone()));
+                self.publish(EngineEventKind::TaskError {
+                    task_id: record.task_id.clone(),
+                    message: error.to_string(),
+                });
+            }
+            if record.paused
+                && let Err(error) = self.backend.pause(&record.task_id).await
+            {
+                failures.push((record.task_id.clone(), error.clone()));
+                self.publish(EngineEventKind::TaskError {
+                    task_id: record.task_id.clone(),
+                    message: error.to_string(),
+                });
+            }
+        }
+        failures
     }
 
     async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
