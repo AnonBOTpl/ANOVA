@@ -20,7 +20,7 @@ use crate::dto::{
     TorrentSnapshot,
 };
 use crate::events::{EventBus, EventStream};
-use crate::store::TorrentSource;
+use crate::store::{TaskRecord, TorrentSource};
 use crate::{
     AddDecision, EngineError, EngineFuture, SessionLimits, TaskId, TaskRegistry, TorrentState,
 };
@@ -183,7 +183,11 @@ impl<B: Backend> EngineService<B> {
             }
         };
 
-        let request = BackendAddRequest { source, save_path };
+        let request = BackendAddRequest {
+            source,
+            save_path,
+            selected: Vec::new(),
+        };
         match self.backend.add(task_id.clone(), request).await {
             Ok(()) => match self.registry.commit_add(&task_id) {
                 Ok(()) => {
@@ -266,6 +270,9 @@ impl<B: Backend> EngineService<B> {
             let request = BackendAddRequest {
                 source: record.source.clone(),
                 save_path: record.save_path.clone(),
+                // The adapter applies this once metadata exists; for a magnet
+                // that is later than the add itself.
+                selected: record.selected_files.clone(),
             };
             if let Err(error) = self.backend.add(record.task_id.clone(), request).await {
                 failures.push((record.task_id.clone(), error.clone()));
@@ -274,18 +281,6 @@ impl<B: Backend> EngineService<B> {
                     message: error.to_string(),
                 });
                 continue;
-            }
-            if !record.selected_files.is_empty()
-                && let Err(error) = self
-                    .backend
-                    .set_selection(&record.task_id, record.selected_files.clone())
-                    .await
-            {
-                failures.push((record.task_id.clone(), error.clone()));
-                self.publish(EngineEventKind::TaskError {
-                    task_id: record.task_id.clone(),
-                    message: error.to_string(),
-                });
             }
             if record.paused
                 && let Err(error) = self.backend.pause(&record.task_id).await
@@ -302,7 +297,7 @@ impl<B: Backend> EngineService<B> {
 
     async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
-        self.record(task_id)?;
+        let record = self.record(task_id)?;
         if self.registry.is_adding(task_id) {
             // The identifier is durable but the engine may not have the torrent
             // yet; either way the record must not survive the cancellation.
@@ -311,7 +306,10 @@ impl<B: Backend> EngineService<B> {
                 Err(error) => return Err(error),
             }
             match self.registry.abort_add(task_id) {
-                Ok(()) | Err(EngineError::NotFound { .. }) => return Ok(()),
+                Ok(()) | Err(EngineError::NotFound { .. }) => {
+                    self.discard_torrent_copy(&record);
+                    return Ok(());
+                }
                 // The add committed between the checks above. Dropping the
                 // record now would leave a torrent running that nothing
                 // tracks, so cancel it as an accepted task instead.
@@ -336,11 +334,33 @@ impl<B: Backend> EngineService<B> {
             Ok(()) | Err(EngineError::NotFound { .. }) => {}
             Err(error) => return Err(error),
         }
-        self.registry.remove(task_id)?;
+        let removed = self.registry.remove(task_id)?;
+        self.discard_torrent_copy(&removed);
         self.publish(EngineEventKind::TaskRemoved {
             task_id: task_id.clone(),
         });
         Ok(())
+    }
+
+    /// Removes the `.torrent` copy this task owns. The original file the user
+    /// picked and the downloaded data are never touched.
+    fn discard_torrent_copy(&self, record: &TaskRecord) {
+        let TorrentSource::TorrentFile(path) = &record.source else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        let expected_dir = self.state_dir.join("torrents");
+        let expected_name = format!("{}.torrent", record.task_id);
+        if path.parent() != Some(expected_dir.as_path())
+            || path.file_name().and_then(|name| name.to_str()) != Some(expected_name.as_str())
+        {
+            return;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("ANOVA: could not remove {}: {error}", path.display()),
+        }
     }
 
     async fn pause_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
@@ -383,8 +403,15 @@ impl<B: Backend> EngineService<B> {
                 state: None,
             });
         }
-        self.backend.remove(task_id, delete_data).await?;
-        self.registry.remove(task_id)?;
+        match self.backend.remove(task_id, delete_data).await {
+            Ok(()) => {}
+            // Restored from disk but never attached: there is nothing to detach
+            // and the record must still go, or the task can never be removed.
+            Err(EngineError::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        let record = self.registry.remove(task_id)?;
+        self.discard_torrent_copy(&record);
         self.publish(EngineEventKind::TaskRemoved {
             task_id: task_id.clone(),
         });

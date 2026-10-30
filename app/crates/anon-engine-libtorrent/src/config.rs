@@ -4,6 +4,8 @@
 //! adapter: a normal client uses [`SessionConfig::standard`], while tests use
 //! [`SessionConfig::loopback`] and never touch the network beyond localhost.
 
+use std::path::PathBuf;
+
 use anon_engine_core::EngineError;
 use rbtorrent::{AlertCategory, ListenEndpoint, Session, SessionParams, SettingsPack};
 
@@ -20,6 +22,9 @@ pub struct SessionConfig {
     pub enable_upnp: bool,
     pub enable_natpmp: bool,
     pub enable_utp: bool,
+    /// Where native resume data is kept; `None` restarts every torrent from
+    /// its URI or `.torrent` without libtorrent resume data.
+    pub resume_dir: Option<PathBuf>,
 }
 
 impl SessionConfig {
@@ -34,7 +39,15 @@ impl SessionConfig {
             enable_upnp: true,
             enable_natpmp: true,
             enable_utp: true,
+            resume_dir: None,
         }
+    }
+
+    /// Keeps libtorrent resume data (pieces, priorities, metadata) below `dir`,
+    /// so a restart does not re-check a finished torrent from zero.
+    pub fn with_resume_dir(mut self, dir: impl Into<PathBuf>) -> SessionConfig {
+        self.resume_dir = Some(dir.into());
+        self
     }
 
     /// Loopback only, with every discovery mechanism disabled. Used by tests
@@ -48,6 +61,7 @@ impl SessionConfig {
             enable_upnp: false,
             enable_natpmp: false,
             enable_utp: false,
+            resume_dir: None,
         }
     }
 }

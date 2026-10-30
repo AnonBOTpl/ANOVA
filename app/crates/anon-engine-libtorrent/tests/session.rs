@@ -3,9 +3,12 @@
 mod common;
 
 use std::fs;
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 use anon_engine_core::{
-    AddInput, AddOptions, EngineError, EngineService, SessionLimits, TorrentEngine, TorrentState,
+    AddInput, AddOptions, EngineError, EngineService, FileSelection, SessionLimits, TorrentEngine,
+    TorrentState,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 
@@ -225,5 +228,350 @@ async fn a_restart_reattaches_the_task_with_its_files() {
     assert_eq!(after.tasks[0].wanted_bytes, 0);
 
     engine.shutdown().await.expect("shutdown");
+    let _ = fs::remove_dir_all(&run);
+}
+
+/// A task restored from disk but never attached must still be removable; it
+/// used to fail with `NotFound` and stay in the list forever.
+#[tokio::test(flavor = "multi_thread")]
+async fn remove_drops_a_task_that_is_not_attached() {
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
+    let run = common::temp_dir("remove-detached");
+    let state_dir = run.join("state");
+
+    let task_id = {
+        let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("first session");
+        let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+            .await
+            .expect("open");
+        let outcome = engine
+            .add(
+                AddInput::TorrentFile(fixture.join("fixture.torrent")),
+                AddOptions {
+                    save_path: run.join("download"),
+                },
+            )
+            .await
+            .expect("add");
+        engine.shutdown().await.expect("shutdown");
+        outcome.task_id
+    };
+
+    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("second session");
+    let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+        .await
+        .expect("reopen");
+    assert_eq!(
+        engine.snapshot().await.expect("snapshot").tasks[0].state,
+        TorrentState::NotRunning
+    );
+
+    engine
+        .remove(&task_id, false)
+        .await
+        .expect("a detached task must be removable");
+    assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+    let copies = fs::read_dir(state_dir.join("torrents"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(copies, 0, "the .torrent copy outlived the task");
+
+    engine.shutdown().await.expect("shutdown");
+    let _ = fs::remove_dir_all(&run);
+}
+
+/// A magnet has no file list when it is re-added, so the saved selection can
+/// only be applied when the metadata arrives; it used to be lost silently.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_restores_the_selection_of_a_magnet() {
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
+    let torrent_path = fixture.join("fixture.torrent");
+    let run = common::temp_dir("magnet-selection");
+    let state_dir = run.join("state");
+
+    let seeder_backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("seed");
+    let seeder_probe = seeder_backend.clone();
+    let seeder = EngineService::open(
+        seeder_backend,
+        run.join("seed-state"),
+        SessionLimits::unlimited(),
+    )
+    .await
+    .expect("seed engine");
+    let seed_task = seeder
+        .add(
+            AddInput::TorrentFile(torrent_path.clone()),
+            AddOptions {
+                save_path: fixture.join("seed"),
+            },
+        )
+        .await
+        .expect("seed add");
+    seeder
+        .set_selection(
+            &seed_task.task_id,
+            FileSelection {
+                selected: vec![0, 1],
+            },
+        )
+        .await
+        .expect("seed selection");
+    let started = Instant::now();
+    loop {
+        let snapshot = seeder.snapshot().await.expect("seed snapshot");
+        if matches!(
+            snapshot.tasks[0].state,
+            TorrentState::Seeding | TorrentState::Finished
+        ) {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "seed not ready"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let port = loop {
+        let port = seeder_probe.listen_port().await.expect("listen port");
+        if port != 0 {
+            break port;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+
+    let params = rbtorrent::AddTorrentParams::from_torrent_file(&torrent_path).expect("fixture");
+    let magnet = params.make_magnet_uri().expect("magnet");
+
+    {
+        let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("downloader");
+        let probe = backend.clone();
+        let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+            .await
+            .expect("open");
+        let outcome = engine
+            .add(
+                AddInput::Magnet(magnet),
+                AddOptions {
+                    save_path: run.join("download"),
+                },
+            )
+            .await
+            .expect("add");
+        probe
+            .connect_peer(&outcome.task_id, SocketAddr::from(([127, 0, 0, 1], port)))
+            .await
+            .expect("connect");
+        let started = Instant::now();
+        loop {
+            if engine.files(&outcome.task_id).await.expect("files").len() == 2 {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "metadata never arrived"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        engine
+            .set_selection(&outcome.task_id, FileSelection { selected: vec![0] })
+            .await
+            .expect("selection");
+        assert_eq!(
+            engine.snapshot().await.expect("snapshot").tasks[0].wanted_bytes,
+            4_194_304
+        );
+        engine.shutdown().await.expect("shutdown");
+    }
+
+    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("second downloader");
+    let probe = backend.clone();
+    let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+        .await
+        .expect("reopen");
+    let failures = engine.restore().await;
+    assert!(failures.is_empty(), "restore failures: {failures:?}");
+    let task_id = engine.snapshot().await.expect("snapshot").tasks[0]
+        .task_id
+        .clone();
+    probe
+        .connect_peer(&task_id, SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .expect("reconnect");
+
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.files.len() == 2 {
+            assert!(
+                task.files[0].selected,
+                "the saved selection was not restored"
+            );
+            assert_eq!(
+                task.wanted_bytes, 4_194_304,
+                "wanted size must match the saved selection"
+            );
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "metadata never came back"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    engine.shutdown().await.expect("shutdown");
+    seeder.shutdown().await.expect("seed shutdown");
+    let _ = fs::remove_dir_all(&run);
+}
+
+/// Criterion 5: after a restart libtorrent must already know the pieces it
+/// downloaded, instead of checking the whole torrent from zero again.
+#[tokio::test(flavor = "multi_thread")]
+async fn native_resume_keeps_pieces_across_a_restart() {
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
+    let torrent_path = fixture.join("fixture.torrent");
+    let run = common::temp_dir("native-resume");
+    let state_dir = run.join("state");
+
+    let seeder_backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("seed");
+    let seeder_probe = seeder_backend.clone();
+    let seeder = EngineService::open(
+        seeder_backend,
+        run.join("seed-state"),
+        SessionLimits::unlimited(),
+    )
+    .await
+    .expect("seed engine");
+    let seed_task = seeder
+        .add(
+            AddInput::TorrentFile(torrent_path.clone()),
+            AddOptions {
+                save_path: fixture.join("seed"),
+            },
+        )
+        .await
+        .expect("seed add");
+    seeder
+        .set_selection(
+            &seed_task.task_id,
+            FileSelection {
+                selected: vec![0, 1],
+            },
+        )
+        .await
+        .expect("seed selection");
+    let started = Instant::now();
+    loop {
+        let snapshot = seeder.snapshot().await.expect("seed snapshot");
+        if matches!(
+            snapshot.tasks[0].state,
+            TorrentState::Seeding | TorrentState::Finished
+        ) {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "seed not ready"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let port = loop {
+        let port = seeder_probe.listen_port().await.expect("listen port");
+        if port != 0 {
+            break port;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+
+    {
+        let backend =
+            LibtorrentBackend::start(SessionConfig::loopback().with_resume_dir(state_dir.clone()))
+                .expect("downloader");
+        let probe = backend.clone();
+        let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+            .await
+            .expect("open");
+        let outcome = engine
+            .add(
+                AddInput::TorrentFile(torrent_path.clone()),
+                AddOptions {
+                    save_path: run.join("download"),
+                },
+            )
+            .await
+            .expect("add");
+        engine
+            .set_selection(&outcome.task_id, FileSelection { selected: vec![0] })
+            .await
+            .expect("selection");
+        probe
+            .connect_peer(&outcome.task_id, SocketAddr::from(([127, 0, 0, 1], port)))
+            .await
+            .expect("connect");
+        let started = Instant::now();
+        loop {
+            let snapshot = engine.snapshot().await.expect("snapshot");
+            if snapshot.tasks[0].wanted_done_bytes > 0 {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(45),
+                "no piece arrived before the restart"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        engine.shutdown().await.expect("shutdown");
+    }
+
+    let resume_dir = state_dir.join("resume");
+    let files: Vec<_> = fs::read_dir(&resume_dir)
+        .expect("resume data must exist after shutdown")
+        .filter_map(|entry| entry.ok())
+        .collect();
+    assert!(!files.is_empty(), "no resume file was written");
+    for entry in &files {
+        let size = fs::metadata(entry.path()).expect("resume size").len();
+        assert!(size > 0, "empty resume file: {}", entry.path().display());
+    }
+
+    let backend =
+        LibtorrentBackend::start(SessionConfig::loopback().with_resume_dir(state_dir.clone()))
+            .expect("second downloader");
+    let engine = EngineService::open(backend, &state_dir, SessionLimits::unlimited())
+        .await
+        .expect("reopen");
+    let failures = engine.restore().await;
+    assert!(failures.is_empty(), "restore failures: {failures:?}");
+
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_done_bytes > 0 {
+            assert!(
+                task.files[0].selected,
+                "the saved selection was not restored"
+            );
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "native resume did not restore the pieces"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    engine.shutdown().await.expect("shutdown");
+    seeder.shutdown().await.expect("seed shutdown");
     let _ = fs::remove_dir_all(&run);
 }

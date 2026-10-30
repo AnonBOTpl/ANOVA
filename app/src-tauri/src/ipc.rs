@@ -83,7 +83,11 @@ impl From<FileEntry> for FileDto {
 
 /// Domain state in a shape the UI can switch on.
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum StateDto {
     FetchingMetadata,
     CheckingFiles,
@@ -226,7 +230,11 @@ impl From<EngineEvent> for EventEnvelope {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum EventKindDto {
     TaskAdded {
         task_id: String,
@@ -295,5 +303,54 @@ impl From<EngineEventKind> for EventKindDto {
             EngineEventKind::Shutdown => EventKindDto::Shutdown,
             _ => EventKindDto::Unknown,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anon_engine_core::TaskId;
+
+    #[test]
+    fn event_fields_are_camel_case_and_the_envelope_is_versioned() {
+        let task_id = TaskId::generate().expect("task id");
+        let envelope = EventEnvelope::from(EngineEvent {
+            sequence: 7,
+            kind: EngineEventKind::TaskAdded {
+                task_id: task_id.clone(),
+                duplicate: false,
+            },
+        });
+        let json = serde_json::to_value(&envelope).expect("event json");
+        assert_eq!(json["v"], 1);
+        assert_eq!(json["sequence"], 7);
+        assert_eq!(json["kind"]["type"], "taskAdded");
+        assert_eq!(json["kind"]["taskId"], task_id.to_string());
+        assert!(
+            json["kind"].get("task_id").is_none(),
+            "fields must be camelCase: {json}"
+        );
+    }
+
+    #[test]
+    fn error_states_and_events_keep_their_message() {
+        let state = serde_json::to_value(StateDto::from(TorrentState::Error {
+            message: "no space left".to_owned(),
+        }))
+        .expect("state json");
+        assert_eq!(state["type"], "error");
+        assert_eq!(state["message"], "no space left");
+
+        let task_id = TaskId::generate().expect("task id");
+        let event = EventEnvelope::from(EngineEvent {
+            sequence: 3,
+            kind: EngineEventKind::TaskError {
+                task_id,
+                message: "boom".to_owned(),
+            },
+        });
+        let json = serde_json::to_value(&event).expect("event json");
+        assert_eq!(json["kind"]["type"], "taskError");
+        assert_eq!(json["kind"]["message"], "boom");
     }
 }

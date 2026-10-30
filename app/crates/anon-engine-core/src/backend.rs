@@ -16,6 +16,10 @@ use crate::{
 pub struct BackendAddRequest {
     pub source: TorrentSource,
     pub save_path: String,
+    /// Files the task should download as soon as metadata exists. A magnet has
+    /// no file list when it is added, so the adapter defers this until the
+    /// metadata alert instead of failing the restore.
+    pub selected: Vec<u32>,
 }
 
 /// A point-in-time report from the engine about one torrent.

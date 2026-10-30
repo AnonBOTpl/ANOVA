@@ -31,3 +31,9 @@ dist/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Generowane przez Tauri: schematy ACL i ikony mobilne są odtwarzalne
+# (build.rs / `npx @tauri-apps/cli icon` z app/src-tauri/icon.png).
+/app/src-tauri/gen/
+/app/src-tauri/icons/android/
+/app/src-tauri/icons/ios/

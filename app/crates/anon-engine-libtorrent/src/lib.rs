@@ -5,8 +5,9 @@
 //! appear in the public contract: states are mapped, errors are copied into
 //! strings, and handles never leave the session thread.
 //!
-//! Planned for a later step of stage 2: forwarding libtorrent alerts
-//! (metadata, errors) as domain events, and native resume data.
+//! libtorrent alerts (metadata, errors) are forwarded as domain events, and
+//! native resume data is written at shutdown and read on add, so a restart
+//! keeps the pieces and priorities it already had.
 
 mod actor;
 mod backend;

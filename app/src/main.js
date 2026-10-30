@@ -68,6 +68,7 @@ function boot() {
   const downloadDirEl = document.getElementById("download-dir");
   const downInput = document.getElementById("limit-down");
   const upInput = document.getElementById("limit-up");
+  const downloadInput = document.getElementById("download-dir-input");
 
   let tasks = [];
   let limitsFilled = false;
@@ -257,6 +258,17 @@ function boot() {
     });
   });
 
+  document.getElementById("save-download-dir").addEventListener("click", () => {
+    const path = downloadInput.value.trim();
+    if (!path) return;
+    run("set_download_dir", async () => {
+      const settings = await invoke("set_download_dir", { path });
+      downloadInput.value = settings.downloadDir;
+      downloadDirEl.textContent = `Katalog pobierania: ${settings.downloadDir}`;
+      logEvent(eventsEl, `katalog pobierania: ${settings.downloadDir}`);
+    });
+  });
+
   document.getElementById("refresh").addEventListener("click", () => {
     run("snapshot", refresh);
   });
@@ -282,8 +294,17 @@ function boot() {
   invoke("settings")
     .then((settings) => {
       downloadDirEl.textContent = `Katalog pobierania: ${settings.downloadDir}`;
+      downloadInput.value = settings.downloadDir;
     })
     .catch((error) => logEvent(eventsEl, `settings: ${describeError(error)}`, true));
+
+  invoke("diagnostics")
+    .then((diagnostics) => {
+      for (const warning of diagnostics.warnings ?? []) {
+        logEvent(eventsEl, `start: ${warning}`, true);
+      }
+    })
+    .catch((error) => logEvent(eventsEl, `diagnostics: ${describeError(error)}`, true));
 
   refresh().catch((error) => logEvent(eventsEl, `snapshot: ${describeError(error)}`, true));
 }

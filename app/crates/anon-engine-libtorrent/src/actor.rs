@@ -10,16 +10,19 @@
 //! self-referential state.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Write;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anon_engine_core::{
     BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState, FileEntry,
     SessionLimits, TaskId, TorrentKey, TorrentSource, TorrentState,
 };
 use rbtorrent::{
-    AddTorrentParams, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
+    AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
     TorrentHandle,
 };
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -29,6 +32,13 @@ use crate::config::{SessionConfig, new_session};
 use crate::mapping::{key_from_params, map_engine_error, map_state};
 
 const ADD_TIMEOUT: Duration = Duration::from_secs(30);
+const RESUME_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One `add` command, grouped so the actor functions stay readable.
+pub(crate) struct AddJob {
+    task_id: TaskId,
+    request: BackendAddRequest,
+}
 
 pub(crate) enum Command {
     SetEventSink {
@@ -124,8 +134,12 @@ fn run(
         // loudly instead of handing out a backend that never works.
         let _ = startup.send(Ok(()));
 
+        let resume_dir = config.resume_dir.clone();
         let mut alerts = session.alerts();
         let mut keys: HashMap<TaskId, TorrentKey> = HashMap::new();
+        // Selections saved while the file list was still unknown; they are
+        // applied as soon as the metadata alert arrives.
+        let mut pending: HashMap<TaskId, Vec<u32>> = HashMap::new();
         let mut sink: Option<UnboundedSender<BackendEvent>> = None;
         let mut shutdown_reply = None;
         loop {
@@ -134,7 +148,7 @@ fn run(
             let command = tokio::select! {
                 command = commands.recv() => command,
                 batch = alerts.next_batch() => {
-                    relay_alerts(batch, &keys, sink.as_ref());
+                    relay_alerts(batch, &keys, &mut pending, sink.as_ref());
                     continue;
                 }
             };
@@ -143,10 +157,24 @@ fn run(
                     shutdown_reply = Some(reply);
                     break;
                 }
-                Some(command) => handle(command, &session, &mut alerts, &mut keys, &mut sink).await,
+                Some(command) => {
+                    handle(
+                        command,
+                        &session,
+                        &mut alerts,
+                        &mut keys,
+                        &mut pending,
+                        &mut sink,
+                        resume_dir.as_deref(),
+                    )
+                    .await
+                }
                 None => break,
             }
         }
+        // Native resume data has to be written while the session and its alert
+        // stream still exist; otherwise a restart re-checks every torrent.
+        save_all_resume(&session, &mut alerts, &keys, resume_dir.as_deref()).await;
         // Closing the session releases libtorrent threads; do it before the
         // caller is told that shutdown finished.
         drop(alerts);
@@ -165,12 +193,10 @@ fn run(
 fn relay_alerts(
     batch: Result<rbtorrent::Batch<'_, '_>, rbtorrent::Error>,
     keys: &HashMap<TaskId, TorrentKey>,
+    pending: &mut HashMap<TaskId, Vec<u32>>,
     sink: Option<&UnboundedSender<BackendEvent>>,
 ) {
     let Ok(batch) = batch else {
-        return;
-    };
-    let Some(sink) = sink else {
         return;
     };
     for alert in batch.iter() {
@@ -195,9 +221,16 @@ fn relay_alerts(
         };
         if metadata {
             if let Ok(files) = collect_files(&handle) {
-                let _ = sink.send(BackendEvent::MetadataReceived { task_id, files });
+                // A saved selection could not be applied before the file list
+                // existed; now it can.
+                if let Some(selected) = pending.remove(&task_id) {
+                    let _ = apply_selection(&task_id, &handle, &selected);
+                }
+                if let Some(sink) = sink {
+                    let _ = sink.send(BackendEvent::MetadataReceived { task_id, files });
+                }
             }
-        } else {
+        } else if let Some(sink) = sink {
             let _ = sink.send(BackendEvent::TorrentError {
                 task_id,
                 message: raw.message(),
@@ -221,7 +254,9 @@ async fn handle(
     session: &Session,
     alerts: &mut rbtorrent::Alerts<'_>,
     keys: &mut HashMap<TaskId, TorrentKey>,
+    pending: &mut HashMap<TaskId, Vec<u32>>,
     sink: &mut Option<UnboundedSender<BackendEvent>>,
+    resume_dir: Option<&Path>,
 ) {
     match command {
         Command::SetEventSink { sink: new_sink } => *sink = Some(new_sink),
@@ -230,10 +265,21 @@ async fn handle(
             request,
             reply,
         } => {
-            let _ = reply.send(add(alerts, session, keys, task_id, request, sink.as_ref()).await);
+            let _ = reply.send(
+                add(
+                    alerts,
+                    session,
+                    keys,
+                    pending,
+                    AddJob { task_id, request },
+                    sink.as_ref(),
+                    resume_dir,
+                )
+                .await,
+            );
         }
         Command::CancelAdd { task_id, reply } => {
-            let _ = reply.send(cancel_add(session, keys, &task_id));
+            let _ = reply.send(cancel_add(session, keys, &task_id, resume_dir));
         }
         Command::Pause { task_id, reply } => {
             let _ = reply.send(pause(session, keys, &task_id));
@@ -246,7 +292,7 @@ async fn handle(
             delete_data,
             reply,
         } => {
-            let _ = reply.send(remove(session, keys, &task_id, delete_data));
+            let _ = reply.send(remove(session, keys, &task_id, delete_data, resume_dir));
         }
         Command::Files { task_id, reply } => {
             let _ = reply.send(files(session, keys, &task_id));
@@ -281,7 +327,10 @@ async fn handle(
     }
 }
 
-fn params_for(request: &BackendAddRequest) -> Result<AddTorrentParams, EngineError> {
+fn params_for(
+    request: &BackendAddRequest,
+    resume_dir: Option<&Path>,
+) -> Result<AddTorrentParams, EngineError> {
     let mut params = match &request.source {
         TorrentSource::Magnet(uri) => {
             AddTorrentParams::from_magnet_uri(uri).map_err(map_engine_error)?
@@ -290,6 +339,19 @@ fn params_for(request: &BackendAddRequest) -> Result<AddTorrentParams, EngineErr
             AddTorrentParams::from_torrent_file(path.as_str()).map_err(map_engine_error)?
         }
     };
+    // Resume data carries the pieces, the info dictionary and the priorities
+    // from the previous run; the policy below is still ours and is reapplied.
+    if let Some(dir) = resume_dir {
+        let key = key_from_params(&params)?;
+        if let Some(bytes) = read_resume_file(dir, &key) {
+            match Session::read_resume_data(&bytes, None) {
+                Ok((resumed, _extra)) => params = resumed,
+                // A torn or foreign resume file must not stop the add; the
+                // torrent simply starts from its URI or `.torrent` again.
+                Err(error) => eprintln!("ANOVA: ignoring unreadable resume data: {error}"),
+            }
+        }
+    }
     params.set_save_path(&request.save_path);
     // Nothing downloads until the user picks files, and an unexpected
     // duplicate is an error rather than a silent attach to another torrent.
@@ -305,11 +367,14 @@ async fn add(
     alerts: &mut rbtorrent::Alerts<'_>,
     session: &Session,
     keys: &mut HashMap<TaskId, TorrentKey>,
-    task_id: TaskId,
-    request: BackendAddRequest,
+    pending: &mut HashMap<TaskId, Vec<u32>>,
+    job: AddJob,
     sink: Option<&UnboundedSender<BackendEvent>>,
+    resume_dir: Option<&Path>,
 ) -> Result<(), EngineError> {
-    let params = params_for(&request)?;
+    let AddJob { task_id, request } = job;
+    let selected = request.selected.clone();
+    let params = params_for(&request, resume_dir)?;
     let key = key_from_params(&params)?;
 
     // The add future resolves only while the session's single alert stream is
@@ -322,10 +387,21 @@ async fn add(
         tokio::select! {
             result = &mut add => {
                 result.map_err(map_engine_error)?;
-                keys.insert(task_id, key);
+                keys.insert(task_id.clone(), key);
+                if !selected.is_empty() {
+                    let applied = match find_handle(session, keys, &task_id) {
+                        Ok(handle) => apply_selection(&task_id, &handle, &selected).is_ok(),
+                        Err(_) => false,
+                    };
+                    if !applied {
+                        // A magnet has no file list yet; the metadata alert
+                        // applies this instead of dropping the choice.
+                        pending.insert(task_id, selected);
+                    }
+                }
                 return Ok(());
             }
-            batch = alerts.next_batch() => relay_alerts(batch, keys, sink),
+            batch = alerts.next_batch() => relay_alerts(batch, keys, pending, sink),
             () = &mut timeout => {
                 return Err(EngineError::Engine {
                     message: "the engine did not accept the torrent within 30 s".to_owned(),
@@ -339,12 +415,13 @@ fn cancel_add(
     session: &Session,
     keys: &mut HashMap<TaskId, TorrentKey>,
     task_id: &TaskId,
+    resume_dir: Option<&Path>,
 ) -> Result<(), EngineError> {
     // libtorrent accepts a torrent before metadata arrives, so a cancelled add
     // is a torrent the engine already holds. Dropping it without touching the
     // data is the operation the user asked for; there is no separate "cancel"
     // in the engine for a torrent that exists.
-    remove(session, keys, task_id, false)
+    remove(session, keys, task_id, false, resume_dir)
 }
 
 fn find_handle<'s>(
@@ -393,6 +470,7 @@ fn remove(
     keys: &mut HashMap<TaskId, TorrentKey>,
     task_id: &TaskId,
     delete_data: bool,
+    resume_dir: Option<&Path>,
 ) -> Result<(), EngineError> {
     let handle = find_handle(session, keys, task_id)?;
     let flags = if delete_data {
@@ -401,7 +479,12 @@ fn remove(
         RemoveFlags::empty()
     };
     handle.remove(flags);
-    keys.remove(task_id);
+    if let Some(key) = keys.remove(task_id)
+        && let Some(dir) = resume_dir
+    {
+        // A removed task must not come back with its old pieces on re-add.
+        delete_resume_file(dir, &key);
+    }
     Ok(())
 }
 
@@ -437,7 +520,15 @@ fn set_selection(
     task_id: &TaskId,
     selected: &[u32],
 ) -> Result<(), EngineError> {
-    let handle = find_handle(session, keys, task_id)?;
+    apply_selection(task_id, &find_handle(session, keys, task_id)?, selected)
+}
+
+/// Applies a selection to a torrent whose metadata must already be known.
+fn apply_selection(
+    task_id: &TaskId,
+    handle: &TorrentHandle<'_>,
+    selected: &[u32],
+) -> Result<(), EngineError> {
     let Some(info) = handle.torrent_file().map_err(map_engine_error)? else {
         return Err(EngineError::InvalidState {
             task_id: task_id.clone(),
@@ -541,4 +632,125 @@ fn apply_session_limits(session: &Session, limits: SessionLimits) -> Result<(), 
         .download_rate_limit(limits.download_bps_i32())
         .upload_rate_limit(limits.upload_bps_i32());
     session.apply_settings(&settings).map_err(map_engine_error)
+}
+
+/// One resume file per torrent, named by its v1 info-hash (v2 for a v2-only
+/// torrent), so it can be found before any metadata has arrived.
+fn resume_file(dir: &Path, key: &TorrentKey) -> Option<PathBuf> {
+    let name = key.v1_hex().or_else(|| key.v2_hex())?;
+    Some(dir.join("resume").join(format!("{name}.fastresume")))
+}
+
+fn read_resume_file(dir: &Path, key: &TorrentKey) -> Option<Vec<u8>> {
+    let path = resume_file(dir, key)?;
+    match fs::read(&path) {
+        Ok(bytes) if !bytes.is_empty() => Some(bytes),
+        _ => None,
+    }
+}
+
+fn write_resume_file(dir: &Path, key: &TorrentKey, bytes: &[u8]) -> std::io::Result<()> {
+    let Some(path) = resume_file(dir, key) else {
+        return Ok(());
+    };
+    fs::create_dir_all(dir.join("resume"))?;
+    let tmp = path.with_extension("fastresume.tmp");
+    {
+        let mut file = File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp, &path)
+}
+
+fn delete_resume_file(dir: &Path, key: &TorrentKey) {
+    let Some(path) = resume_file(dir, key) else {
+        return;
+    };
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!("ANOVA: could not remove {}: {error}", path.display()),
+    }
+}
+
+/// Asks libtorrent for resume data for every attached torrent and writes it
+/// before the session closes.
+///
+/// A failure is reported, never fatal: a missing resume file costs a re-check
+/// on the next start, nothing more.
+async fn save_all_resume(
+    session: &Session,
+    alerts: &mut rbtorrent::Alerts<'_>,
+    keys: &HashMap<TaskId, TorrentKey>,
+    resume_dir: Option<&Path>,
+) {
+    let Some(dir) = resume_dir else {
+        return;
+    };
+    let mut requested = 0;
+    for task_id in keys.keys() {
+        let Ok(handle) = find_handle(session, keys, task_id) else {
+            continue;
+        };
+        let flags = TorrentHandle::RESUME_FLUSH_DISK_CACHE | TorrentHandle::RESUME_SAVE_INFO_DICT;
+        if handle.save_resume_data(flags) {
+            requested += 1;
+        }
+    }
+    if requested == 0 {
+        return;
+    }
+
+    let started = Instant::now();
+    let mut saved = 0;
+    while saved < requested {
+        if started.elapsed() >= RESUME_TIMEOUT {
+            eprintln!("ANOVA: resume data did not arrive within {RESUME_TIMEOUT:?}");
+            break;
+        }
+        let remaining = RESUME_TIMEOUT.saturating_sub(started.elapsed());
+        let Ok(Ok(batch)) = tokio::time::timeout(remaining, alerts.next_batch()).await else {
+            break;
+        };
+        for alert in batch.iter() {
+            // Read the hashes before matching: the alert view borrows `alert`.
+            let hashes = alert
+                .raw()
+                .torrent_handle()
+                .map(|handle| handle.info_hashes());
+            match alert {
+                Alert::SaveResumeData(event) => {
+                    let Some(hashes) = hashes else {
+                        continue;
+                    };
+                    let Some(task_id) = task_for(keys, hashes) else {
+                        continue;
+                    };
+                    let Some(key) = keys.get(&task_id) else {
+                        continue;
+                    };
+                    match event.write_resume_data() {
+                        Ok(bytes) => {
+                            if let Err(error) = write_resume_file(dir, key, &bytes) {
+                                eprintln!("ANOVA: could not write resume data: {error}");
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("ANOVA: could not serialize resume data: {error}");
+                        }
+                    }
+                    saved += 1;
+                }
+                Alert::SaveResumeDataFailed(event) => {
+                    eprintln!(
+                        "ANOVA: libtorrent could not save resume data: {:?}",
+                        event.error()
+                    );
+                    saved += 1;
+                }
+                _ => {}
+            }
+        }
+    }
 }
