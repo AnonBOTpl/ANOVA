@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('fetch', 'web', 'build', 'test', 'headless', 'fmt', 'clippy', 'all')]
+    [ValidateSet('fetch', 'web', 'build', 'release', 'test', 'headless', 'fmt', 'clippy', 'all')]
     [string]$Mode
 )
 $AppRoot = Split-Path -Parent $PSScriptRoot
@@ -34,6 +34,9 @@ $env:CARGO_HOME = Join-Path $deps 'cargo-home'
 $env:CARGO_TARGET_DIR = Join-Path $AppRoot 'target'
 $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'
 $env:RUSTFLAGS = '-C target-feature=-crt-static'
+# Incremental cache grew past 2 GB for this crate graph and only speeds up local
+# rebuilds, so it is off: the folder is expected to stay small.
+$env:CARGO_INCREMENTAL = '0'
 $env:VCPKG_ROOT = $vcpkg
 $env:VCPKG_TARGET_TRIPLET = 'x64-windows-static-md'
 $env:CMAKE_TOOLCHAIN_FILE = $toolchain
@@ -51,7 +54,7 @@ foreach ($d in @($env:CARGO_HOME, $env:CARGO_TARGET_DIR)) {
 if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw 'The MSVC developer environment is not targeting x64.' }
 Write-Output ('MODE: {0}' -f $Mode)
 Write-Output ('APP_ROOT: {0}' -f $AppRoot)
-foreach ($name in @('CARGO_HOME', 'CARGO_TARGET_DIR', 'RUSTUP_TOOLCHAIN', 'RUSTFLAGS', 'VCPKG_ROOT', 'VCPKG_TARGET_TRIPLET', 'CMAKE_TOOLCHAIN_FILE', 'CMAKE_GENERATOR', 'CTORRENT_LIBTORRENT_PREFIX', 'OPENSSL_ROOT_DIR', 'LIBCLANG_PATH', 'TEMP', 'VSCMD_ARG_TGT_ARCH')) {
+foreach ($name in @('CARGO_HOME', 'CARGO_TARGET_DIR', 'RUSTUP_TOOLCHAIN', 'RUSTFLAGS', 'CARGO_INCREMENTAL', 'VCPKG_ROOT', 'VCPKG_TARGET_TRIPLET', 'CMAKE_TOOLCHAIN_FILE', 'CMAKE_GENERATOR', 'CTORRENT_LIBTORRENT_PREFIX', 'OPENSSL_ROOT_DIR', 'LIBCLANG_PATH', 'TEMP', 'VSCMD_ARG_TGT_ARCH')) {
     Write-Output ('{0}: {1}' -f $name, [Environment]::GetEnvironmentVariable($name, 'Process'))
 }
 Write-Output 'COMMAND: rustc --version'
@@ -86,6 +89,15 @@ function Invoke-Build {
     & $cargo build --workspace --locked --offline
     if ($LASTEXITCODE -ne 0) { throw ('cargo build failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'BUILD_RESULT: SUCCESS'
+}
+function Invoke-Release {
+    # Optimised binary for the installer. The C++ libtorrent part is compiled
+    # again for this profile, so the first release build is much slower than an
+    # incremental debug one.
+    Write-Output 'COMMAND: cargo build --release --workspace --locked --offline'
+    & $cargo build --release --workspace --locked --offline
+    if ($LASTEXITCODE -ne 0) { throw ('cargo build --release failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'RELEASE_BUILD_RESULT: SUCCESS'
 }
 function Invoke-Test {
     Write-Output 'COMMAND: cargo test --workspace --locked --offline'
@@ -122,6 +134,7 @@ try {
         'fetch' { Invoke-Fetch }
         'web' { Invoke-Web }
         'build' { Invoke-Web; Invoke-Build }
+        'release' { Invoke-Web; Invoke-Release }
         'test' { Invoke-Web; Invoke-Test }
         'headless' { Invoke-Headless }
         'fmt' { Invoke-Fmt }
