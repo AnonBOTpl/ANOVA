@@ -4,8 +4,9 @@ import AddPanel from "./components/AddPanel.vue";
 import BottomPanel from "./components/BottomPanel.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import TaskTable from "./components/TaskTable.vue";
+import TitleBar from "./components/TitleBar.vue";
 import { describeError, formatRate } from "./format";
-import { hasTauri, invoke, snapshot, subscribe } from "./ipc";
+import { currentWindow, hasTauri, invoke, snapshot, subscribe, type ResizeDirection } from "./ipc";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
   AddOutcomeDto,
@@ -161,6 +162,14 @@ async function saveDownloadDir(path: string): Promise<void> {
   });
 }
 
+/** Starts a native resize from the edge of the frameless window. */
+function startResize(direction: ResizeDirection): void {
+  if (!available) return;
+  currentWindow()
+    .startResizeDragging(direction)
+    .catch((error: unknown) => pushLog(`okno: ${describeError(error)}`, true));
+}
+
 /** The palette changes first, so the switch is immediate; a rejected save puts it back. */
 async function chooseTheme(id: string): Promise<void> {
   const previous = theme.value;
@@ -225,11 +234,8 @@ onUnmounted(() => {
 
 <template>
   <div class="app">
+    <TitleBar />
     <header class="toolbar">
-      <div class="brand">
-        <span class="mark">A</span>
-        <span class="wordmark">ANOVA</span>
-      </div>
       <div class="tools" role="toolbar" aria-label="Zadania">
         <button type="button" :disabled="!available || busy" @click="addMode = 'magnet'">
           Dodaj magnet
@@ -293,6 +299,15 @@ onUnmounted(() => {
       <span>Limit wysyłania: {{ formatRate(limits.uploadBps) }}</span>
       <span class="right">sekwencja {{ sequence }}</span>
     </footer>
+
+    <div class="resize n" @mousedown.prevent="startResize('North')"></div>
+    <div class="resize s" @mousedown.prevent="startResize('South')"></div>
+    <div class="resize w" @mousedown.prevent="startResize('West')"></div>
+    <div class="resize e" @mousedown.prevent="startResize('East')"></div>
+    <div class="resize nw" @mousedown.prevent="startResize('NorthWest')"></div>
+    <div class="resize ne" @mousedown.prevent="startResize('NorthEast')"></div>
+    <div class="resize sw" @mousedown.prevent="startResize('SouthWest')"></div>
+    <div class="resize se" @mousedown.prevent="startResize('SouthEast')"></div>
 
     <AddPanel
       v-if="addMode"

@@ -1,6 +1,14 @@
 {
   "identifier": "default",
-  "description": "The main window needs only the core defaults: the engine is reached through commands and events, never through plugins.",
+  "description": "The main window uses the core defaults plus the window calls of the custom title bar: without allow-minimize, allow-toggle-maximize and allow-close the frameless buttons silently do nothing, and the resize edges need allow-start-resize-dragging.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-is-maximized"
+  ]
 }

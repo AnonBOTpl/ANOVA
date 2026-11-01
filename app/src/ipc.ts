@@ -3,6 +3,27 @@
 
 import type { EventEnvelope, SnapshotDto } from "./types";
 
+export type ResizeDirection =
+  | "East"
+  | "North"
+  | "NorthEast"
+  | "NorthWest"
+  | "South"
+  | "SouthEast"
+  | "SouthWest"
+  | "West";
+
+/** The window methods the custom title bar needs; the window is frameless. */
+export interface WindowHandle {
+  minimize(): Promise<void>;
+  toggleMaximize(): Promise<void>;
+  close(): Promise<void>;
+  isMaximized(): Promise<boolean>;
+  startDragging(): Promise<void>;
+  startResizeDragging(direction: ResizeDirection): Promise<void>;
+  onResized(handler: () => void): Promise<() => void>;
+}
+
 interface TauriBridge {
   core: {
     invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
@@ -12,6 +33,9 @@ interface TauriBridge {
       name: string,
       handler: (event: { payload: T }) => void,
     ): Promise<() => void>;
+  };
+  window: {
+    getCurrentWindow(): WindowHandle;
   };
 }
 
@@ -42,6 +66,11 @@ export function invoke<T>(command: string, args?: Record<string, unknown>): Prom
 
 export function listen<T>(name: string, handler: (payload: T) => void): Promise<() => void> {
   return bridge().event.listen<T>(name, (event) => handler(event.payload));
+}
+
+/** The current window. Only call this when `hasTauri()` is true. */
+export function currentWindow(): WindowHandle {
+  return bridge().window.getCurrentWindow();
 }
 
 export async function snapshot(): Promise<SnapshotDto> {

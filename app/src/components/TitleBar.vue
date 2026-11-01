@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from "vue";
+import { currentWindow, hasTauri } from "../ipc";
+
+const available = hasTauri();
+const maximized = ref(false);
+let unlisten: (() => void) | undefined;
+
+async function refresh(): Promise<void> {
+  if (!available) return;
+  try {
+    maximized.value = await currentWindow().isMaximized();
+  } catch {
+    // The window may already be closing; the icon just keeps its last state.
+  }
+}
+
+onMounted(async () => {
+  if (!available) return;
+  await refresh();
+  try {
+    unlisten = await currentWindow().onResized(refresh);
+  } catch {
+    // A missing listener only means the icon can lag behind a resize.
+  }
+});
+
+onUnmounted(() => {
+  unlisten?.();
+});
+
+async function minimize(): Promise<void> {
+  if (available) await currentWindow().minimize();
+}
+
+async function toggleMaximize(): Promise<void> {
+  if (!available) return;
+  await currentWindow().toggleMaximize();
+  await refresh();
+}
+
+/** Closing the window is what stops the engine: the shell shuts it down on exit. */
+async function close(): Promise<void> {
+  if (available) await currentWindow().close();
+}
+</script>
+
+<template>
+  <header class="titlebar">
+    <div class="titlebar-drag" data-tauri-drag-region aria-hidden="true"></div>
+    <div class="brand">
+      <span class="mark">A</span>
+      <span class="wordmark">ANOVA</span>
+    </div>
+    <div class="caption">
+      <button
+        type="button"
+        class="caption-button"
+        title="Minimalizuj"
+        aria-label="Minimalizuj"
+        :disabled="!available"
+        @click="minimize"
+      >
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M0 5.5h10" stroke="currentColor" stroke-width="1" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="caption-button"
+        :title="maximized ? 'Przywróć' : 'Maksymalizuj'"
+        :aria-label="maximized ? 'Przywróć' : 'Maksymalizuj'"
+        :disabled="!available"
+        @click="toggleMaximize"
+      >
+        <svg v-if="!maximized" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" />
+        </svg>
+        <svg v-else width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" />
+          <path d="M2.5 2.5V0.5h7v7h-2" fill="none" stroke="currentColor" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="caption-button close"
+        title="Zamknij"
+        aria-label="Zamknij"
+        :disabled="!available"
+        @click="close"
+      >
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1" />
+        </svg>
+      </button>
+    </div>
+  </header>
+</template>
