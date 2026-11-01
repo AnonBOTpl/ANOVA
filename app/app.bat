@@ -11,7 +11,7 @@ if not defined ACTION goto :usage
 if /I "%ACTION%"=="help" goto :usage
 
 set "VALID="
-for %%M in (fetch web build release test headless fmt clippy all) do if /I "%ACTION%"=="%%M" set "VALID=1"
+for %%M in (fetch web build release installer test headless fmt clippy all) do if /I "%ACTION%"=="%%M" set "VALID=1"
 if not defined VALID (
     echo Unknown action: %ACTION%
     echo Run app.bat help for supported actions.
@@ -64,6 +64,7 @@ echo   fetch    one-time download of missing crates into the local deps\cargo-ho
 echo   web      build the Vue frontend into app\dist (needs app\node_modules)
 echo   build    cargo build --workspace --locked --offline
 echo   release  cargo build --release --workspace --locked --offline (optimised binary)
+echo   installer  tauri build --bundles nsis (needs @tauri-apps/cli in node_modules)
 echo   test     cargo test --workspace (engine, adapter and shell)
 echo   headless headless integration test of anon-engine-libtorrent (stage 2, step 6)
 echo   fmt      cargo fmt --all -- --check

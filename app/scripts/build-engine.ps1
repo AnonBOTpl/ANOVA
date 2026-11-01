@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('fetch', 'web', 'build', 'release', 'test', 'headless', 'fmt', 'clippy', 'all')]
+    [ValidateSet('fetch', 'web', 'build', 'release', 'installer', 'test', 'headless', 'fmt', 'clippy', 'all')]
     [string]$Mode
 )
 $AppRoot = Split-Path -Parent $PSScriptRoot
@@ -99,6 +99,27 @@ function Invoke-Release {
     if ($LASTEXITCODE -ne 0) { throw ('cargo build --release failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'RELEASE_BUILD_RESULT: SUCCESS'
 }
+function Invoke-Installer {
+    # The bundler is the Tauri CLI, not cargo: it needs the same environment
+    # (VCPKG, libclang, MSVC) that this script already sets up, so it is called
+    # from here and not from a bare shell. NSIS itself is downloaded by the CLI
+    # into the user's local app data the first time.
+    $cli = Join-Path $AppRoot 'node_modules\.bin\tauri.cmd'
+    if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+        throw 'app\node_modules\.bin\tauri.cmd is missing; run "npm install --save-dev @tauri-apps/cli" in app\ once (requires network).'
+    }
+    Write-Output 'COMMAND: tauri build --bundles nsis'
+    & $cli build --bundles nsis
+    if ($LASTEXITCODE -ne 0) { throw ('tauri build failed, exit {0}' -f $LASTEXITCODE) }
+    $bundle = Join-Path $env:CARGO_TARGET_DIR 'release\bundle\nsis'
+    if (-not (Test-Path -LiteralPath $bundle -PathType Container)) {
+        throw ('the NSIS bundle directory is missing: {0}' -f $bundle)
+    }
+    Get-ChildItem -LiteralPath $bundle -Filter '*.exe' | ForEach-Object {
+        Write-Output ('INSTALLER_FILE: {0} ({1:N0} B)' -f $_.FullName, $_.Length)
+    }
+    Write-Output 'INSTALLER_RESULT: SUCCESS'
+}
 function Invoke-Test {
     Write-Output 'COMMAND: cargo test --workspace --locked --offline'
     & $cargo test --workspace --locked --offline
@@ -135,6 +156,7 @@ try {
         'web' { Invoke-Web }
         'build' { Invoke-Web; Invoke-Build }
         'release' { Invoke-Web; Invoke-Release }
+        'installer' { Invoke-Installer }
         'test' { Invoke-Web; Invoke-Test }
         'headless' { Invoke-Headless }
         'fmt' { Invoke-Fmt }
