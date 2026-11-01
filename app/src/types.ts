@@ -55,6 +55,15 @@ export interface SnapshotDto {
 export interface SettingsDto {
   limits: { downloadBytesPerSec: number; uploadBytesPerSec: number };
   downloadDir: string;
+  /** One of the ids in `theme.ts`; the shell rejects anything else. */
+  theme: string;
+}
+
+/** One line of the window's own log, shown in the bottom panel. */
+export interface LogEntry {
+  id: number;
+  text: string;
+  bad: boolean;
 }
 
 export interface AddOutcomeDto {

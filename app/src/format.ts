@@ -1,10 +1,10 @@
-import type { TorrentState } from "./types";
+import type { TaskDto, TorrentState } from "./types";
 
 const STATE_LABELS: Record<string, string> = {
   fetchingMetadata: "Pobieranie metadanych",
   checkingFiles: "Sprawdzanie plików",
   checkingResumeData: "Sprawdzanie danych wznowienia",
-  awaitingSelection: "Czeka na wybór plików",
+  awaitingSelection: "Wybierz pliki",
   downloading: "Pobieranie",
   finished: "Ukończone",
   seeding: "Seedowanie",
@@ -12,6 +12,16 @@ const STATE_LABELS: Record<string, string> = {
   notRunning: "Nieuruchomione",
   unknown: "Nieznany",
 };
+
+/** Colour role of a state, resolved to a palette token by the stylesheet. */
+export type StateTone = "run" | "done" | "warn" | "err" | "idle";
+
+function formatNumber(value: number, digits: number): string {
+  return value.toLocaleString("pl-PL", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
 
 export function formatBytes(bytes: number): string {
   if (!bytes) return "0 B";
@@ -22,7 +32,12 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+  return `${formatNumber(value, unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+/** `0` is the engine's "no limit", never "zero bytes per second". */
+export function formatRate(bytesPerSecond: number): string {
+  return bytesPerSecond === 0 ? "brak limitu" : `${formatBytes(bytesPerSecond)}/s`;
 }
 
 export function stateLabel(state: TorrentState | undefined): string {
@@ -31,13 +46,51 @@ export function stateLabel(state: TorrentState | undefined): string {
   return STATE_LABELS[state.type] ?? state.type;
 }
 
-export function isErrorState(state: TorrentState | undefined): boolean {
-  return state?.type === "error";
+export function stateTone(state: TorrentState | undefined): StateTone {
+  switch (state?.type) {
+    case "downloading":
+    case "checkingFiles":
+    case "checkingResumeData":
+      return "run";
+    case "finished":
+    case "seeding":
+      return "done";
+    case "awaitingSelection":
+      return "warn";
+    case "error":
+      return "err";
+    case "fetchingMetadata":
+      return "run";
+    default:
+      return "idle";
+  }
 }
 
-/** Progress text that stays honest when nothing is wanted yet. */
-export function progressText(progress: number | null): string {
-  return progress === null ? "—" : `${(progress * 100).toFixed(1)}%`;
+/**
+ * Progress text that stays honest when nothing is wanted yet: a torrent still
+ * fetching metadata has no percentage, and `null` must never become `0 %`.
+ */
+export function progressLabel(task: TaskDto): string {
+  return task.progress === null ? "—" : `${formatNumber(task.progress * 100, 1)} %`;
+}
+
+/** Width of the progress fill; zero when there is nothing to measure. */
+export function progressWidth(task: TaskDto): string {
+  if (task.progress === null) return "0%";
+  const percent = Math.min(100, Math.max(0, task.progress * 100));
+  return `${percent}%`;
+}
+
+/**
+ * Name shown in the table. Before the metadata arrives there is no file list,
+ * so the short task id is the only honest label.
+ */
+export function taskTitle(task: TaskDto): string {
+  const first = task.files[0];
+  if (!first) return task.taskId.slice(0, 16);
+  const normalized = first.path.replace(/\\/g, "/");
+  const cut = normalized.indexOf("/");
+  return cut > 0 ? normalized.slice(0, cut) : normalized;
 }
 
 /** Turns a rejected command into the stable `code: message` line we log. */

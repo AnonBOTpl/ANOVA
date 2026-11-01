@@ -31,12 +31,38 @@ const SNAPSHOT_EVENT: &str = "engine-snapshot";
 /// One versioned envelope per engine event.
 const EVENT_CHANNEL: &str = "engine-event";
 
+/// Palettes the window can apply. This list is the validation source: the
+/// window's `theme.ts` carries the same ids, and a value outside both is
+/// replaced by the default instead of leaving the window unstyled.
+const THEMES: &[&str] = &[
+    "grafit",
+    "nocny-blekit",
+    "miedz",
+    "oliwka",
+    "monochrom",
+    "jasny",
+    "grafit-fiolet",
+    "dracula",
+];
+const DEFAULT_THEME: &str = "grafit";
+
+fn known_theme(theme: &str) -> bool {
+    THEMES.contains(&theme)
+}
+
+fn default_theme() -> String {
+    DEFAULT_THEME.to_owned()
+}
+
 /// Persisted application settings, kept beside the engine state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub limits: SessionLimits,
     pub download_dir: String,
+    /// Palette id from [`THEMES`]; missing in older files, hence the default.
+    #[serde(default = "default_theme")]
+    pub theme: String,
 }
 
 struct LoadedSettings {
@@ -55,6 +81,7 @@ impl Settings {
         let settings = Settings {
             limits: SessionLimits::unlimited(),
             download_dir: default_download_dir.to_string_lossy().into_owned(),
+            theme: default_theme(),
         };
         let Ok(contents) = fs::read(path) else {
             return LoadedSettings {
@@ -64,11 +91,21 @@ impl Settings {
             };
         };
         match serde_json::from_slice::<Settings>(&contents) {
-            Ok(settings) => LoadedSettings {
-                settings,
-                warnings: Vec::new(),
-                parsed: true,
-            },
+            Ok(mut settings) => {
+                let mut warnings = Vec::new();
+                if !known_theme(&settings.theme) {
+                    warnings.push(format!(
+                        "settings.json names an unknown theme \"{}\"; using {DEFAULT_THEME}",
+                        settings.theme
+                    ));
+                    settings.theme = default_theme();
+                }
+                LoadedSettings {
+                    settings,
+                    warnings,
+                    parsed: true,
+                }
+            }
             Err(error) => {
                 let backup = path.with_extension(format!("json.broken-{}", now_millis()));
                 let warning = match fs::copy(path, &backup) {
@@ -352,6 +389,31 @@ fn set_download_dir(state: tauri::State<'_, AppState>, path: String) -> Result<S
     set_download_dir_of(state.inner(), path)
 }
 
+fn set_theme_of(state: &AppState, theme: String) -> Result<Settings, IpcError> {
+    if !known_theme(&theme) {
+        return Err(IpcError::new(
+            "invalid_input",
+            format!("unknown theme: {theme}"),
+        ));
+    }
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    settings.theme = theme;
+    // Persisted only after validation, so the file never names a palette the
+    // window cannot resolve.
+    settings
+        .save(&state.settings_path)
+        .map_err(IpcError::from)?;
+    Ok(settings.clone())
+}
+
+#[tauri::command]
+fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<Settings, IpcError> {
+    set_theme_of(state.inner(), theme)
+}
+
 fn diagnostics_of(state: &AppState) -> Diagnostics {
     Diagnostics {
         warnings: state.startup.clone(),
@@ -510,6 +572,7 @@ pub fn run() {
             snapshot,
             settings,
             set_download_dir,
+            set_theme,
             diagnostics,
             shutdown
         ])
@@ -564,6 +627,7 @@ mod tests {
             settings: Mutex::new(Settings {
                 limits,
                 download_dir: download.to_string_lossy().into_owned(),
+                theme: default_theme(),
             }),
             startup: vec!["test warning".to_owned()],
         }
@@ -680,5 +744,48 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unknown_theme_falls_back_to_the_default_with_a_warning() {
+        let dir = test_dir("settings-unknown-theme");
+        let path = dir.join("settings.json");
+        let file = serde_json::json!({
+            "limits": { "downloadBytesPerSec": 0, "uploadBytesPerSec": 0 },
+            "downloadDir": dir.join("downloads").to_string_lossy(),
+            "theme": "neon",
+        });
+        fs::write(&path, serde_json::to_vec_pretty(&file).expect("json")).expect("write");
+
+        let loaded = Settings::load(&path, &dir);
+        assert_eq!(loaded.settings.theme, DEFAULT_THEME);
+        assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+        assert!(
+            loaded.warnings[0].contains("neon"),
+            "the warning must name the rejected value: {:?}",
+            loaded.warnings
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_theme_rejects_unknown_palettes_and_persists_known_ones() {
+        let dir = test_dir("commands-theme");
+        let state = test_state(&dir);
+
+        let rejected = set_theme_of(&state, "neon".to_owned()).expect_err("unknown theme");
+        assert_eq!(rejected.code, "invalid_input");
+
+        let saved = set_theme_of(&state, "dracula".to_owned()).expect("set theme");
+        assert_eq!(saved.theme, "dracula");
+        let raw = fs::read_to_string(dir.join("settings.json")).expect("settings file");
+        assert!(raw.contains("\"theme\": \"dracula\""), "{raw}");
+
+        let reloaded = Settings::load(&dir.join("settings.json"), &dir);
+        assert_eq!(reloaded.settings.theme, "dracula");
+        assert!(reloaded.warnings.is_empty(), "{:?}", reloaded.warnings);
+
+        stop(&state, &dir);
     }
 }

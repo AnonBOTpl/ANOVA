@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
-import TaskCard from "./components/TaskCard.vue";
-import { describeError } from "./format";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import AddPanel from "./components/AddPanel.vue";
+import BottomPanel from "./components/BottomPanel.vue";
+import SettingsPanel from "./components/SettingsPanel.vue";
+import TaskTable from "./components/TaskTable.vue";
+import { describeError, formatRate } from "./format";
 import { hasTauri, invoke, snapshot, subscribe } from "./ipc";
+import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
   AddOutcomeDto,
   DiagnosticsDto,
   EventEnvelope,
   LimitsDto,
+  LogEntry,
   SettingsDto,
   SnapshotDto,
   TaskDto,
@@ -17,30 +22,46 @@ const available = hasTauri();
 
 const tasks = ref<TaskDto[]>([]);
 const sequence = ref(0);
-const downloadDir = ref("—");
-const magnet = ref("");
-const torrentPath = ref("");
-const downKiB = ref("0");
-const upKiB = ref("0");
-const downloadInput = ref("");
-const events = ref<Array<{ text: string; bad: boolean }>>([]);
+const limits = ref<LimitsDto>({ downloadBps: 0, uploadBps: 0 });
+const settings = ref<SettingsDto | null>(null);
+const theme = ref<ThemeId>(DEFAULT_THEME);
+const selectedTaskId = ref<string | null>(null);
+const addMode = ref<"magnet" | "torrent" | null>(null);
+const settingsOpen = ref(false);
+const events = ref<LogEntry[]>([]);
+const busy = ref(false);
 
-let limitsFilled = false;
+let logId = 0;
 let refreshTimer: number | undefined;
 let disposers: Array<() => void> = [];
 
-function logEvent(text: string, bad = false): void {
-  events.value = [{ text, bad }, ...events.value].slice(0, 80);
+const selectedTask = computed(
+  () => tasks.value.find((task) => task.taskId === selectedTaskId.value) ?? null,
+);
+
+const activeCount = computed(
+  () =>
+    tasks.value.filter((task) =>
+      ["downloading", "fetchingMetadata", "checkingFiles", "checkingResumeData"].includes(
+        task.state.type,
+      ),
+    ).length,
+);
+
+/** `cancel_add` only has something to abort while the metadata is missing. */
+const metadataMissing = computed(
+  () => selectedTask.value !== null && selectedTask.value.files.length === 0,
+);
+
+function pushLog(text: string, bad = false): void {
+  logId += 1;
+  events.value = [{ id: logId, text, bad }, ...events.value].slice(0, 200);
 }
 
 function applySnapshot(value: SnapshotDto): void {
   tasks.value = value.tasks;
   sequence.value = value.sequence;
-  if (!limitsFilled) {
-    downKiB.value = String(Math.round(value.limits.downloadBps / 1024));
-    upKiB.value = String(Math.round(value.limits.uploadBps / 1024));
-    limitsFilled = true;
-  }
+  limits.value = value.limits;
 }
 
 async function refresh(): Promise<void> {
@@ -51,215 +72,244 @@ function scheduleRefresh(): void {
   if (refreshTimer !== undefined) return;
   refreshTimer = window.setTimeout(() => {
     refreshTimer = undefined;
-    refresh().catch((error: unknown) => logEvent(`snapshot: ${describeError(error)}`, true));
+    refresh()
+      .catch((error: unknown) => pushLog(`snapshot: ${describeError(error)}`, true));
   }, 150);
 }
 
 async function run(label: string, action: () => Promise<unknown>): Promise<void> {
+  busy.value = true;
   try {
     await action();
   } catch (error) {
-    logEvent(`${label}: ${describeError(error)}`, true);
+    pushLog(`${label}: ${describeError(error)}`, true);
+  } finally {
+    busy.value = false;
   }
 }
 
-async function addMagnet(): Promise<void> {
-  const value = magnet.value.trim();
-  if (!value) return;
+async function addTask(payload: { mode: "magnet" | "torrent"; value: string }): Promise<void> {
   await run("add", async () => {
-    const outcome = await invoke<AddOutcomeDto>("add", { magnet: value });
-    logEvent(`dodano ${outcome.taskId}${outcome.isDuplicate ? " (duplikat)" : ""}`);
+    const args =
+      payload.mode === "magnet" ? { magnet: payload.value } : { torrentPath: payload.value };
+    const outcome = await invoke<AddOutcomeDto>("add", args);
+    addMode.value = null;
+    pushLog(
+      `dodano ${outcome.taskId.slice(0, 12)}${outcome.isDuplicate ? " (duplikat)" : ""}`,
+    );
     await refresh();
+    selectedTaskId.value = outcome.taskId;
   });
 }
 
-async function addTorrent(): Promise<void> {
-  const value = torrentPath.value.trim();
-  if (!value) return;
-  await run("add", async () => {
-    const outcome = await invoke<AddOutcomeDto>("add", { torrentPath: value });
-    logEvent(`dodano ${outcome.taskId}${outcome.isDuplicate ? " (duplikat)" : ""}`);
-    await refresh();
-  });
-}
-
-async function applyLimits(): Promise<void> {
-  const downloadBps = Math.round(Number(downKiB.value) * 1024);
-  const uploadBps = Math.round(Number(upKiB.value) * 1024);
-  await run("set_session_limits", async () => {
-    const limits = await invoke<LimitsDto>("set_session_limits", { downloadBps, uploadBps });
-    logEvent(`limity: ${limits.downloadBps} / ${limits.uploadBps} B/s`);
-    await refresh();
-  });
-}
-
-async function saveDownloadDir(): Promise<void> {
-  const path = downloadInput.value.trim();
-  if (!path) return;
-  await run("set_download_dir", async () => {
-    const settings = await invoke<SettingsDto>("set_download_dir", { path });
-    downloadInput.value = settings.downloadDir;
-    downloadDir.value = settings.downloadDir;
-    logEvent(`katalog pobierania: ${settings.downloadDir}`);
-  });
-}
-
-async function handleAction(
-  taskId: string,
-  action: string,
-  selected?: number[],
-): Promise<void> {
-  if (action === "apply-selection") {
-    await run("set_selection", async () => {
-      await invoke("set_selection", { taskId, selected: selected ?? [] });
-      await refresh();
-    });
-    return;
-  }
-  if (action === "remove-data") {
-    if (!window.confirm("Usunąć zadanie razem z pobranymi danymi?")) return;
-    await run("remove", async () => {
-      await invoke("remove", { taskId, deleteData: true });
-      await refresh();
-    });
-    return;
-  }
-  if (action === "remove") {
-    await run("remove", async () => {
-      await invoke("remove", { taskId, deleteData: false });
-      await refresh();
-    });
-    return;
-  }
+async function runTaskAction(action: "pause" | "resume"): Promise<void> {
+  const task = selectedTask.value;
+  if (!task) return;
   await run(action, async () => {
-    await invoke(action, { taskId });
+    await invoke(action, { taskId: task.taskId });
     await refresh();
   });
 }
 
-async function shutdown(): Promise<void> {
-  await run("shutdown", () => invoke("shutdown"));
+async function cancelSelected(): Promise<void> {
+  const task = selectedTask.value;
+  if (!task) return;
+  await run("cancel_add", async () => {
+    await invoke("cancel_add", { taskId: task.taskId });
+    await refresh();
+  });
+}
+
+async function removeSelected(deleteData: boolean): Promise<void> {
+  const task = selectedTask.value;
+  if (!task) return;
+  if (deleteData && !window.confirm("Usunąć zadanie razem z pobranymi danymi?")) return;
+  await run("remove", async () => {
+    await invoke("remove", { taskId: task.taskId, deleteData });
+    await refresh();
+  });
+}
+
+async function applySelection(selected: number[]): Promise<void> {
+  const task = selectedTask.value;
+  if (!task) return;
+  await run("set_selection", async () => {
+    await invoke("set_selection", { taskId: task.taskId, selected });
+    await refresh();
+  });
+}
+
+async function applyLimits(next: { downloadBps: number; uploadBps: number }): Promise<void> {
+  await run("set_session_limits", async () => {
+    limits.value = await invoke<LimitsDto>("set_session_limits", next);
+    if (settings.value) {
+      settings.value = {
+        ...settings.value,
+        limits: {
+          downloadBytesPerSec: limits.value.downloadBps,
+          uploadBytesPerSec: limits.value.uploadBps,
+        },
+      };
+    }
+  });
+}
+
+async function saveDownloadDir(path: string): Promise<void> {
+  await run("set_download_dir", async () => {
+    settings.value = await invoke<SettingsDto>("set_download_dir", { path });
+    pushLog(`katalog pobierania: ${settings.value.downloadDir}`);
+  });
+}
+
+/** The palette changes first, so the switch is immediate; a rejected save puts it back. */
+async function chooseTheme(id: string): Promise<void> {
+  const previous = theme.value;
+  theme.value = applyTheme(id);
+  cacheTheme(theme.value);
+  if (!available) return;
+  try {
+    settings.value = await invoke<SettingsDto>("set_theme", { theme: theme.value });
+    pushLog(`motyw: ${theme.value}`);
+  } catch (error) {
+    theme.value = applyTheme(previous);
+    cacheTheme(previous);
+    pushLog(`motyw: ${describeError(error)}`, true);
+  }
 }
 
 function onEngineEvent(envelope: EventEnvelope): void {
   const kind = envelope.kind;
-  const taskId = "taskId" in kind ? ` ${kind.taskId.slice(0, 12)}` : "";
-  const message = kind.type === "taskError" ? ` — ${kind.message}` : "";
-  logEvent(`#${envelope.sequence} v${envelope.v} ${kind.type}${taskId}${message}`, kind.type === "taskError");
+  const task = "taskId" in kind ? ` ${kind.taskId.slice(0, 12)}` : "";
+  let extra = "";
+  if (kind.type === "taskError") extra = ` — ${kind.message}`;
+  if (kind.type === "pauseChanged") extra = kind.paused ? " (wstrzymane)" : " (wznowione)";
+  pushLog(
+    `#${envelope.sequence} ${kind.type}${task}${extra}`,
+    kind.type === "taskError",
+  );
   scheduleRefresh();
 }
 
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  if (addMode.value) addMode.value = null;
+  else if (settingsOpen.value) settingsOpen.value = false;
+}
+
+watch(tasks, (value) => {
+  if (selectedTaskId.value && value.some((task) => task.taskId === selectedTaskId.value)) return;
+  selectedTaskId.value = value[0]?.taskId ?? null;
+});
+
 onMounted(async () => {
+  theme.value = cachedTheme();
+  window.addEventListener("keydown", onKeydown);
   if (!available) return;
   await run("start", async () => {
     disposers = await subscribe(applySnapshot, onEngineEvent);
-    const settings = await invoke<SettingsDto>("settings");
-    downloadDir.value = settings.downloadDir;
-    downloadInput.value = settings.downloadDir;
-
+    settings.value = await invoke<SettingsDto>("settings");
+    theme.value = applyTheme(settings.value.theme);
+    cacheTheme(theme.value);
     const diagnostics = await invoke<DiagnosticsDto>("diagnostics");
-    for (const warning of diagnostics.warnings) {
-      logEvent(`start: ${warning}`, true);
-    }
+    for (const warning of diagnostics.warnings) pushLog(`start: ${warning}`, true);
     await refresh();
   });
 });
 
 onUnmounted(() => {
+  window.removeEventListener("keydown", onKeydown);
   if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
   for (const dispose of disposers) dispose();
 });
 </script>
 
 <template>
-  <header class="bar">
-    <div class="brand">
-      <span class="mark">A</span>
-      <div>
-        <h1>ANOVA</h1>
-        <p class="muted">Panel diagnostyczny silnika</p>
+  <div class="app">
+    <header class="toolbar">
+      <div class="brand">
+        <span class="mark">A</span>
+        <span class="wordmark">ANOVA</span>
       </div>
-    </div>
-    <div class="bar-actions">
-      <button class="ghost" type="button" @click="run('snapshot', refresh)">Odśwież snapshot</button>
-      <button class="danger" type="button" @click="shutdown">Zamknij silnik</button>
-    </div>
-  </header>
+      <div class="tools" role="toolbar" aria-label="Zadania">
+        <button type="button" :disabled="!available || busy" @click="addMode = 'magnet'">
+          Dodaj magnet
+        </button>
+        <button type="button" :disabled="!available || busy" @click="addMode = 'torrent'">
+          Dodaj .torrent
+        </button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" :disabled="!selectedTask || busy" @click="runTaskAction('pause')">
+          Wstrzymaj
+        </button>
+        <button type="button" :disabled="!selectedTask || busy" @click="runTaskAction('resume')">
+          Wznów
+        </button>
+        <button
+          type="button"
+          :disabled="!selectedTask || busy || !metadataMissing"
+          @click="cancelSelected"
+        >
+          Anuluj dodawanie
+        </button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" :disabled="!selectedTask || busy" @click="removeSelected(false)">
+          Usuń
+        </button>
+        <button type="button" :disabled="!selectedTask || busy" @click="removeSelected(true)">
+          Usuń z danymi
+        </button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" :disabled="!available || busy || !settings" @click="settingsOpen = true">
+          Ustawienia
+        </button>
+      </div>
+      <div class="tool-limits">
+        <span>Limit ↓ {{ formatRate(limits.downloadBps) }}</span>
+        <span>Limit ↑ {{ formatRate(limits.uploadBps) }}</span>
+      </div>
+    </header>
 
-  <main>
-    <p v-if="!available" class="card muted">Ten panel wymaga okna ANOVA (brak window.__TAURI__).</p>
+    <p v-if="!available" class="notice">
+      Ten widok wymaga okna ANOVA (brak window.__TAURI__).
+    </p>
+    <TaskTable
+      v-else
+      :tasks="tasks"
+      :selected="selectedTaskId"
+      @select="selectedTaskId = $event"
+    />
 
-    <template v-else>
-      <section class="card">
-        <h2>Dodaj zadanie</h2>
-        <div class="field">
-          <label for="magnet">Magnet</label>
-          <div class="inline">
-            <input id="magnet" v-model="magnet" placeholder="magnet:?xt=urn:btih:…" autocomplete="off" />
-            <button type="button" @click="addMagnet">Dodaj</button>
-          </div>
-        </div>
-        <div class="field">
-          <label for="torrent-path">Plik .torrent (ścieżka)</label>
-          <div class="inline">
-            <input
-              id="torrent-path"
-              v-model="torrentPath"
-              placeholder="C:\…\plik.torrent"
-              autocomplete="off"
-            />
-            <button type="button" @click="addTorrent">Dodaj</button>
-          </div>
-        </div>
-        <p class="muted">Katalog pobierania: {{ downloadDir }}</p>
-      </section>
+    <BottomPanel
+      v-if="available"
+      :task="selectedTask"
+      :events="events"
+      @selection="applySelection"
+    />
 
-      <section class="card">
-        <h2>Limity sesji</h2>
-        <div class="limits">
-          <label for="limit-down">Pobieranie (KiB/s)</label>
-          <input id="limit-down" v-model="downKiB" type="number" min="0" step="16" />
-          <label for="limit-up">Wysyłanie (KiB/s)</label>
-          <input id="limit-up" v-model="upKiB" type="number" min="0" step="16" />
-          <button type="button" @click="applyLimits">Zastosuj</button>
-        </div>
-        <p class="muted">0 oznacza brak limitu. Limit dotyczy całej sesji.</p>
-      </section>
+    <footer class="statusbar">
+      <span>Zadania: {{ tasks.length }}</span>
+      <span>Aktywne: {{ activeCount }}</span>
+      <span>Limit pobierania: {{ formatRate(limits.downloadBps) }}</span>
+      <span>Limit wysyłania: {{ formatRate(limits.uploadBps) }}</span>
+      <span class="right">sekwencja {{ sequence }}</span>
+    </footer>
 
-      <section class="card">
-        <h2>Katalog pobierania</h2>
-        <div class="inline">
-          <input v-model="downloadInput" placeholder="C:\…" autocomplete="off" />
-          <button type="button" @click="saveDownloadDir">Zapisz</button>
-        </div>
-        <p class="muted">Nowe zadania trafiają tutaj; istniejące zachowują zapisaną ścieżkę.</p>
-      </section>
+    <AddPanel
+      v-if="addMode"
+      :mode="addMode ?? 'magnet'"
+      :download-dir="settings?.downloadDir ?? ''"
+      @close="addMode = null"
+      @submit="addTask"
+    />
 
-      <section class="card">
-        <h2>Zadania <span class="pill">{{ tasks.length }}</span></h2>
-        <div class="tasks">
-          <TaskCard
-            v-for="task in tasks"
-            :key="task.taskId"
-            :task="task"
-            @action="(action, selected) => handleAction(task.taskId, action, selected)"
-          />
-        </div>
-        <p v-if="tasks.length === 0" class="muted">Brak zadań. Dodaj magnet albo plik .torrent.</p>
-      </section>
-
-      <section class="card">
-        <h2>Zdarzenia <span class="pill">seq {{ sequence }}</span></h2>
-        <div class="events">
-          <div
-            v-for="(event, index) in events"
-            :key="index"
-            :class="['event', { bad: event.bad }]"
-          >
-            {{ event.text }}
-          </div>
-        </div>
-      </section>
-    </template>
-  </main>
+    <SettingsPanel
+      v-if="settingsOpen && settings"
+      :settings="settings"
+      :theme="theme"
+      @close="settingsOpen = false"
+      @theme="chooseTheme"
+      @limits="applyLimits"
+      @download-dir="saveDownloadDir"
+    />
+  </div>
 </template>
