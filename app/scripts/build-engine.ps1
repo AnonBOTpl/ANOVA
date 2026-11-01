@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('fetch', 'build', 'test', 'headless', 'fmt', 'clippy', 'all')]
+    [ValidateSet('fetch', 'web', 'build', 'test', 'headless', 'fmt', 'clippy', 'all')]
     [string]$Mode
 )
 $AppRoot = Split-Path -Parent $PSScriptRoot
@@ -61,6 +61,20 @@ Write-Output 'COMMAND: cargo --version'
 & $cargo --version
 if ($LASTEXITCODE -ne 0) { throw ('cargo --version failed, exit {0}' -f $LASTEXITCODE) }
 
+function Invoke-Web {
+    # `generate_context!` embeds `frontendDist` at compile time, so every cargo
+    # mode that builds the shell needs app\dist to exist first.
+    $nodeModules = Join-Path $AppRoot 'node_modules'
+    if (-not (Test-Path -LiteralPath $nodeModules -PathType Container)) {
+        throw 'app\node_modules is missing; run "npm install" in app\ once (requires network).'
+    }
+    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $npm) { $npm = Get-Command npm -CommandType Application -ErrorAction Stop | Select-Object -First 1 }
+    Write-Output 'COMMAND: npm run build (Vue frontend into app\dist)'
+    & $npm.Source run build
+    if ($LASTEXITCODE -ne 0) { throw ('npm run build failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'WEB_BUILD_RESULT: SUCCESS'
+}
 function Invoke-Fetch {
     Write-Output 'COMMAND: cargo fetch'
     & $cargo fetch
@@ -106,12 +120,13 @@ Push-Location $AppRoot
 try {
     switch ($Mode) {
         'fetch' { Invoke-Fetch }
-        'build' { Invoke-Build }
-        'test' { Invoke-Test }
+        'web' { Invoke-Web }
+        'build' { Invoke-Web; Invoke-Build }
+        'test' { Invoke-Web; Invoke-Test }
         'headless' { Invoke-Headless }
         'fmt' { Invoke-Fmt }
-        'clippy' { Invoke-Clippy }
-        'all' { Invoke-Build; Invoke-Test; Invoke-Headless }
+        'clippy' { Invoke-Web; Invoke-Clippy }
+        'all' { Invoke-Web; Invoke-Build; Invoke-Test; Invoke-Headless }
     }
 } finally { Pop-Location }
 Write-Output ('ENGINE_RESULT: SUCCESS mode={0}' -f $Mode)

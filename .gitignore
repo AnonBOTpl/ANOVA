@@ -24,6 +24,9 @@ target/
 node_modules/
 dist/
 
+# Makiety UI: materiał do wyboru kierunku, nie część produktu.
+/app/design/
+
 # Lokalne pliki narzędzia (project-id itp.)
 .freebuff/
 

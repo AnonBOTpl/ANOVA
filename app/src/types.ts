@@ -1,0 +1,91 @@
+// Shapes the window receives from the Rust shell. Kept in step with
+// `src-tauri/src/ipc.rs`: any change there must be mirrored here.
+
+export type StateType =
+  | "fetchingMetadata"
+  | "checkingFiles"
+  | "checkingResumeData"
+  | "awaitingSelection"
+  | "downloading"
+  | "finished"
+  | "seeding"
+  | "paused"
+  | "notRunning"
+  | "error"
+  | "unknown";
+
+export type TorrentState =
+  | { type: Exclude<StateType, "error"> }
+  | { type: "error"; message: string };
+
+export interface FileDto {
+  index: number;
+  path: string;
+  size: number;
+  selected: boolean;
+}
+
+export interface TaskDto {
+  taskId: string;
+  state: TorrentState;
+  savePath: string;
+  paused: boolean;
+  files: FileDto[];
+  downloadedBytes: number;
+  uploadedBytes: number;
+  totalBytes: number;
+  wantedBytes: number;
+  wantedDoneBytes: number;
+  /** `null` until something is wanted; never render it as zero percent. */
+  progress: number | null;
+}
+
+export interface LimitsDto {
+  downloadBps: number;
+  uploadBps: number;
+}
+
+export interface SnapshotDto {
+  sequence: number;
+  limits: LimitsDto;
+  tasks: TaskDto[];
+}
+
+/** `settings.json` as returned by the `settings` command. */
+export interface SettingsDto {
+  limits: { downloadBytesPerSec: number; uploadBytesPerSec: number };
+  downloadDir: string;
+}
+
+export interface AddOutcomeDto {
+  taskId: string;
+  isDuplicate: boolean;
+}
+
+export interface DiagnosticsDto {
+  warnings: string[];
+}
+
+export interface IpcErrorDto {
+  code: string;
+  message: string;
+  taskId?: string | null;
+}
+
+export type EventKind =
+  | { type: "taskAdded"; taskId: string; duplicate: boolean }
+  | { type: "metadataReceived"; taskId: string; files: FileDto[] }
+  | { type: "pauseChanged"; taskId: string; paused: boolean }
+  | { type: "selectionChanged"; taskId: string; selected: number[] }
+  | { type: "taskError"; taskId: string; message: string }
+  | { type: "limitsChanged"; limits: LimitsDto }
+  | { type: "taskRemoved"; taskId: string }
+  | { type: "shutdown" }
+  | { type: "unknown" };
+
+/** The versioned envelope every engine event arrives in. */
+export interface EventEnvelope {
+  v: number;
+  sequence: number;
+  kind: EventKind;
+}
