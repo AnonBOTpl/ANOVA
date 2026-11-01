@@ -9,6 +9,15 @@ description = "ANOVA desktop shell: one engine session, IPC commands and version
 name = "anova_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
+[features]
+# Production frontend. `tauri`'s build script derives `dev` from this feature
+# (`dev = !custom-protocol`), and a dev build loads `devUrl` instead of the
+# embedded assets — which is a connection error when no Vite server runs.
+# The window is always started as an .exe here, so the feature is on by
+# default and `app.bat build` produces a self-contained binary.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
