@@ -302,8 +302,39 @@ input[type="checkbox"] {
 }
 
 .row.head > div {
+  position: relative;
   padding: 0 7px;
   border-right: 1px solid var(--line2);
+}
+
+/* Drag handle for the column width; sits on the divider, not in the text. */
+.grip {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  z-index: 2;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.grip::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: transparent;
+}
+
+.grip:hover::after {
+  background: var(--accent);
+}
+
+body.column-resize {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .row.head > div:last-child {
