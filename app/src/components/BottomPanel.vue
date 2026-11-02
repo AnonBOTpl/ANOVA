@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import { formatBytes, stateLabel } from "../format";
 import type { LogEntry, TaskDto } from "../types";
 
@@ -21,28 +21,29 @@ watch(
   { immediate: true, deep: true },
 );
 
-const committed = computed(
-  () => new Set((props.task?.files ?? []).filter((file) => file.selected).map((file) => file.index)),
-);
-
-/** True when the boxes differ from what the engine has accepted. */
-const dirty = computed(() => {
-  if (draft.value.length !== committed.value.size) return true;
-  return draft.value.some((index) => !committed.value.has(index));
-});
+/**
+ * A tick is the decision: there is no "apply" step, so the engine is told at
+ * once and the row switches from "Wybierz pliki" to downloading immediately.
+ */
+function commit(next: number[]): void {
+  draft.value = next;
+  emit("selection", next);
+}
 
 function toggle(index: number, checked: boolean): void {
-  draft.value = checked
-    ? [...draft.value, index].sort((left, right) => left - right)
-    : draft.value.filter((value) => value !== index);
+  commit(
+    checked
+      ? [...draft.value, index].sort((left, right) => left - right)
+      : draft.value.filter((value) => value !== index),
+  );
 }
 
 function selectAll(): void {
-  draft.value = (props.task?.files ?? []).map((file) => file.index);
+  commit((props.task?.files ?? []).map((file) => file.index));
 }
 
 function selectNone(): void {
-  draft.value = [];
+  commit([]);
 }
 </script>
 
@@ -111,10 +112,9 @@ function selectNone(): void {
       <button type="button" @click="selectAll">Zaznacz wszystko</button>
       <button type="button" @click="selectNone">Odznacz wszystko</button>
       <span class="spacer"></span>
-      <span class="hint">Wybrane {{ draft.length }} z {{ task.files.length }}</span>
-      <button type="button" :disabled="!dirty" @click="emit('selection', draft)">
-        Zastosuj wybór
-      </button>
+      <span class="hint">
+        Zaznaczenie działa od razu · wybrane {{ draft.length }} z {{ task.files.length }}
+      </span>
     </div>
   </section>
 </template>
