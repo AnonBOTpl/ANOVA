@@ -13,6 +13,7 @@ mod actor;
 mod backend;
 mod config;
 mod mapping;
+mod rate;
 
 pub use backend::LibtorrentBackend;
 pub use config::SessionConfig;

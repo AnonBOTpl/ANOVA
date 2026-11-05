@@ -110,10 +110,19 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
   }
 }
 
-async function addTask(payload: { mode: "magnet" | "torrent"; value: string }): Promise<void> {
+async function addTask(payload: {
+  mode: "magnet" | "torrent";
+  value: string;
+  bytes?: number[];
+  name?: string;
+}): Promise<void> {
   await run("add", async () => {
     const args =
-      payload.mode === "magnet" ? { magnet: payload.value } : { torrentPath: payload.value };
+      payload.mode === "magnet"
+        ? { magnet: payload.value }
+        : payload.bytes
+          ? { torrentBytes: payload.bytes, torrentName: payload.name }
+          : { torrentPath: payload.value };
     const outcome = await invoke<AddOutcomeDto>("add", args);
     addMode.value = null;
     pushLog(

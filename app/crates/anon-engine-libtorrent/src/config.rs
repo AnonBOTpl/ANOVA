@@ -4,10 +4,11 @@
 //! adapter: a normal client uses [`SessionConfig::standard`], while tests use
 //! [`SessionConfig::loopback`] and never touch the network beyond localhost.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
 use anon_engine_core::EngineError;
-use rbtorrent::{AlertCategory, ListenEndpoint, Session, SessionParams, SettingsPack};
+use rbtorrent::{AlertCategory, IpFilter, ListenEndpoint, Session, SessionParams, SettingsPack};
 
 use crate::mapping::{map_engine_error, map_settings_error};
 
@@ -110,10 +111,33 @@ pub(crate) fn new_session(config: &SessionConfig) -> Result<Session, EngineError
         | AlertCategory::STORAGE;
     settings.alert_mask(categories.bits_i32());
 
-    Session::new(
+    let session = Session::new(
         SessionParams::new()
             .settings(&settings)
             .default_extensions(true, false, false),
     )
-    .map_err(map_engine_error)
+    .map_err(map_engine_error)?;
+    // libtorrent exempts peers on the local network from the global rate
+    // limits by default. A limit the user sets is meant for all traffic, so
+    // every address is put in the global peer class; without this a LAN or
+    // loopback peer simply ignores the setting.
+    let mut classes = IpFilter::new().map_err(map_engine_error)?;
+    classes
+        .add_rule(
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V4(Ipv4Addr::BROADCAST),
+            true,
+        )
+        .map_err(map_engine_error)?;
+    classes
+        .add_rule(
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            IpAddr::V6(Ipv6Addr::from(u128::MAX)),
+            true,
+        )
+        .map_err(map_engine_error)?;
+    session
+        .set_peer_class_filter(&classes)
+        .map_err(map_engine_error)?;
+    Ok(session)
 }

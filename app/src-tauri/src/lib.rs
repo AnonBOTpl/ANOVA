@@ -214,43 +214,126 @@ async fn snapshot(state: tauri::State<'_, AppState>) -> Result<SnapshotDto, IpcE
     snapshot_of(state.inner()).await
 }
 
+/// Largest `.torrent` the window may hand over; real files are far smaller.
+const MAX_TORRENT_BYTES: usize = 20 * 1024 * 1024;
+
+/// Keeps only characters a file name can carry, so a name sent by the window
+/// cannot escape the temp directory.
+fn safe_torrent_name(name: Option<&str>) -> String {
+    let mut cleaned = String::new();
+    for ch in name.unwrap_or("picked.torrent").chars() {
+        let mapped = if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+            ch
+        } else {
+            '_'
+        };
+        // A run of dots would read as a parent-directory segment; a leading dot
+        // would make the staged file hidden.
+        if mapped == '.' && (cleaned.is_empty() || cleaned.ends_with('.')) {
+            continue;
+        }
+        cleaned.push(mapped);
+    }
+    if cleaned.is_empty() {
+        cleaned.push_str("picked");
+    }
+    if cleaned.to_ascii_lowercase().ends_with(".torrent") {
+        cleaned
+    } else {
+        format!("{cleaned}.torrent")
+    }
+}
+
+/// Stages a picked `.torrent` so the engine can read it from a path.
+///
+/// The file input in a webview exposes content, not an absolute path, and
+/// adding a dialog plugin would be a new dependency for one button. The engine
+/// copies the torrent into its state directory, so the staged file is removed
+/// as soon as the add finishes.
+fn stage_picked_torrent(bytes: &[u8], name: Option<&str>) -> Result<PathBuf, IpcError> {
+    if bytes.is_empty() {
+        return Err(IpcError::new(
+            "invalid_input",
+            "the picked .torrent file is empty",
+        ));
+    }
+    if bytes.len() > MAX_TORRENT_BYTES {
+        return Err(IpcError::new(
+            "invalid_input",
+            format!("the picked .torrent file is larger than {MAX_TORRENT_BYTES} bytes"),
+        ));
+    }
+    let path = std::env::temp_dir().join(format!(
+        "anova-{}-{}",
+        now_millis(),
+        safe_torrent_name(name)
+    ));
+    fs::write(&path, bytes).map_err(|error| {
+        IpcError::new(
+            "storage",
+            format!("could not stage {}: {error}", path.display()),
+        )
+    })?;
+    Ok(path)
+}
+
 async fn add_to(
     state: &AppState,
     magnet: Option<String>,
     torrent_path: Option<String>,
+    torrent_bytes: Option<Vec<u8>>,
+    torrent_name: Option<String>,
     save_path: Option<String>,
 ) -> Result<AddOutcomeDto, IpcError> {
-    let input = match (magnet, torrent_path) {
-        (Some(magnet), None) => AddInput::Magnet(magnet),
-        (None, Some(path)) => AddInput::TorrentFile(PathBuf::from(path)),
-        (Some(_), Some(_)) => {
-            return Err(IpcError::new(
-                "invalid_input",
-                "pass either magnet or torrentPath, not both",
-            ));
+    let staged = match torrent_bytes.as_deref() {
+        Some(bytes) => Some(stage_picked_torrent(bytes, torrent_name.as_deref())?),
+        None => None,
+    };
+    let sources = usize::from(magnet.is_some())
+        + usize::from(torrent_path.is_some())
+        + usize::from(staged.is_some());
+    if sources != 1 {
+        if let Some(path) = &staged {
+            let _ = fs::remove_file(path);
         }
-        (None, None) => {
+        return Err(IpcError::new(
+            "invalid_input",
+            "pass exactly one of magnet, torrentPath or torrentBytes",
+        ));
+    }
+    let input = match (magnet, torrent_path, staged.as_ref()) {
+        (Some(magnet), None, None) => AddInput::Magnet(magnet),
+        (None, Some(path), None) => AddInput::TorrentFile(PathBuf::from(path)),
+        (None, None, Some(path)) => AddInput::TorrentFile(path.clone()),
+        _ => {
             return Err(IpcError::new(
                 "invalid_input",
-                "pass a magnet or a torrentPath",
+                "pass exactly one of magnet, torrentPath or torrentBytes",
             ));
         }
     };
     let save_path = save_path
         .map(PathBuf::from)
         .unwrap_or_else(|| current_download_dir(state));
-    fs::create_dir_all(&save_path).map_err(|error| {
-        IpcError::new(
-            "storage",
-            format!("could not create {}: {error}", save_path.display()),
-        )
-    })?;
-    let outcome = state
-        .engine
-        .add(input, AddOptions { save_path })
-        .await
-        .map_err(IpcError::from)?;
-    Ok(AddOutcomeDto::from(outcome))
+    let result = async {
+        fs::create_dir_all(&save_path).map_err(|error| {
+            IpcError::new(
+                "storage",
+                format!("could not create {}: {error}", save_path.display()),
+            )
+        })?;
+        state
+            .engine
+            .add(input, AddOptions { save_path })
+            .await
+            .map(AddOutcomeDto::from)
+            .map_err(IpcError::from)
+    }
+    .await;
+    if let Some(path) = &staged {
+        let _ = fs::remove_file(path);
+    }
+    result
 }
 
 #[tauri::command]
@@ -258,9 +341,19 @@ async fn add(
     state: tauri::State<'_, AppState>,
     magnet: Option<String>,
     torrent_path: Option<String>,
+    torrent_bytes: Option<Vec<u8>>,
+    torrent_name: Option<String>,
     save_path: Option<String>,
 ) -> Result<AddOutcomeDto, IpcError> {
-    add_to(state.inner(), magnet, torrent_path, save_path).await
+    add_to(
+        state.inner(),
+        magnet,
+        torrent_path,
+        torrent_bytes,
+        torrent_name,
+        save_path,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -664,11 +757,60 @@ mod tests {
             Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned()),
             Some(r"C:\example.torrent".to_owned()),
             None,
+            None,
+            None,
         ))
         .expect_err("both inputs must be rejected");
         assert_eq!(error.code, "invalid_input");
         assert!(
-            error.message.contains("either"),
+            error.message.contains("exactly one"),
+            "unexpected message: {}",
+            error.message
+        );
+
+        stop(&state, &dir);
+    }
+
+    #[test]
+    fn a_picked_torrent_is_staged_under_a_safe_name() {
+        let bytes = b"d4:infod4:name4:teste".to_vec();
+        let path = stage_picked_torrent(&bytes, Some("..\\..\\evil name.torrent"))
+            .expect("stage a picked torrent");
+        assert_eq!(fs::read(&path).expect("read staged file"), bytes);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .expect("file name");
+        assert!(name.ends_with(".torrent"), "unexpected name: {name}");
+        assert!(!name.contains(".."), "the name must be sanitized: {name}");
+        assert!(!name.contains(' '), "the name must be sanitized: {name}");
+        let _ = fs::remove_file(&path);
+
+        let empty = stage_picked_torrent(&[], Some("empty.torrent"))
+            .expect_err("an empty pick must be rejected");
+        assert_eq!(empty.code, "invalid_input");
+    }
+
+    #[test]
+    fn a_save_path_that_is_a_file_is_a_storage_error() {
+        let dir = test_dir("commands-save-path");
+        let state = test_state(&dir);
+        let blocker = dir.join("blocker");
+        fs::write(&blocker, b"not a directory").expect("write blocker");
+        let save_path = blocker.join("downloads");
+
+        let error = tauri::async_runtime::block_on(add_to(
+            &state,
+            Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned()),
+            None,
+            None,
+            None,
+            Some(save_path.to_string_lossy().into_owned()),
+        ))
+        .expect_err("an impossible download folder must be reported");
+        assert_eq!(error.code, "storage");
+        assert!(
+            error.message.contains("could not create"),
             "unexpected message: {}",
             error.message
         );

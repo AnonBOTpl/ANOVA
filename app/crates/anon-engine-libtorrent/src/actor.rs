@@ -30,6 +30,7 @@ use tokio::sync::oneshot;
 
 use crate::config::{SessionConfig, new_session};
 use crate::mapping::{key_from_params, map_engine_error, map_state};
+use crate::rate::LimitController;
 
 const ADD_TIMEOUT: Duration = Duration::from_secs(30);
 const RESUME_TIMEOUT: Duration = Duration::from_secs(10);
@@ -134,13 +135,20 @@ fn run(
         // loudly instead of handing out a backend that never works.
         let _ = startup.send(Ok(()));
 
-        let resume_dir = config.resume_dir.clone();
         let mut alerts = session.alerts();
-        let mut keys: HashMap<TaskId, TorrentKey> = HashMap::new();
-        // Selections saved while the file list was still unknown; they are
-        // applied as soon as the metadata alert arrives.
-        let mut pending: HashMap<TaskId, Vec<u32>> = HashMap::new();
-        let mut sink: Option<UnboundedSender<BackendEvent>> = None;
+        let mut state = ActorState {
+            keys: HashMap::new(),
+            // Selections saved while the file list was still unknown; they are
+            // applied as soon as the metadata alert arrives.
+            pending: HashMap::new(),
+            sink: None,
+            // Keeps the measured average under the requested limit;
+            // libtorrent's own limit overshoots the request (see `rate.rs`).
+            limits: LimitController::new(SessionLimits::unlimited()),
+            resume_dir: config.resume_dir.clone(),
+        };
+        let mut ticker = tokio::time::interval(Duration::from_secs(1));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut shutdown_reply = None;
         loop {
             // The batch is relayed inside the branch, so the alert receiver is
@@ -148,7 +156,13 @@ fn run(
             let command = tokio::select! {
                 command = commands.recv() => command,
                 batch = alerts.next_batch() => {
-                    relay_alerts(batch, &keys, &mut pending, sink.as_ref());
+                    relay_alerts(batch, &state.keys, &mut state.pending, state.sink.as_ref());
+                    continue;
+                }
+                _ = ticker.tick() => {
+                    if let Err(error) = govern(&session, &state.keys, &mut state.limits) {
+                        eprintln!("ANOVA: could not apply the rate limit: {error}");
+                    }
                     continue;
                 }
             };
@@ -157,24 +171,19 @@ fn run(
                     shutdown_reply = Some(reply);
                     break;
                 }
-                Some(command) => {
-                    handle(
-                        command,
-                        &session,
-                        &mut alerts,
-                        &mut keys,
-                        &mut pending,
-                        &mut sink,
-                        resume_dir.as_deref(),
-                    )
-                    .await
-                }
+                Some(command) => handle(command, &session, &mut alerts, &mut state).await,
                 None => break,
             }
         }
         // Native resume data has to be written while the session and its alert
         // stream still exist; otherwise a restart re-checks every torrent.
-        save_all_resume(&session, &mut alerts, &keys, resume_dir.as_deref()).await;
+        save_all_resume(
+            &session,
+            &mut alerts,
+            &state.keys,
+            state.resume_dir.as_deref(),
+        )
+        .await;
         // Closing the session releases libtorrent threads; do it before the
         // caller is told that shutdown finished.
         drop(alerts);
@@ -249,17 +258,24 @@ fn task_for(keys: &HashMap<TaskId, TorrentKey>, hashes: rbtorrent::InfoHash) -> 
         .map(|(task_id, _)| task_id.clone())
 }
 
+/// Mutable state of the session loop, grouped so the command handler stays
+/// readable and inside clippy's argument limit.
+struct ActorState {
+    keys: HashMap<TaskId, TorrentKey>,
+    pending: HashMap<TaskId, Vec<u32>>,
+    sink: Option<UnboundedSender<BackendEvent>>,
+    limits: LimitController,
+    resume_dir: Option<PathBuf>,
+}
+
 async fn handle(
     command: Command,
     session: &Session,
     alerts: &mut rbtorrent::Alerts<'_>,
-    keys: &mut HashMap<TaskId, TorrentKey>,
-    pending: &mut HashMap<TaskId, Vec<u32>>,
-    sink: &mut Option<UnboundedSender<BackendEvent>>,
-    resume_dir: Option<&Path>,
+    state: &mut ActorState,
 ) {
     match command {
-        Command::SetEventSink { sink: new_sink } => *sink = Some(new_sink),
+        Command::SetEventSink { sink } => state.sink = Some(sink),
         Command::Add {
             task_id,
             request,
@@ -269,46 +285,60 @@ async fn handle(
                 add(
                     alerts,
                     session,
-                    keys,
-                    pending,
+                    &mut state.keys,
+                    &mut state.pending,
                     AddJob { task_id, request },
-                    sink.as_ref(),
-                    resume_dir,
+                    state.sink.as_ref(),
+                    state.resume_dir.as_deref(),
                 )
                 .await,
             );
         }
         Command::CancelAdd { task_id, reply } => {
-            let _ = reply.send(cancel_add(session, keys, &task_id, resume_dir));
+            let _ = reply.send(cancel_add(
+                session,
+                &mut state.keys,
+                &task_id,
+                state.resume_dir.as_deref(),
+            ));
         }
         Command::Pause { task_id, reply } => {
-            let _ = reply.send(pause(session, keys, &task_id));
+            let _ = reply.send(pause(session, &state.keys, &task_id));
         }
         Command::Resume { task_id, reply } => {
-            let _ = reply.send(resume(session, keys, &task_id));
+            let _ = reply.send(resume(session, &state.keys, &task_id));
         }
         Command::Remove {
             task_id,
             delete_data,
             reply,
         } => {
-            let _ = reply.send(remove(session, keys, &task_id, delete_data, resume_dir));
+            let _ = reply.send(remove(
+                session,
+                &mut state.keys,
+                &task_id,
+                delete_data,
+                state.resume_dir.as_deref(),
+            ));
         }
         Command::Files { task_id, reply } => {
-            let _ = reply.send(files(session, keys, &task_id));
+            let _ = reply.send(files(session, &state.keys, &task_id));
         }
         Command::SetSelection {
             task_id,
             selected,
             reply,
         } => {
-            let _ = reply.send(set_selection(session, keys, &task_id, &selected));
+            let _ = reply.send(set_selection(session, &state.keys, &task_id, &selected));
         }
         Command::Status { task_id, reply } => {
-            let _ = reply.send(status(session, keys, &task_id));
+            let _ = reply.send(status(session, &state.keys, &task_id));
         }
-        Command::SetSessionLimits { limits, reply } => {
-            let _ = reply.send(apply_session_limits(session, limits));
+        Command::SetSessionLimits {
+            limits: new_limits,
+            reply,
+        } => {
+            let _ = reply.send(apply_session_limits(session, &mut state.limits, new_limits));
         }
         Command::ListenPort { reply } => {
             let _ = reply.send(listen_port(session));
@@ -318,7 +348,7 @@ async fn handle(
             addr,
             reply,
         } => {
-            let _ = reply.send(connect_peer(session, keys, &task_id, addr));
+            let _ = reply.send(connect_peer(session, &state.keys, &task_id, addr));
         }
         // Intercepted by the loop; kept exhaustive on purpose.
         Command::Shutdown { reply } => {
@@ -626,12 +656,51 @@ fn connect_peer(
         .map_err(map_engine_error)
 }
 
-fn apply_session_limits(session: &Session, limits: SessionLimits) -> Result<(), EngineError> {
+/// Applies the new request immediately, starting below it, and lets the
+/// governor close the gap once the measured average allows it.
+fn apply_session_limits(
+    session: &Session,
+    controller: &mut LimitController,
+    limits: SessionLimits,
+) -> Result<(), EngineError> {
+    controller.reset(limits);
+    let (download, upload) = controller.applied();
+    apply_engine_limits(session, download, upload)
+}
+
+fn apply_engine_limits(session: &Session, download: i32, upload: i32) -> Result<(), EngineError> {
     let mut settings = SettingsPack::new();
     settings
-        .download_rate_limit(limits.download_bps_i32())
-        .upload_rate_limit(limits.upload_bps_i32());
+        .download_rate_limit(download)
+        .upload_rate_limit(upload);
     session.apply_settings(&settings).map_err(map_engine_error)
+}
+
+/// Sums the payload counters of every attached torrent and feeds the governor.
+/// One apply covers the whole session, so all torrents are measured together.
+fn govern(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    controller: &mut LimitController,
+) -> Result<(), EngineError> {
+    let mut download = 0_u64;
+    let mut upload = 0_u64;
+    for task_id in keys.keys() {
+        let Ok(handle) = find_handle(session, keys, task_id) else {
+            continue;
+        };
+        let Ok(status) = handle.status(0) else {
+            continue;
+        };
+        download += status.total_payload_download().max(0) as u64;
+        upload += status.total_payload_upload().max(0) as u64;
+    }
+    if let Some((download_limit, upload_limit)) =
+        controller.sample(Instant::now(), download, upload)
+    {
+        apply_engine_limits(session, download_limit, upload_limit)?;
+    }
+    Ok(())
 }
 
 /// One resume file per torrent, named by its v1 info-hash (v2 for a v2-only
