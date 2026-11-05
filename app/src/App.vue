@@ -34,6 +34,8 @@ const busy = ref(false);
 
 let logId = 0;
 let refreshTimer: number | undefined;
+let pollTimer: number | undefined;
+let refreshing = false;
 let disposers: Array<() => void> = [];
 
 const selectedTask = computed(
@@ -66,7 +68,26 @@ function applySnapshot(value: SnapshotDto): void {
 }
 
 async function refresh(): Promise<void> {
-  applySnapshot(await snapshot());
+  refreshing = true;
+  try {
+    applySnapshot(await snapshot());
+  } finally {
+    refreshing = false;
+  }
+}
+
+/**
+ * The event stream reports changes, not progress: bytes arrive without an
+ * event, so an active task needs a poll or the percentage only moves when a
+ * command happens to refresh it. Idle tasks are not polled.
+ */
+async function pollProgress(): Promise<void> {
+  if (refreshing || !available || activeCount.value === 0) return;
+  try {
+    await refresh();
+  } catch (error) {
+    pushLog(`snapshot: ${describeError(error)}`, true);
+  }
 }
 
 function scheduleRefresh(): void {
@@ -214,6 +235,7 @@ onMounted(async () => {
   theme.value = cachedTheme();
   window.addEventListener("keydown", onKeydown);
   if (!available) return;
+  pollTimer = window.setInterval(pollProgress, 1000);
   await run("start", async () => {
     disposers = await subscribe(applySnapshot, onEngineEvent);
     settings.value = await invoke<SettingsDto>("settings");
@@ -228,6 +250,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener("keydown", onKeydown);
   if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+  if (pollTimer !== undefined) window.clearInterval(pollTimer);
   for (const dispose of disposers) dispose();
 });
 </script>
