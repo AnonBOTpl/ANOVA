@@ -769,3 +769,71 @@ body.column-resize {
   margin: 6px 0 0;
   color: var(--bad);
 }
+
+/* ---------- toolbar: one add menu, one pause/resume toggle ---------- */
+
+.tools button svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+  margin-right: 4px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.tools button.icon {
+  width: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tools button.icon svg {
+  margin-right: 0;
+}
+
+.tools button.primary {
+  background: var(--sel);
+  border-color: var(--accent);
+}
+
+.add-menu {
+  position: relative;
+}
+
+.add-menu .caret {
+  margin-left: 4px;
+  font-size: 9px;
+  color: var(--dim);
+}
+
+.add-menu .menu {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 156px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  background: var(--menu);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
+}
+
+.add-menu .menu button {
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.add-menu .menu button:hover {
+  background: var(--sel);
+}
+
+.tools .spacer {
+  flex: 1;
+}

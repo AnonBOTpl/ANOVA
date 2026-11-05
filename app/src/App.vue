@@ -56,6 +56,25 @@ const metadataMissing = computed(
   () => selectedTask.value !== null && selectedTask.value.files.length === 0,
 );
 
+/**
+ * One button for pause and resume: it always names the action it will take, so
+ * neither state leaves a dead button that looks usable.
+ */
+const canResume = computed(() => selectedTask.value?.paused === true);
+const canPause = computed(() => {
+  const task = selectedTask.value;
+  if (!task || task.paused) return false;
+  return !["notRunning", "error", "unknown"].includes(task.state.type);
+});
+const toggleEnabled = computed(() => canPause.value || canResume.value);
+const toggleLabel = computed(() => (canResume.value ? "Wznów" : "Wstrzymaj"));
+const addMenuOpen = ref(false);
+
+function toggleTask(): void {
+  if (canResume.value) void runTaskAction("resume");
+  else if (canPause.value) void runTaskAction("pause");
+}
+
 function pushLog(text: string, bad = false): void {
   logId += 1;
   events.value = [{ id: logId, text, bad }, ...events.value].slice(0, 200);
@@ -232,6 +251,7 @@ function onEngineEvent(envelope: EventEnvelope): void {
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape") return;
   if (addMode.value) addMode.value = null;
+  else if (addMenuOpen.value) addMenuOpen.value = false;
   else if (settingsOpen.value) settingsOpen.value = false;
 }
 
@@ -269,18 +289,55 @@ onUnmounted(() => {
     <TitleBar />
     <header class="toolbar">
       <div class="tools" role="toolbar" aria-label="Zadania">
-        <button type="button" :disabled="!available || busy" @click="addMode = 'magnet'">
-          Dodaj magnet
-        </button>
-        <button type="button" :disabled="!available || busy" @click="addMode = 'torrent'">
-          Dodaj .torrent
-        </button>
+        <div class="add-menu">
+          <button
+            type="button"
+            class="primary"
+            :disabled="!available || busy"
+            :aria-expanded="addMenuOpen"
+            @click="addMenuOpen = !addMenuOpen"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+            Dodaj
+            <span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div v-if="addMenuOpen" class="menu" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              @click="
+                addMenuOpen = false;
+                addMode = 'magnet';
+              "
+            >
+              Magnet…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              @click="
+                addMenuOpen = false;
+                addMode = 'torrent';
+              "
+            >
+              Plik .torrent…
+            </button>
+          </div>
+        </div>
         <span class="sep" aria-hidden="true"></span>
-        <button type="button" :disabled="!selectedTask || busy" @click="runTaskAction('pause')">
-          Wstrzymaj
-        </button>
-        <button type="button" :disabled="!selectedTask || busy" @click="runTaskAction('resume')">
-          Wznów
+        <button
+          type="button"
+          :disabled="!toggleEnabled || busy"
+          :title="canResume ? 'Wznów zaznaczone zadanie' : 'Wstrzymaj zaznaczone zadanie'"
+          @click="toggleTask"
+        >
+          <svg v-if="canResume" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M5 3l8 5-8 5z" />
+          </svg>
+          <svg v-else viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M6 4v8M10 4v8" />
+          </svg>
+          {{ toggleLabel }}
         </button>
         <button
           type="button"
@@ -293,17 +350,32 @@ onUnmounted(() => {
         <button type="button" :disabled="!selectedTask || busy" @click="removeSelected(false)">
           Usuń
         </button>
-        <button type="button" :disabled="!selectedTask || busy" @click="removeSelected(true)">
-          Usuń z danymi
+        <button
+          type="button"
+          class="icon"
+          :disabled="!selectedTask || busy"
+          title="Usuń razem z danymi"
+          aria-label="Usuń razem z danymi"
+          @click="removeSelected(true)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 5h10M6 5V3h4v2M5 5l1 8h4l1-8" />
+          </svg>
         </button>
-        <span class="sep" aria-hidden="true"></span>
-        <button type="button" :disabled="!available || busy || !settings" @click="settingsOpen = true">
-          Ustawienia
+        <span class="spacer"></span>
+        <button
+          type="button"
+          class="icon"
+          :disabled="!available || busy || !settings"
+          title="Ustawienia"
+          aria-label="Ustawienia"
+          @click="settingsOpen = true"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.4" />
+            <path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4" />
+          </svg>
         </button>
-      </div>
-      <div class="tool-limits">
-        <span>Limit ↓ {{ formatRate(limits.downloadBps) }}</span>
-        <span>Limit ↑ {{ formatRate(limits.uploadBps) }}</span>
       </div>
     </header>
 

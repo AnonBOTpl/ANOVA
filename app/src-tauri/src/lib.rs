@@ -11,15 +11,17 @@
 
 mod ipc;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anon_engine_core::{
     AddInput, AddOptions, EngineError, EngineService, EventStream, EventStreamError, FileSelection,
-    SessionLimits, TaskId, TorrentEngine,
+    SessionLimits, Snapshot, TaskId, TorrentEngine,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use ipc::{AddOutcomeDto, EventEnvelope, FileDto, IpcError, LimitsDto, SnapshotDto};
@@ -171,12 +173,101 @@ fn now_millis() -> u128 {
         .unwrap_or(0)
 }
 
+/// Lifetime payload counters per task.
+///
+/// libtorrent reports only the bytes of the current session, so a restart would
+/// show a task that already downloaded gigabytes starting from zero. The shell
+/// keeps the sum of finished sessions next to the same task id and adds the
+/// running session on top of it.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Totals {
+    #[serde(default)]
+    tasks: HashMap<String, Counters>,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+struct Counters {
+    #[serde(default)]
+    downloaded: u64,
+    #[serde(default)]
+    uploaded: u64,
+}
+
+impl Totals {
+    /// A missing file is a first run; a broken one is reported and starts from
+    /// zero rather than stopping the window.
+    fn load(path: &Path) -> (Totals, Option<String>) {
+        match fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice::<Totals>(&bytes) {
+                Ok(totals) => (totals, None),
+                Err(error) => (
+                    Totals::default(),
+                    Some(format!(
+                        "totals.json is unreadable ({error}); the counters start from zero"
+                    )),
+                ),
+            },
+            Err(_) => (Totals::default(), None),
+        }
+    }
+
+    fn save(&self, path: &Path) -> Result<(), EngineError> {
+        let json = serde_json::to_vec_pretty(self).map_err(|error| EngineError::Storage {
+            message: format!("could not encode the totals: {error}"),
+        })?;
+        let tmp = path.with_extension("json.tmp");
+        {
+            let mut file = fs::File::create(&tmp).map_err(|error| EngineError::Storage {
+                message: format!("could not create {}: {error}", tmp.display()),
+            })?;
+            file.write_all(&json)
+                .map_err(|error| EngineError::Storage {
+                    message: format!("could not write {}: {error}", tmp.display()),
+                })?;
+            file.sync_all().map_err(|error| EngineError::Storage {
+                message: format!("could not flush {}: {error}", tmp.display()),
+            })?;
+        }
+        fs::rename(&tmp, path).map_err(|error| EngineError::Storage {
+            message: format!("could not replace {}: {error}", path.display()),
+        })
+    }
+}
+
+/// The saved base plus what the running session has measured so far.
+fn merged_counts(totals: &Totals, task_id: &str, downloaded: u64, uploaded: u64) -> (u64, u64) {
+    match totals.tasks.get(task_id) {
+        Some(base) => (
+            downloaded.saturating_add(base.downloaded),
+            uploaded.saturating_add(base.uploaded),
+        ),
+        None => (downloaded, uploaded),
+    }
+}
+
+/// Folds one session into the saved totals and forgets tasks that no longer
+/// exist, so a removed torrent cannot come back with an old counter.
+fn fold_counts(totals: &mut Totals, current: &[(String, u64, u64)]) {
+    let mut keep = std::collections::HashSet::new();
+    for (task_id, downloaded, uploaded) in current {
+        keep.insert(task_id.clone());
+        let entry = totals.tasks.entry(task_id.clone()).or_default();
+        entry.downloaded = entry.downloaded.saturating_add(*downloaded);
+        entry.uploaded = entry.uploaded.saturating_add(*uploaded);
+    }
+    totals.tasks.retain(|task_id, _| keep.contains(task_id));
+}
+
 struct AppState {
     // `EngineService` owns the session pump, so it is shared by reference
     // rather than cloned.
     engine: Arc<EngineService<LibtorrentBackend>>,
     settings_path: PathBuf,
     settings: Mutex<Settings>,
+    totals_path: PathBuf,
+    totals: Mutex<Totals>,
+    /// Folding twice would count the running session twice.
+    totals_folded: AtomicBool,
     /// Non-fatal problems found while starting, shown by the panel.
     startup: Vec<String>,
 }
@@ -206,7 +297,43 @@ fn current_download_dir(state: &AppState) -> PathBuf {
 /// can be tested without a window.
 async fn snapshot_of(state: &AppState) -> Result<SnapshotDto, IpcError> {
     let snapshot = state.engine.snapshot().await.map_err(IpcError::from)?;
-    Ok(SnapshotDto::from(snapshot))
+    let mut dto = SnapshotDto::from(snapshot);
+    let totals = state.totals.lock().unwrap_or_else(PoisonError::into_inner);
+    for task in &mut dto.tasks {
+        let (downloaded, uploaded) = merged_counts(
+            &totals,
+            &task.task_id,
+            task.downloaded_bytes,
+            task.uploaded_bytes,
+        );
+        task.downloaded_bytes = downloaded;
+        task.uploaded_bytes = uploaded;
+    }
+    Ok(dto)
+}
+
+/// Adds the session that is ending to the saved totals. Called once, from the
+/// exit path, so the next start continues where this one stopped.
+fn fold_session_totals(state: &AppState, snapshot: &Snapshot) {
+    if state.totals_folded.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let current: Vec<(String, u64, u64)> = snapshot
+        .tasks
+        .iter()
+        .map(|task| {
+            (
+                task.task_id.to_string(),
+                task.downloaded_bytes,
+                task.uploaded_bytes,
+            )
+        })
+        .collect();
+    let mut totals = state.totals.lock().unwrap_or_else(PoisonError::into_inner);
+    fold_counts(&mut totals, &current);
+    if let Err(error) = totals.save(&state.totals_path) {
+        eprintln!("ANOVA: could not save the counters: {error}");
+    }
 }
 
 #[tauri::command]
@@ -571,6 +698,9 @@ pub fn run() {
             let loaded = Settings::load(&settings_path, &default_download);
             let mut warnings = loaded.warnings;
             let mut settings = loaded.settings;
+            let totals_path = app_dir.join("totals.json");
+            let (totals, totals_warning) = Totals::load(&totals_path);
+            warnings.extend(totals_warning);
 
             if let Err(error) = fs::create_dir_all(&settings.download_dir) {
                 let fallback = app_dir.join("downloads");
@@ -648,6 +778,9 @@ pub fn run() {
                 engine: Arc::clone(&engine),
                 settings_path,
                 settings: Mutex::new(settings),
+                totals_path,
+                totals: Mutex::new(totals),
+                totals_folded: AtomicBool::new(false),
                 startup: warnings,
             });
             forward_events(app.handle().clone(), engine, stream);
@@ -675,6 +808,11 @@ pub fn run() {
             // Closing the window must close the engine, not abandon it.
             if let tauri::RunEvent::Exit = event {
                 let state = handle.state::<AppState>();
+                // The counters are read before the session closes: afterwards
+                // libtorrent no longer reports this run's bytes.
+                if let Ok(snapshot) = tauri::async_runtime::block_on(state.engine.snapshot()) {
+                    fold_session_totals(state.inner(), &snapshot);
+                }
                 if let Err(error) = tauri::async_runtime::block_on(state.engine.shutdown()) {
                     eprintln!("ANOVA: the engine did not shut down cleanly: {error}");
                 }
@@ -722,6 +860,9 @@ mod tests {
                 download_dir: download.to_string_lossy().into_owned(),
                 theme: default_theme(),
             }),
+            totals_path: dir.join("totals.json"),
+            totals: Mutex::new(Totals::default()),
+            totals_folded: AtomicBool::new(false),
             startup: vec!["test warning".to_owned()],
         }
     }
@@ -789,6 +930,78 @@ mod tests {
         let empty = stage_picked_torrent(&[], Some("empty.torrent"))
             .expect_err("an empty pick must be rejected");
         assert_eq!(empty.code, "invalid_input");
+    }
+
+    #[test]
+    fn lifetime_counters_add_the_saved_base_to_the_running_session() {
+        let mut totals = Totals::default();
+        assert_eq!(
+            merged_counts(&totals, "task-a", 500, 5),
+            (500, 5),
+            "a task seen for the first time shows this session only"
+        );
+
+        totals.tasks.insert(
+            "task-a".to_owned(),
+            Counters {
+                downloaded: 1_000,
+                uploaded: 50,
+            },
+        );
+        assert_eq!(
+            merged_counts(&totals, "task-a", 500, 5),
+            (1_500, 55),
+            "the saved base must survive the restart"
+        );
+
+        fold_counts(&mut totals, &[("task-a".to_owned(), 500, 5)]);
+        assert_eq!(totals.tasks["task-a"].downloaded, 1_500);
+        assert_eq!(totals.tasks["task-a"].uploaded, 55);
+    }
+
+    #[test]
+    fn folding_forgets_tasks_that_were_removed_and_is_saved() {
+        let dir = test_dir("totals");
+        let path = dir.join("totals.json");
+        let mut totals = Totals::default();
+        totals.tasks.insert(
+            "gone".to_owned(),
+            Counters {
+                downloaded: 10,
+                uploaded: 1,
+            },
+        );
+        totals.tasks.insert(
+            "kept".to_owned(),
+            Counters {
+                downloaded: 20,
+                uploaded: 2,
+            },
+        );
+        fold_counts(&mut totals, &[("kept".to_owned(), 5, 5)]);
+        assert!(
+            !totals.tasks.contains_key("gone"),
+            "a removed task must not keep a counter: {:?}",
+            totals.tasks
+        );
+        totals.save(&path).expect("save totals");
+
+        let (reloaded, warning) = Totals::load(&path);
+        assert!(warning.is_none(), "{warning:?}");
+        assert_eq!(reloaded.tasks["kept"].downloaded, 25);
+        assert_eq!(reloaded.tasks["kept"].uploaded, 7);
+
+        fs::write(&path, b"not json").expect("write broken totals");
+        let (empty, warning) = Totals::load(&path);
+        assert!(empty.tasks.is_empty());
+        assert!(
+            warning
+                .as_deref()
+                .is_some_and(|text| text.contains("totals.json")),
+            "a broken file must be reported: {warning:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
