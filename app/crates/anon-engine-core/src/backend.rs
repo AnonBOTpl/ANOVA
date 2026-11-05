@@ -31,6 +31,13 @@ pub struct BackendStatus {
     pub error: Option<String>,
     pub downloaded_bytes: u64,
     pub uploaded_bytes: u64,
+    /// Payload rates of the running session, bytes per second.
+    pub download_rate: u32,
+    pub upload_rate: u32,
+    /// Peers connected to this torrent right now.
+    pub peers: u32,
+    /// Leechers the swarm still reports as unfinished.
+    pub leechers: u32,
     /// Size of the whole torrent, not of the wanted subset.
     pub total_bytes: u64,
     /// Size of the files the user wants; zero before a selection.

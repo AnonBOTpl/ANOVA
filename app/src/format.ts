@@ -40,6 +40,11 @@ export function formatRate(bytesPerSecond: number): string {
   return bytesPerSecond === 0 ? "brak limitu" : `${formatBytes(bytesPerSecond)}/s`;
 }
 
+/** A task rate: here zero means idle, so it must not read as "no limit". */
+export function formatSpeed(bytesPerSecond: number): string {
+  return bytesPerSecond === 0 ? "—" : `${formatBytes(bytesPerSecond)}/s`;
+}
+
 export function stateLabel(state: TorrentState | undefined): string {
   if (!state) return "Nieznany";
   if (state.type === "error") return `Błąd: ${state.message}`;

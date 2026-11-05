@@ -33,6 +33,13 @@ export interface TaskDto {
   files: FileDto[];
   downloadedBytes: number;
   uploadedBytes: number;
+  /** Payload rates of the running session, bytes per second. */
+  downloadRate: number;
+  uploadRate: number;
+  /** Peers connected right now. */
+  peers: number;
+  /** Leechers the swarm still reports as unfinished. */
+  leechers: number;
   totalBytes: number;
   wantedBytes: number;
   wantedDoneBytes: number;

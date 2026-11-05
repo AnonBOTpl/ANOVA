@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { formatBytes, progressLabel, progressWidth, stateLabel, stateTone, taskTitle } from "../format";
+import {
+  formatBytes,
+  formatSpeed,
+  progressLabel,
+  progressWidth,
+  stateLabel,
+  stateTone,
+  taskTitle,
+} from "../format";
 import type { TaskDto } from "../types";
 
 defineProps<{ tasks: TaskDto[]; selected: string | null }>();
@@ -9,7 +17,17 @@ defineEmits<{ (event: "select", taskId: string): void }>();
 
 /** Widths the user can drag. The name column keeps the remaining space. */
 /** Defaults are wide enough for the longest honest label ("Pobieranie metadanych"). */
-const COLUMNS = { size: 88, progress: 150, state: 156, downloaded: 92, uploaded: 92 } as const;
+const COLUMNS = {
+  size: 84,
+  progress: 130,
+  state: 140,
+  downloaded: 84,
+  uploaded: 84,
+  downRate: 74,
+  upRate: 74,
+  peers: 64,
+  leech: 64,
+} as const;
 type ColumnKey = keyof typeof COLUMNS;
 
 const MIN_WIDTH = 64;
@@ -20,7 +38,7 @@ const widths = ref<Record<ColumnKey, number>>({ ...COLUMNS });
 
 const gridTemplate = computed(
   () =>
-    `22px minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.downloaded}px ${widths.value.uploaded}px`,
+    `22px minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.downloaded}px ${widths.value.uploaded}px ${widths.value.downRate}px ${widths.value.upRate}px ${widths.value.peers}px ${widths.value.leech}px`,
 );
 
 function clamp(value: number): number {
@@ -132,6 +150,46 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
           @pointerdown="startDrag('uploaded', $event)"
         ></span>
       </div>
+      <div class="num" title="Prędkość pobierania">
+        Pręd. ↓
+        <span
+          class="grip"
+          role="separator"
+          aria-orientation="vertical"
+          title="Przeciągnij, aby zmienić szerokość kolumny"
+          @pointerdown="startDrag('downRate', $event)"
+        ></span>
+      </div>
+      <div class="num" title="Prędkość wysyłania">
+        Pręd. ↑
+        <span
+          class="grip"
+          role="separator"
+          aria-orientation="vertical"
+          title="Przeciągnij, aby zmienić szerokość kolumny"
+          @pointerdown="startDrag('upRate', $event)"
+        ></span>
+      </div>
+      <div class="num" title="Połączone peery">
+        Peery
+        <span
+          class="grip"
+          role="separator"
+          aria-orientation="vertical"
+          title="Przeciągnij, aby zmienić szerokość kolumny"
+          @pointerdown="startDrag('peers', $event)"
+        ></span>
+      </div>
+      <div class="num" title="Leechowie w swarmie, którzy nie ukończyli pobierania">
+        Leech
+        <span
+          class="grip"
+          role="separator"
+          aria-orientation="vertical"
+          title="Przeciągnij, aby zmienić szerokość kolumny"
+          @pointerdown="startDrag('leech', $event)"
+        ></span>
+      </div>
     </div>
     <div class="body">
       <div
@@ -158,6 +216,10 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
         <div :class="['cell', 'state', stateTone(task.state)]">{{ stateLabel(task.state) }}</div>
         <div class="cell num">{{ formatBytes(task.downloadedBytes) }}</div>
         <div class="cell num">{{ formatBytes(task.uploadedBytes) }}</div>
+        <div class="cell num">{{ formatSpeed(task.downloadRate) }}</div>
+        <div class="cell num">{{ formatSpeed(task.uploadRate) }}</div>
+        <div class="cell num">{{ task.peers }}</div>
+        <div class="cell num">{{ task.leechers }}</div>
       </div>
       <p v-if="tasks.length === 0" class="empty">
         Brak zadań. Dodaj magnet albo plik .torrent.

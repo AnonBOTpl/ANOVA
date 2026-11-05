@@ -289,7 +289,8 @@ input[type="checkbox"] {
 
 .row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 92px 150px 132px 92px 92px;
+  grid-template-columns:
+    22px minmax(0, 1fr) 84px 130px 140px 84px 84px 74px 74px 64px 64px;
   align-items: center;
 }
 
@@ -737,7 +738,8 @@ body.column-resize {
 
 @media (max-width: 900px) {
   .row {
-    grid-template-columns: 20px minmax(0, 1fr) 80px 116px 108px 76px 76px;
+    grid-template-columns:
+      20px minmax(0, 1fr) 76px 108px 112px 76px 76px 68px 68px 64px 64px;
   }
 
   .themes {

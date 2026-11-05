@@ -630,6 +630,12 @@ fn status(
         error: status.error().map(|error| error.to_string()),
         downloaded_bytes,
         uploaded_bytes: status.total_payload_upload().max(0) as u64,
+        // The payload rates are the ones the governor steers, so the window
+        // shows the same numbers the limit acts on.
+        download_rate: status.download_payload_rate().max(0) as u32,
+        upload_rate: status.upload_payload_rate().max(0) as u32,
+        peers: status.num_peers().max(0) as u32,
+        leechers: status.num_incomplete().max(0) as u32,
         // The size of the torrent, not of the wanted subset: before a selection
         // the wanted size is zero and the user still needs to see the size.
         total_bytes: status.total().max(0) as u64,

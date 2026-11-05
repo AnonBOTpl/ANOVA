@@ -147,6 +147,10 @@ pub struct TaskDto {
     pub files: Vec<FileDto>,
     pub downloaded_bytes: u64,
     pub uploaded_bytes: u64,
+    pub download_rate: u32,
+    pub upload_rate: u32,
+    pub peers: u32,
+    pub leechers: u32,
     /// Size of the whole torrent.
     pub total_bytes: u64,
     /// Size of the files the user wants.
@@ -168,6 +172,10 @@ impl From<TorrentSnapshot> for TaskDto {
             files: task.files.into_iter().map(FileDto::from).collect(),
             downloaded_bytes: task.downloaded_bytes,
             uploaded_bytes: task.uploaded_bytes,
+            download_rate: task.download_rate,
+            upload_rate: task.upload_rate,
+            peers: task.peers,
+            leechers: task.leechers,
             total_bytes: task.total_bytes,
             wanted_bytes: task.wanted_bytes,
             wanted_done_bytes: task.wanted_done_bytes,

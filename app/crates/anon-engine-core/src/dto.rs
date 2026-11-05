@@ -74,6 +74,13 @@ pub struct TorrentSnapshot {
     pub files: Vec<FileEntry>,
     pub downloaded_bytes: u64,
     pub uploaded_bytes: u64,
+    /// Payload rates of the running session, bytes per second.
+    pub download_rate: u32,
+    pub upload_rate: u32,
+    /// Peers connected to this torrent right now.
+    pub peers: u32,
+    /// Leechers the swarm still reports as unfinished.
+    pub leechers: u32,
     /// Size of the whole torrent; zero while the metadata is unknown.
     pub total_bytes: u64,
     /// Size of the files the user wants; zero before a selection.
@@ -158,6 +165,10 @@ mod tests {
             files: Vec::new(),
             downloaded_bytes: wanted_done_bytes,
             uploaded_bytes: 0,
+            download_rate: 0,
+            upload_rate: 0,
+            peers: 0,
+            leechers: 0,
             total_bytes: 6_291_456,
             wanted_bytes,
             wanted_done_bytes,
