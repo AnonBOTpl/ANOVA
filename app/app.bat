@@ -67,6 +67,7 @@ echo   release  cargo build --release --workspace --locked --offline (optimised 
 echo   installer  tauri build --bundles nsis (needs @tauri-apps/cli in node_modules)
 echo   test     cargo test --workspace (engine, adapter and shell)
 echo   headless headless integration test of anon-engine-libtorrent (stage 2, step 6)
+echo For a local debug build and launch, use dev.bat (see dev.bat --help).
 echo   fmt      cargo fmt --all -- --check
 echo   clippy   cargo clippy --workspace --all-targets -- -D warnings
 echo   all      build, unit tests and the headless test
