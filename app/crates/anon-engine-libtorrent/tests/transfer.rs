@@ -47,9 +47,7 @@ async fn selecting_a_file_downloads_exactly_the_seeded_bytes() {
     let seed_task = seeder
         .add(
             AddInput::TorrentFile(torrent_path.clone()),
-            AddOptions {
-                save_path: fixture.join("seed"),
-            },
+            AddOptions::at(fixture.join("seed")),
         )
         .await
         .expect("seed add");
@@ -95,9 +93,7 @@ async fn selecting_a_file_downloads_exactly_the_seeded_bytes() {
     let outcome = engine
         .add(
             AddInput::Magnet(magnet),
-            AddOptions {
-                save_path: download_root.clone(),
-            },
+            AddOptions::at(download_root.clone()),
         )
         .await
         .expect("add");

@@ -20,6 +20,9 @@ pub struct BackendAddRequest {
     /// no file list when it is added, so the adapter defers this until the
     /// metadata alert instead of failing the restore.
     pub selected: Vec<u32>,
+    /// Start the torrent paused. A preview must pass `false`: pausing also
+    /// stops the metadata exchange it exists for.
+    pub paused: bool,
 }
 
 /// A point-in-time report from the engine about one torrent.

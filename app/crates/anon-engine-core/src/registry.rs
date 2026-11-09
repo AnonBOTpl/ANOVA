@@ -63,15 +63,58 @@ impl TaskRegistry {
         source: TorrentSource,
         save_path: impl Into<String>,
     ) -> Result<AddDecision, EngineError> {
+        self.begin_add_with(key, source, save_path, false, Vec::new())
+    }
+
+    /// Reserves a task with the user's start/pause intent and file choice
+    /// already in the durable record. The engine is asked only afterwards, so
+    /// a crash can never lose a decision the dialog already showed.
+    pub fn begin_add_with(
+        &self,
+        key: TorrentKey,
+        source: TorrentSource,
+        save_path: impl Into<String>,
+        paused: bool,
+        selected: Vec<u32>,
+    ) -> Result<AddDecision, EngineError> {
         let mut state = self.lock();
         if let Some(existing) = find_overlapping(state.store.records(), &key)? {
             return Ok(AddDecision::Duplicate(existing.task_id.clone()));
         }
         let task_id = TaskId::generate()?;
-        let record = TaskRecord::new(task_id.clone(), key, source, save_path.into(), false);
+        let mut record = TaskRecord::new(task_id.clone(), key, source, save_path.into(), paused);
+        record.selected_files = selected;
         state.store.insert(record)?;
         state.phases.insert(task_id.clone(), TaskPhase::Adding);
         Ok(AddDecision::New(task_id))
+    }
+
+    /// Stores a task whose torrent already exists in the engine (a committed
+    /// preview). It starts in `Running`: there is no add to wait for.
+    pub fn insert_existing(&self, key: &TorrentKey, record: TaskRecord) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        if let Some(existing) = find_overlapping(state.store.records(), key)? {
+            return Err(EngineError::InvalidState {
+                task_id: existing.task_id.clone(),
+                operation: "commit_preview",
+                state: None,
+            });
+        }
+        if state
+            .store
+            .records()
+            .iter()
+            .any(|stored| stored.task_id == record.task_id)
+        {
+            return Err(EngineError::InvalidState {
+                task_id: record.task_id.clone(),
+                operation: "commit_preview",
+                state: None,
+            });
+        }
+        state.store.insert(record.clone())?;
+        state.phases.insert(record.task_id, TaskPhase::Running);
+        Ok(())
     }
 
     /// Marks the task as accepted by the engine. Idempotent.

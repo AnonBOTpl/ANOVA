@@ -59,9 +59,7 @@ async fn a_task_restored_from_disk_is_not_running() {
         let outcome = engine
             .add(
                 AddInput::TorrentFile(torrent_path.clone()),
-                AddOptions {
-                    save_path: run.join("download"),
-                },
+                AddOptions::at(run.join("download")),
             )
             .await
             .expect("add");
@@ -107,9 +105,7 @@ async fn cancel_add_on_a_magnet_without_peers_leaves_no_task() {
     let outcome = engine
         .add(
             AddInput::Magnet(UNREACHABLE_MAGNET.to_owned()),
-            AddOptions {
-                save_path: download_root,
-            },
+            AddOptions::at(download_root),
         )
         .await
         .expect("add");
@@ -175,9 +171,7 @@ async fn a_restart_reattaches_the_task_with_its_files() {
         let outcome = engine
             .add(
                 AddInput::TorrentFile(torrent_path.clone()),
-                AddOptions {
-                    save_path: run.join("download"),
-                },
+                AddOptions::at(run.join("download")),
             )
             .await
             .expect("add");
@@ -250,9 +244,7 @@ async fn remove_drops_a_task_that_is_not_attached() {
         let outcome = engine
             .add(
                 AddInput::TorrentFile(fixture.join("fixture.torrent")),
-                AddOptions {
-                    save_path: run.join("download"),
-                },
+                AddOptions::at(run.join("download")),
             )
             .await
             .expect("add");
@@ -307,9 +299,7 @@ async fn a_restart_restores_the_selection_of_a_magnet() {
     let seed_task = seeder
         .add(
             AddInput::TorrentFile(torrent_path.clone()),
-            AddOptions {
-                save_path: fixture.join("seed"),
-            },
+            AddOptions::at(fixture.join("seed")),
         )
         .await
         .expect("seed add");
@@ -357,9 +347,7 @@ async fn a_restart_restores_the_selection_of_a_magnet() {
         let outcome = engine
             .add(
                 AddInput::Magnet(magnet),
-                AddOptions {
-                    save_path: run.join("download"),
-                },
+                AddOptions::at(run.join("download")),
             )
             .await
             .expect("add");
@@ -464,9 +452,7 @@ async fn native_resume_keeps_pieces_across_a_restart() {
     let seed_task = seeder
         .add(
             AddInput::TorrentFile(torrent_path.clone()),
-            AddOptions {
-                save_path: fixture.join("seed"),
-            },
+            AddOptions::at(fixture.join("seed")),
         )
         .await
         .expect("seed add");
@@ -513,9 +499,7 @@ async fn native_resume_keeps_pieces_across_a_restart() {
         let outcome = engine
             .add(
                 AddInput::TorrentFile(torrent_path.clone()),
-                AddOptions {
-                    save_path: run.join("download"),
-                },
+                AddOptions::at(run.join("download")),
             )
             .await
             .expect("add");
@@ -583,5 +567,55 @@ async fn native_resume_keeps_pieces_across_a_restart() {
 
     engine.shutdown().await.expect("shutdown");
     seeder.shutdown().await.expect("seed shutdown");
+    let _ = fs::remove_dir_all(&run);
+}
+
+/// The dialog commits a selection and a pause intent in one add. Both must be
+/// durable and the payload must stay at zero until the user resumes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_add_keeps_the_selected_files_idle() {
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
+    let torrent_path = fixture.join("fixture.torrent");
+    let run = common::temp_dir("paused-add");
+
+    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("session");
+    let engine = EngineService::open(backend, run.join("state"), SessionLimits::unlimited())
+        .await
+        .expect("open");
+    let outcome = engine
+        .add(
+            AddInput::TorrentFile(torrent_path),
+            AddOptions {
+                save_path: fixture.join("seed"),
+                selected: vec![0, 1],
+                paused: true,
+            },
+        )
+        .await
+        .expect("paused add");
+
+    let snapshot = engine.snapshot().await.expect("snapshot");
+    let task = snapshot
+        .tasks
+        .iter()
+        .find(|task| task.task_id == outcome.task_id)
+        .expect("task");
+    assert!(task.paused, "the pause intent must be persisted");
+    assert_eq!(task.state, TorrentState::Paused);
+    assert_eq!(task.downloaded_bytes, 0, "a paused add must not transfer");
+
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let after = engine.snapshot().await.expect("snapshot");
+    let task = after
+        .tasks
+        .iter()
+        .find(|task| task.task_id == outcome.task_id)
+        .expect("task");
+    assert_eq!(task.downloaded_bytes, 0, "payload moved while paused");
+
+    engine.shutdown().await.expect("shutdown");
     let _ = fs::remove_dir_all(&run);
 }

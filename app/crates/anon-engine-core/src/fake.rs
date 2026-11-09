@@ -31,6 +31,7 @@ pub(crate) struct FakeBackend {
     status: Mutex<Option<BackendStatus>>,
     limits: Mutex<SessionLimits>,
     selection: Mutex<Vec<u32>>,
+    last_add: Mutex<Option<BackendAddRequest>>,
     remove_flags: Mutex<Vec<bool>>,
     sink: Mutex<Option<UnboundedSender<BackendEvent>>>,
     status_event: Mutex<Option<BackendEvent>>,
@@ -47,6 +48,7 @@ impl FakeBackend {
             status: Mutex::new(None),
             limits: Mutex::new(SessionLimits::unlimited()),
             selection: Mutex::new(Vec::new()),
+            last_add: Mutex::new(None),
             remove_flags: Mutex::new(Vec::new()),
             sink: Mutex::new(None),
             status_event: Mutex::new(None),
@@ -72,6 +74,10 @@ impl FakeBackend {
 
     pub(crate) fn selection(&self) -> Vec<u32> {
         self.selection.lock().expect("fake lock").clone()
+    }
+
+    pub(crate) fn last_add_request(&self) -> Option<BackendAddRequest> {
+        self.last_add.lock().expect("fake lock").clone()
     }
 
     pub(crate) fn remove_flags(&self) -> Vec<bool> {
@@ -124,8 +130,9 @@ impl Backend for FakeBackend {
         Ok(self.key)
     }
 
-    fn add(&self, _task_id: TaskId, _request: BackendAddRequest) -> EngineFuture<'_, ()> {
+    fn add(&self, _task_id: TaskId, request: BackendAddRequest) -> EngineFuture<'_, ()> {
         self.record("add");
+        *self.last_add.lock().expect("fake lock") = Some(request);
         let behaviour = self.add_behaviour.lock().expect("fake lock").clone();
         Box::pin(async move {
             match behaviour {

@@ -28,9 +28,7 @@ async fn a_broken_torrent_file_is_rejected_and_leaves_no_task() {
     let error = engine
         .add(
             AddInput::TorrentFile(broken),
-            AddOptions {
-                save_path: run.join("download"),
-            },
+            AddOptions::at(run.join("download")),
         )
         .await
         .expect_err("a broken .torrent must be rejected");
@@ -64,9 +62,7 @@ async fn a_missing_torrent_file_is_rejected_and_leaves_no_task() {
     let error = engine
         .add(
             AddInput::TorrentFile(run.join("does-not-exist.torrent")),
-            AddOptions {
-                save_path: run.join("download"),
-            },
+            AddOptions::at(run.join("download")),
         )
         .await
         .expect_err("a missing file must be rejected");

@@ -108,9 +108,7 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
     let seed_task = seeder
         .add(
             AddInput::TorrentFile(torrent_path.clone()),
-            AddOptions {
-                save_path: fixture.join("seed"),
-            },
+            AddOptions::at(fixture.join("seed")),
         )
         .await
         .expect("seed add");
@@ -149,9 +147,7 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
     let outcome = downloader
         .add(
             AddInput::Magnet(magnet),
-            AddOptions {
-                save_path: download_root.clone(),
-            },
+            AddOptions::at(download_root.clone()),
         )
         .await
         .expect("magnet add");

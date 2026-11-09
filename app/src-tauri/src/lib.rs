@@ -451,7 +451,7 @@ async fn add_to(
         })?;
         state
             .engine
-            .add(input, AddOptions { save_path })
+            .add(input, AddOptions::at(save_path))
             .await
             .map(AddOutcomeDto::from)
             .map_err(IpcError::from)

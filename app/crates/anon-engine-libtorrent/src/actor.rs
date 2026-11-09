@@ -385,10 +385,14 @@ fn params_for(
     params.set_save_path(&request.save_path);
     // Nothing downloads until the user picks files, and an unexpected
     // duplicate is an error rather than a silent attach to another torrent.
-    let flags =
+    let mut flags =
         (params.flags() | TorrentFlags::DEFAULT_DONT_DOWNLOAD | TorrentFlags::DUPLICATE_IS_ERROR)
-            & !TorrentFlags::PAUSED
             & !TorrentFlags::AUTO_MANAGED;
+    if request.paused {
+        flags |= TorrentFlags::PAUSED;
+    } else {
+        flags &= !TorrentFlags::PAUSED;
+    }
     params.set_flags(flags);
     Ok(params)
 }

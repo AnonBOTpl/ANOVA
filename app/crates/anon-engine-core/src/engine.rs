@@ -8,6 +8,7 @@
 //! Methods outside v0.1 exist in the contract and always return
 //! [`EngineError::NotImplemented`]. They never pretend to work.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,17 +17,32 @@ use tokio::sync::mpsc;
 
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::dto::{
-    AddInput, AddOptions, AddOutcome, EngineEventKind, FileEntry, FileSelection, Snapshot,
-    TorrentSnapshot,
+    AddInput, AddOptions, AddOutcome, CommitOptions, EngineEventKind, FileEntry, FileSelection,
+    PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot,
 };
 use crate::events::{EventBus, EventStream};
 use crate::store::{TaskRecord, TorrentSource};
 use crate::{
-    AddDecision, EngineError, EngineFuture, SessionLimits, TaskId, TaskRegistry, TorrentState,
+    AddDecision, EngineError, EngineFuture, SessionLimits, TaskId, TaskRegistry, TorrentKey,
+    TorrentState,
 };
 
 pub trait TorrentEngine {
     fn add(&self, input: AddInput, options: AddOptions) -> EngineFuture<'_, AddOutcome>;
+
+    /// Starts a transient handle that is never written to `tasks.json`.
+    fn start_preview(&self, input: AddInput, save_path: PathBuf) -> EngineFuture<'_, PreviewStart>;
+
+    fn preview_status<'a>(&'a self, preview_id: &'a TaskId) -> EngineFuture<'a, PreviewSnapshot>;
+
+    fn cancel_preview<'a>(&'a self, preview_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    /// Turns a preview into a durable task without adding the torrent again.
+    fn commit_preview<'a>(
+        &'a self,
+        preview_id: &'a TaskId,
+        options: CommitOptions,
+    ) -> EngineFuture<'a, AddOutcome>;
 
     fn cancel_add<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
@@ -81,7 +97,18 @@ pub struct EngineService<B: Backend> {
     bus: Arc<EventBus>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     limits: Mutex<SessionLimits>,
+    /// Preview handles: known to the session, never to the task store. Shared
+    /// with the event pump so preview alerts never look like task alerts.
+    previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
     closed: AtomicBool,
+}
+
+/// One transient handle created by the add dialog before anything is durable.
+#[derive(Debug, Clone)]
+struct PreviewEntry {
+    key: TorrentKey,
+    source: TorrentSource,
+    save_path: String,
 }
 
 impl<B: Backend> EngineService<B> {
@@ -95,9 +122,14 @@ impl<B: Backend> EngineService<B> {
         let registry = TaskRegistry::open(&state_dir)?;
         backend.set_session_limits(limits).await?;
         let bus = Arc::new(EventBus::new());
+        let previews = Arc::new(Mutex::new(HashMap::new()));
         let (sink, receiver) = mpsc::unbounded_channel();
         backend.set_event_sink(sink);
-        let pump = tokio::spawn(forward_backend_events(Arc::clone(&bus), receiver));
+        let pump = tokio::spawn(forward_backend_events(
+            Arc::clone(&bus),
+            Arc::clone(&previews),
+            receiver,
+        ));
         Ok(EngineService {
             backend,
             registry,
@@ -105,6 +137,7 @@ impl<B: Backend> EngineService<B> {
             bus,
             pump: Mutex::new(Some(pump)),
             limits: Mutex::new(limits),
+            previews,
             closed: AtomicBool::new(false),
         })
     }
@@ -154,9 +187,13 @@ impl<B: Backend> EngineService<B> {
             .ok_or_else(|| EngineError::invalid_input("save_path", "the path is not valid UTF-8"))?
             .to_owned();
 
-        let decision = self
-            .registry
-            .begin_add(key, source.clone(), save_path.clone())?;
+        let decision = self.registry.begin_add_with(
+            key,
+            source.clone(),
+            save_path.clone(),
+            options.paused,
+            options.selected.clone(),
+        )?;
         let task_id = match decision {
             AddDecision::Duplicate(task_id) => {
                 self.publish(EngineEventKind::TaskAdded {
@@ -186,7 +223,8 @@ impl<B: Backend> EngineService<B> {
         let request = BackendAddRequest {
             source,
             save_path,
-            selected: Vec::new(),
+            selected: options.selected,
+            paused: options.paused,
         };
         match self.backend.add(task_id.clone(), request).await {
             Ok(()) => match self.registry.commit_add(&task_id) {
@@ -273,6 +311,7 @@ impl<B: Backend> EngineService<B> {
                 // The adapter applies this once metadata exists; for a magnet
                 // that is later than the add itself.
                 selected: record.selected_files.clone(),
+                paused: record.paused,
             };
             if let Err(error) = self.backend.add(record.task_id.clone(), request).await {
                 failures.push((record.task_id.clone(), error.clone()));
@@ -293,6 +332,218 @@ impl<B: Backend> EngineService<B> {
             }
         }
         failures
+    }
+
+    async fn start_preview_impl(
+        &self,
+        input: AddInput,
+        save_path: PathBuf,
+    ) -> Result<PreviewStart, EngineError> {
+        self.ensure_running()?;
+        if let AddInput::Magnet(uri) = &input
+            && uri.trim().is_empty()
+        {
+            return Err(EngineError::invalid_input("magnet", "must not be empty"));
+        }
+        let key = self.backend.identify(&input)?;
+        if let Some(existing) = self.registry.find_by_key(&key)? {
+            return Ok(PreviewStart::AlreadyAdded(existing));
+        }
+        {
+            let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((preview_id, _)) =
+                previews.iter().find(|(_, entry)| entry.key.overlaps(&key))
+            {
+                return Ok(PreviewStart::Reuse(preview_id.clone()));
+            }
+        }
+        let source = into_source(input)?;
+        let save_path = save_path
+            .to_str()
+            .ok_or_else(|| EngineError::invalid_input("save_path", "the path is not valid UTF-8"))?
+            .to_owned();
+        let preview_id = TaskId::generate()?;
+        let request = BackendAddRequest {
+            source: source.clone(),
+            save_path: save_path.clone(),
+            // No selection and not paused: metadata must arrive, payload must
+            // not. Pausing here would also stop the metadata exchange.
+            selected: Vec::new(),
+            paused: false,
+        };
+        if let Err(error) = self.backend.add(preview_id.clone(), request).await {
+            let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((existing, _)) = previews.iter().find(|(_, entry)| entry.key.overlaps(&key))
+            {
+                return Ok(PreviewStart::Reuse(existing.clone()));
+            }
+            return Err(error);
+        }
+        self.previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                preview_id.clone(),
+                PreviewEntry {
+                    key,
+                    source,
+                    save_path,
+                },
+            );
+        Ok(PreviewStart::Started(preview_id))
+    }
+
+    async fn preview_status_impl(
+        &self,
+        preview_id: &TaskId,
+    ) -> Result<PreviewSnapshot, EngineError> {
+        self.ensure_running()?;
+        let entry = {
+            let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
+            previews
+                .get(preview_id)
+                .cloned()
+                .ok_or_else(|| EngineError::NotFound {
+                    task_id: preview_id.clone(),
+                })?
+        };
+        let status =
+            self.backend
+                .status(preview_id)
+                .await?
+                .ok_or_else(|| EngineError::InvalidState {
+                    task_id: preview_id.clone(),
+                    operation: "preview_status",
+                    state: None,
+                })?;
+        let files = self.backend.files(preview_id).await?;
+        Ok(PreviewSnapshot {
+            preview_id: preview_id.clone(),
+            state: TorrentState::from_engine(status.state, status.paused, status.error.as_deref()),
+            save_path: entry.save_path,
+            files,
+            downloaded_bytes: status.downloaded_bytes,
+            total_bytes: status.total_bytes,
+        })
+    }
+
+    async fn cancel_preview_impl(&self, preview_id: &TaskId) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        let known = self
+            .previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(preview_id);
+        if !known {
+            return Err(EngineError::NotFound {
+                task_id: preview_id.clone(),
+            });
+        }
+        match self.backend.cancel_add(preview_id).await {
+            Ok(()) | Err(EngineError::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        self.previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(preview_id);
+        Ok(())
+    }
+
+    async fn commit_preview_impl(
+        &self,
+        preview_id: &TaskId,
+        options: CommitOptions,
+    ) -> Result<AddOutcome, EngineError> {
+        self.ensure_running()?;
+        let entry = {
+            let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
+            previews
+                .get(preview_id)
+                .cloned()
+                .ok_or_else(|| EngineError::NotFound {
+                    task_id: preview_id.clone(),
+                })?
+        };
+        let key = entry.key;
+        let files = self.backend.files(preview_id).await?;
+        let selection = FileSelection {
+            selected: options.selected.clone(),
+        };
+        selection.validate(files.len())?;
+        if let Some(existing) = self.registry.find_by_key(&key)? {
+            return Err(EngineError::InvalidState {
+                task_id: existing,
+                operation: "commit_preview",
+                state: None,
+            });
+        }
+        let save_path = options
+            .save_path
+            .unwrap_or_else(|| PathBuf::from(&entry.save_path));
+        let save_path = save_path
+            .to_str()
+            .ok_or_else(|| EngineError::invalid_input("save_path", "the path is not valid UTF-8"))?
+            .to_owned();
+        let mut record = TaskRecord::new(
+            preview_id.clone(),
+            key,
+            entry.source,
+            save_path,
+            options.paused,
+        );
+        record.selected_files = options.selected.clone();
+        self.registry.insert_existing(&key, record)?;
+
+        // The record exists before the engine is changed: a crash from here on
+        // restores the choice. A refusal rolls both sides back.
+        let applied = async {
+            if !options.selected.is_empty() {
+                self.backend
+                    .set_selection(preview_id, options.selected.clone())
+                    .await?;
+            }
+            if options.paused {
+                self.backend.pause(preview_id).await?;
+            }
+            Ok::<(), EngineError>(())
+        }
+        .await;
+        if let Err(error) = applied {
+            let _ = self.registry.remove(preview_id);
+            let _ = self.backend.cancel_add(preview_id).await;
+            let _ = self
+                .previews
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(preview_id);
+            return Err(error);
+        }
+
+        self.previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(preview_id);
+        self.publish(EngineEventKind::TaskAdded {
+            task_id: preview_id.clone(),
+            duplicate: false,
+        });
+        if !options.selected.is_empty() {
+            self.publish(EngineEventKind::SelectionChanged {
+                task_id: preview_id.clone(),
+                selected: options.selected,
+            });
+        }
+        if options.paused {
+            self.publish(EngineEventKind::PauseChanged {
+                task_id: preview_id.clone(),
+                paused: true,
+            });
+        }
+        Ok(AddOutcome {
+            task_id: preview_id.clone(),
+            is_duplicate: false,
+        })
     }
 
     async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
@@ -517,6 +768,22 @@ impl<B: Backend> EngineService<B> {
         if self.closed.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
+        // Cancel previews before shutdown: the adapter saves resume data for
+        // every attached torrent, and a preview has no record to restore.
+        let preview_ids: Vec<TaskId> = self
+            .previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        for preview_id in preview_ids {
+            let _ = self.backend.cancel_add(&preview_id).await;
+        }
+        self.previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.backend.shutdown().await?;
         self.publish(EngineEventKind::Shutdown);
         // Closing the bus lets subscribers drain the last event and then see
@@ -549,9 +816,23 @@ impl<B: Backend> EngineService<B> {
 /// `Lagged` instead of stalling.
 async fn forward_backend_events(
     bus: Arc<EventBus>,
+    previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
     mut receiver: mpsc::UnboundedReceiver<BackendEvent>,
 ) {
     while let Some(event) = receiver.recv().await {
+        let preview_task = match &event {
+            BackendEvent::MetadataReceived { task_id, .. }
+            | BackendEvent::TorrentError { task_id, .. } => task_id.clone(),
+        };
+        if previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&preview_task)
+        {
+            // Preview alerts are read through `preview_status`; publishing
+            // them would name a task that is not in the snapshot.
+            continue;
+        }
         let kind = match event {
             BackendEvent::MetadataReceived { task_id, files } => {
                 EngineEventKind::MetadataReceived { task_id, files }
@@ -579,6 +860,26 @@ fn into_source(input: AddInput) -> Result<TorrentSource, EngineError> {
 impl<B: Backend> TorrentEngine for EngineService<B> {
     fn add(&self, input: AddInput, options: AddOptions) -> EngineFuture<'_, AddOutcome> {
         Box::pin(self.add_impl(input, options))
+    }
+
+    fn start_preview(&self, input: AddInput, save_path: PathBuf) -> EngineFuture<'_, PreviewStart> {
+        Box::pin(self.start_preview_impl(input, save_path))
+    }
+
+    fn preview_status<'a>(&'a self, preview_id: &'a TaskId) -> EngineFuture<'a, PreviewSnapshot> {
+        Box::pin(self.preview_status_impl(preview_id))
+    }
+
+    fn cancel_preview<'a>(&'a self, preview_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        Box::pin(self.cancel_preview_impl(preview_id))
+    }
+
+    fn commit_preview<'a>(
+        &'a self,
+        preview_id: &'a TaskId,
+        options: CommitOptions,
+    ) -> EngineFuture<'a, AddOutcome> {
+        Box::pin(self.commit_preview_impl(preview_id, options))
     }
 
     fn cancel_add<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
@@ -666,9 +967,7 @@ mod tests {
     }
 
     fn options(dir: &std::path::Path) -> AddOptions {
-        AddOptions {
-            save_path: dir.join("downloads"),
-        }
+        AddOptions::at(dir.join("downloads"))
     }
 
     async fn service(dir: &std::path::Path, backend: FakeBackend) -> EngineService<FakeBackend> {
@@ -684,6 +983,237 @@ mod tests {
             size,
             selected: false,
         }
+    }
+
+    fn awaiting_selection(total: u64) -> BackendStatus {
+        BackendStatus {
+            state: EngineState::AwaitingSelection,
+            paused: false,
+            error: None,
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            download_rate: 0,
+            upload_rate: 0,
+            peers: 0,
+            leechers: 0,
+            total_bytes: total,
+            wanted_bytes: 0,
+            wanted_done_bytes: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_preview_never_creates_a_task_and_is_reused() {
+        let dir = temp_dir("engine-preview-start");
+        let backend = FakeBackend::new(key(30));
+        backend.set_files(vec![file(0, "a.bin", 10), file(1, "b.bin", 20)]);
+        backend.set_status(Some(awaiting_selection(30)));
+        let engine = service(&dir, backend).await;
+
+        let PreviewStart::Started(preview_id) = engine
+            .start_preview(magnet(), dir.join("downloads"))
+            .await
+            .expect("preview")
+        else {
+            panic!("expected a new preview");
+        };
+        assert!(
+            engine.snapshot().await.expect("snapshot").tasks.is_empty(),
+            "a preview must not be stored as a task"
+        );
+        let request = engine.backend().last_add_request().expect("add request");
+        assert!(
+            request.selected.is_empty(),
+            "a preview must not select files"
+        );
+        assert!(!request.paused, "a paused preview would stop metadata");
+
+        let PreviewStart::Reuse(same) = engine
+            .start_preview(magnet(), dir.join("other"))
+            .await
+            .expect("second preview")
+        else {
+            panic!("expected the running preview to be reused");
+        };
+        assert_eq!(same, preview_id);
+        assert_eq!(
+            engine.backend().count_calls("add"),
+            1,
+            "the same torrent must not be added twice"
+        );
+
+        let status = engine.preview_status(&preview_id).await.expect("status");
+        assert_eq!(status.files.len(), 2);
+        assert_eq!(status.total_bytes, 30);
+        assert_eq!(status.downloaded_bytes, 0);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn committing_a_preview_keeps_the_choice_without_a_second_add() {
+        let dir = temp_dir("engine-preview-commit");
+        let backend = FakeBackend::new(key(31));
+        backend.set_files(vec![file(0, "a.bin", 10), file(1, "b.bin", 20)]);
+        backend.set_status(Some(awaiting_selection(30)));
+        let engine = service(&dir, backend).await;
+        let PreviewStart::Started(preview_id) = engine
+            .start_preview(magnet(), dir.join("downloads"))
+            .await
+            .expect("preview")
+        else {
+            panic!("expected a new preview");
+        };
+
+        let outcome = engine
+            .commit_preview(
+                &preview_id,
+                CommitOptions {
+                    save_path: Some(dir.join("elsewhere")),
+                    selected: vec![1],
+                    paused: true,
+                },
+            )
+            .await
+            .expect("commit");
+        assert_eq!(outcome.task_id, preview_id);
+        assert_eq!(
+            engine.backend().count_calls("add"),
+            1,
+            "commit must adopt the handle instead of adding it again"
+        );
+        assert_eq!(engine.backend().selection(), vec![1]);
+        assert_eq!(engine.backend().count_calls("pause"), 1);
+
+        let records = engine.registry.records();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].task_id, preview_id);
+        assert_eq!(records[0].selected_files, vec![1]);
+        assert!(records[0].paused);
+        assert_eq!(
+            records[0].save_path,
+            dir.join("elsewhere").to_string_lossy().into_owned()
+        );
+
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks.len(), 1);
+        assert_eq!(snapshot.tasks[0].task_id, preview_id);
+        assert!(snapshot.tasks[0].paused);
+        assert!(
+            engine.preview_status(&preview_id).await.is_err(),
+            "a committed preview is no longer a preview"
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_preview_leaves_no_record() {
+        let dir = temp_dir("engine-preview-cancel");
+        let backend = FakeBackend::new(key(32));
+        backend.set_files(vec![file(0, "a.bin", 10)]);
+        backend.set_status(Some(awaiting_selection(10)));
+        let engine = service(&dir, backend).await;
+        let PreviewStart::Started(preview_id) = engine
+            .start_preview(magnet(), dir.join("downloads"))
+            .await
+            .expect("preview")
+        else {
+            panic!("expected a new preview");
+        };
+
+        engine
+            .cancel_preview(&preview_id)
+            .await
+            .expect("cancel preview");
+        assert_eq!(engine.backend().count_calls("cancel_add"), 1);
+        assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
+        assert!(engine.registry.records().is_empty());
+        assert!(matches!(
+            engine.preview_status(&preview_id).await,
+            Err(EngineError::NotFound { .. })
+        ));
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn preview_alerts_do_not_reach_task_subscribers() {
+        let dir = temp_dir("engine-preview-events");
+        let backend = FakeBackend::new(key(33));
+        backend.set_files(vec![file(0, "a.bin", 10)]);
+        backend.set_status(Some(awaiting_selection(10)));
+        let engine = service(&dir, backend).await;
+        let PreviewStart::Started(preview_id) = engine
+            .start_preview(magnet(), dir.join("downloads"))
+            .await
+            .expect("preview")
+        else {
+            panic!("expected a new preview");
+        };
+        let before = engine.snapshot().await.expect("snapshot").sequence;
+
+        engine.backend().emit(BackendEvent::MetadataReceived {
+            task_id: preview_id.clone(),
+            files: vec![file(0, "a.bin", 10)],
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let after = engine.snapshot().await.expect("snapshot").sequence;
+        assert_eq!(
+            after, before,
+            "a preview alert must not be published as a task event"
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_previews_before_the_backend() {
+        let dir = temp_dir("engine-preview-shutdown");
+        let backend = FakeBackend::new(key(34));
+        backend.set_files(vec![file(0, "a.bin", 10)]);
+        backend.set_status(Some(awaiting_selection(10)));
+        let engine = service(&dir, backend).await;
+        let PreviewStart::Started(_) = engine
+            .start_preview(magnet(), dir.join("downloads"))
+            .await
+            .expect("preview")
+        else {
+            panic!("expected a new preview");
+        };
+
+        engine.shutdown().await.expect("shutdown");
+        assert_eq!(engine.backend().count_calls("cancel_add"), 1);
+        assert!(engine.backend().is_shutdown());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_add_persists_the_selection_and_pause_before_the_engine() {
+        let dir = temp_dir("engine-add-plan");
+        let backend = FakeBackend::new(key(35));
+        let engine = service(&dir, backend).await;
+        let outcome = engine
+            .add(
+                magnet(),
+                AddOptions {
+                    save_path: dir.join("downloads"),
+                    selected: vec![1],
+                    paused: true,
+                },
+            )
+            .await
+            .expect("add");
+
+        let request = engine.backend().last_add_request().expect("add request");
+        assert_eq!(request.selected, vec![1]);
+        assert!(request.paused);
+        let record = engine.registry.record(&outcome.task_id).expect("record");
+        assert_eq!(record.selected_files, vec![1]);
+        assert!(record.paused);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -997,9 +1527,7 @@ mod tests {
             add_engine
                 .add(
                     AddInput::Magnet("magnet:?xt=urn:btih:bbbb".to_owned()),
-                    AddOptions {
-                        save_path: add_dir.clone(),
-                    },
+                    AddOptions::at(add_dir.clone()),
                 )
                 .await
         });

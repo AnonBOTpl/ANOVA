@@ -99,6 +99,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 source: TorrentSource::TorrentFile(torrent_path.to_string_lossy().into_owned()),
                 save_path: fixture.join("seed").to_string_lossy().into_owned(),
                 selected: vec![0, 1],
+                paused: false,
             },
         )
         .await
@@ -136,6 +137,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 save_path: run.join("preview").to_string_lossy().into_owned(),
                 // Exactly what the dialog needs: metadata, but no payload.
                 selected: Vec::new(),
+                paused: false,
             },
         )
         .await
@@ -246,6 +248,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 source: TorrentSource::Magnet(magnet.clone()),
                 save_path: run.join("duplicate").to_string_lossy().into_owned(),
                 selected: Vec::new(),
+                paused: false,
             },
         )
         .await;
@@ -320,6 +323,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 source: TorrentSource::Magnet(magnet),
                 save_path: run.join("readd").to_string_lossy().into_owned(),
                 selected: Vec::new(),
+                paused: false,
             },
         )
         .await

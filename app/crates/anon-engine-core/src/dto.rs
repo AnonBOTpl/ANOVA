@@ -15,10 +15,60 @@ pub enum AddInput {
     TorrentFile(PathBuf),
 }
 
-/// Per-add settings. v0.1 has a single download directory.
+/// Per-add settings: the destination, the files the dialog chose and whether
+/// the torrent should start paused. All three are durable before the engine
+/// sees the torrent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddOptions {
     pub save_path: PathBuf,
+    /// File indices to download. Empty means "metadata only", which is the
+    /// preview default and must never start a payload transfer.
+    pub selected: Vec<u32>,
+    /// The user's start/pause intent.
+    pub paused: bool,
+}
+
+impl AddOptions {
+    /// The behaviour of every call that predates pre-add selection.
+    pub fn at(save_path: impl Into<PathBuf>) -> AddOptions {
+        AddOptions {
+            save_path: save_path.into(),
+            selected: Vec::new(),
+            paused: false,
+        }
+    }
+}
+
+/// What `start_preview` did. A preview never writes a task record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewStart {
+    /// A new transient handle; metadata and files arrive without payload.
+    Started(TaskId),
+    /// The same torrent is already being previewed; reuse that handle.
+    Reuse(TaskId),
+    /// The torrent is already a durable task; the dialog should select it.
+    AlreadyAdded(TaskId),
+}
+
+/// Read-only view of a preview. It mirrors what the dialog needs instead of
+/// pretending a task already exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewSnapshot {
+    pub preview_id: TaskId,
+    pub state: TorrentState,
+    pub save_path: String,
+    pub files: Vec<FileEntry>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+}
+
+/// The decision the dialog sends once the user accepts the preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitOptions {
+    /// Overrides the destination chosen when the preview started.
+    pub save_path: Option<PathBuf>,
+    pub selected: Vec<u32>,
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

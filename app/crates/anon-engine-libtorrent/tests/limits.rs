@@ -45,9 +45,7 @@ async fn a_session_limit_holds_the_ten_second_average() {
     let seed_task = seeder
         .add(
             AddInput::TorrentFile(fixture.join("fixture.torrent")),
-            AddOptions {
-                save_path: fixture.join("seed"),
-            },
+            AddOptions::at(fixture.join("seed")),
         )
         .await
         .expect("seed add");
@@ -92,9 +90,7 @@ async fn a_session_limit_holds_the_ten_second_average() {
     let outcome = engine
         .add(
             AddInput::TorrentFile(fixture.join("fixture.torrent")),
-            AddOptions {
-                save_path: run.join("download"),
-            },
+            AddOptions::at(run.join("download")),
         )
         .await
         .expect("add");
