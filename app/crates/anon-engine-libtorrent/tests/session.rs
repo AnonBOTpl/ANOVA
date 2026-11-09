@@ -619,3 +619,196 @@ async fn a_paused_add_keeps_the_selected_files_idle() {
     engine.shutdown().await.expect("shutdown");
     let _ = fs::remove_dir_all(&run);
 }
+
+/// The dialog may start with one folder, then the user changes their mind.
+/// A running task must accept a new selection in both directions: the second
+/// file joins the wanted set and starts downloading, then leaves it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_task_accepts_a_new_selection_in_both_directions() {
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
+    let torrent_path = fixture.join("fixture.torrent");
+    let run = common::temp_dir("selection-change");
+
+    let seeder_backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("seed");
+    let seeder_probe = seeder_backend.clone();
+    let seeder = EngineService::open(
+        seeder_backend,
+        run.join("seed-state"),
+        SessionLimits::unlimited(),
+    )
+    .await
+    .expect("seed engine");
+    let seed_task = seeder
+        .add(
+            AddInput::TorrentFile(torrent_path.clone()),
+            AddOptions::at(fixture.join("seed")),
+        )
+        .await
+        .expect("seed add");
+    seeder
+        .set_selection(
+            &seed_task.task_id,
+            FileSelection {
+                selected: vec![0, 1],
+            },
+        )
+        .await
+        .expect("seed selection");
+    let started = Instant::now();
+    loop {
+        let snapshot = seeder.snapshot().await.expect("seed snapshot");
+        if matches!(
+            &snapshot.tasks[0].state,
+            TorrentState::Seeding | TorrentState::Finished
+        ) {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "seed not ready"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let port_started = Instant::now();
+    let port = loop {
+        let port = seeder_probe.listen_port().await.expect("listen port");
+        if port != 0 {
+            break port;
+        }
+        assert!(
+            port_started.elapsed() < Duration::from_secs(30),
+            "seed never listened"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+
+    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("downloader");
+    let probe = backend.clone();
+    let engine = EngineService::open(backend, run.join("state"), SessionLimits::unlimited())
+        .await
+        .expect("open");
+    // The fixture transfers in milliseconds on loopback. A limit leaves time
+    // to deselect the second file while it is still being downloaded.
+    engine
+        .set_session_limits(SessionLimits::new(524_288, 524_288).expect("limits"))
+        .await
+        .expect("slow the transfer down");
+    let outcome = engine
+        .add(
+            AddInput::TorrentFile(torrent_path),
+            AddOptions {
+                save_path: run.join("download"),
+                selected: vec![0],
+                paused: false,
+            },
+        )
+        .await
+        .expect("add with one file");
+    probe
+        .connect_peer(&outcome.task_id, SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .expect("connect");
+
+    let started = Instant::now();
+    let sizes: Vec<u64> = loop {
+        let files = engine.files(&outcome.task_id).await.expect("files");
+        // The file list can be readable before the metadata alert applies the
+        // selection saved by `add`, so wait for the effect, not the list.
+        if files.len() == 2 && files[0].selected {
+            assert!(!files[1].selected, "the second file must stay out");
+            break files.into_iter().map(|file| file.size).collect();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "no metadata"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let first = sizes[0];
+    let both = sizes[0] + sizes[1];
+
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_bytes == first && task.wanted_done_bytes == first {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(45),
+            "the first file did not finish (wanted {} done {})",
+            task.wanted_bytes,
+            task.wanted_done_bytes
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Later, ask for the second file too: it must join the wanted set and start.
+    engine
+        .set_selection(
+            &outcome.task_id,
+            FileSelection {
+                selected: vec![0, 1],
+            },
+        )
+        .await
+        .expect("select the second file");
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_bytes == both && task.files.iter().all(|file| file.selected) {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the second file never became wanted (wanted {} of {both})",
+            task.wanted_bytes
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Stop it while it is still in flight. Once every file is complete the
+    // torrent is a seed, and libtorrent forgets file priorities then (see
+    // `total_wanted` in torrent_status.hpp), so a completed file cannot be
+    // un-wanted anymore.
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_done_bytes > first && task.wanted_done_bytes < both {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the second file never started downloading"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // And back: deselecting it must drop it from the wanted set.
+    engine
+        .set_selection(&outcome.task_id, FileSelection { selected: vec![0] })
+        .await
+        .expect("deselect the second file");
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_bytes == first && !task.files[1].selected {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the second file stayed wanted (wanted {} of {first})",
+            task.wanted_bytes
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    engine.shutdown().await.expect("shutdown");
+    seeder.shutdown().await.expect("seed shutdown");
+    let _ = fs::remove_dir_all(&run);
+}

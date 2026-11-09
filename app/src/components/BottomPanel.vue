@@ -22,11 +22,12 @@ watch(
 );
 
 /**
- * The add dialog chooses the files before the task exists (D2). Only a task
- * that reached metadata without a committed choice may still be edited here;
- * otherwise the list is read-only (D3).
+ * The add dialog chooses the files before the task exists (D2), but the user
+ * may change their mind later: a tick here calls `set_selection` on the
+ * running task, so newly selected files start and deselected ones stop (the
+ * user's decision of 9.11.2026 supersedes the D3 read-only rule).
  */
-const editable = computed(() => props.task?.state.type === "awaitingSelection");
+const editable = computed(() => (props.task?.files.length ?? 0) > 0);
 
 /**
  * A tick is the decision: there is no "apply" step, so the engine is told at
@@ -124,8 +125,7 @@ function selectNone(): void {
       </template>
       <span class="spacer"></span>
       <span class="hint">
-        {{ editable ? "Zaznaczenie działa od razu" : "Wybór ustalono przy dodawaniu" }} · wybrane
-        {{ draft.length }} z {{ task.files.length }}
+        Zaznaczenie działa od razu · wybrane {{ draft.length }} z {{ task.files.length }}
       </span>
     </div>
   </section>

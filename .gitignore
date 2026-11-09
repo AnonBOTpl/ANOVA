@@ -40,3 +40,7 @@ desktop.ini
 /app/src-tauri/gen/
 /app/src-tauri/icons/android/
 /app/src-tauri/icons/ios/
+
+# Local working documents and the sample torrent used for manual tests
+/app/rozbudowa/
+/app/0d689a13294472b753f4857e2529c0358a16ddd7.torrent
