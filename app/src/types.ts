@@ -38,6 +38,8 @@ export interface TaskDto {
   uploadRate: number;
   /** Peers connected right now. */
   peers: number;
+  /** Seeds the swarm reports. */
+  seeds: number;
   /** Leechers the swarm still reports as unfinished. */
   leechers: number;
   totalBytes: number;

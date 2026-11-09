@@ -39,6 +39,8 @@ pub struct BackendStatus {
     pub upload_rate: u32,
     /// Peers connected to this torrent right now.
     pub peers: u32,
+    /// Seeds the swarm reports for this torrent.
+    pub seeds: u32,
     /// Leechers the swarm still reports as unfinished.
     pub leechers: u32,
     /// Size of the whole torrent, not of the wanted subset.

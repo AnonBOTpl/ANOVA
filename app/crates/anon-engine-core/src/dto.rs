@@ -129,6 +129,8 @@ pub struct TorrentSnapshot {
     pub upload_rate: u32,
     /// Peers connected to this torrent right now.
     pub peers: u32,
+    /// Seeds the swarm reports for this torrent.
+    pub seeds: u32,
     /// Leechers the swarm still reports as unfinished.
     pub leechers: u32,
     /// Size of the whole torrent; zero while the metadata is unknown.
@@ -218,6 +220,7 @@ mod tests {
             download_rate: 0,
             upload_rate: 0,
             peers: 0,
+            seeds: 0,
             leechers: 0,
             total_bytes: 6_291_456,
             wanted_bytes,

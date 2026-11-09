@@ -639,6 +639,7 @@ fn status(
         download_rate: status.download_payload_rate().max(0) as u32,
         upload_rate: status.upload_payload_rate().max(0) as u32,
         peers: status.num_peers().max(0) as u32,
+        seeds: status.num_seeds().max(0) as u32,
         leechers: status.num_incomplete().max(0) as u32,
         // The size of the torrent, not of the wanted subset: before a selection
         // the wanted size is zero and the user still needs to see the size.

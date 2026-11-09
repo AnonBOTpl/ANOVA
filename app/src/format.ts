@@ -86,6 +86,27 @@ export function progressWidth(task: TaskDto): string {
   return `${percent}%`;
 }
 
+function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(totalSeconds));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} g ${minutes % 60} min`;
+}
+
+/**
+ * Estimated time left. It stays "—" whenever an estimate would be a guess:
+ * unknown progress, a finished task, a paused one, or no payload arriving.
+ */
+export function etaLabel(task: TaskDto): string {
+  if (task.progress === null || task.progress >= 1) return "—";
+  if (task.downloadRate === 0) return "—";
+  if (task.paused || ["paused", "notRunning"].includes(task.state.type)) return "—";
+  const remaining = Math.max(0, task.wantedBytes - task.wantedDoneBytes);
+  if (remaining === 0) return "—";
+  return formatDuration(remaining / task.downloadRate);
+}
+
 /**
  * Name shown in the table. Before the metadata arrives there is no file list,
  * so the short task id is the only honest label.

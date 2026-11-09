@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import {
+  etaLabel,
   formatBytes,
   formatSpeed,
   progressLabel,
@@ -11,7 +12,7 @@ import {
 } from "../format";
 import type { TaskDto } from "../types";
 
-defineProps<{ tasks: TaskDto[]; selected: string | null }>();
+defineProps<{ tasks: TaskDto[]; total: number; selected: string | null }>();
 
 defineEmits<{ (event: "select", taskId: string): void }>();
 
@@ -21,11 +22,12 @@ const COLUMNS = {
   size: 84,
   progress: 130,
   state: 140,
+  eta: 88,
   downloaded: 84,
   uploaded: 84,
   downRate: 74,
   upRate: 74,
-  peers: 64,
+  peers: 84,
   leech: 64,
 } as const;
 type ColumnKey = keyof typeof COLUMNS;
@@ -38,7 +40,7 @@ const widths = ref<Record<ColumnKey, number>>({ ...COLUMNS });
 
 const gridTemplate = computed(
   () =>
-    `22px minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.downloaded}px ${widths.value.uploaded}px ${widths.value.downRate}px ${widths.value.upRate}px ${widths.value.peers}px ${widths.value.leech}px`,
+    `22px minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.eta}px ${widths.value.downloaded}px ${widths.value.uploaded}px ${widths.value.downRate}px ${widths.value.upRate}px ${widths.value.peers}px ${widths.value.leech}px`,
 );
 
 function clamp(value: number): number {
@@ -130,6 +132,16 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
           @pointerdown="startDrag('state', $event)"
         ></span>
       </div>
+      <div class="num" title="Szacowany czas do końca wybranego podzbioru">
+        Pozostało
+        <span
+          class="grip"
+          role="separator"
+          aria-orientation="vertical"
+          title="Przeciągnij, aby zmienić szerokość kolumny"
+          @pointerdown="startDrag('eta', $event)"
+        ></span>
+      </div>
       <div class="num">
         Pobrane
         <span
@@ -170,8 +182,8 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
           @pointerdown="startDrag('upRate', $event)"
         ></span>
       </div>
-      <div class="num" title="Połączone peery">
-        Peery
+      <div class="num" title="Seedy / połączone peery">
+        Seed / Peery
         <span
           class="grip"
           role="separator"
@@ -214,15 +226,16 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
           <b>{{ progressLabel(task) }}</b>
         </div>
         <div :class="['cell', 'state', stateTone(task.state)]">{{ stateLabel(task.state) }}</div>
+        <div class="cell num">{{ etaLabel(task) }}</div>
         <div class="cell num">{{ formatBytes(task.downloadedBytes) }}</div>
         <div class="cell num">{{ formatBytes(task.uploadedBytes) }}</div>
         <div class="cell num">{{ formatSpeed(task.downloadRate) }}</div>
         <div class="cell num">{{ formatSpeed(task.uploadRate) }}</div>
-        <div class="cell num">{{ task.peers }}</div>
+        <div class="cell num">{{ task.seeds }} / {{ task.peers }}</div>
         <div class="cell num">{{ task.leechers }}</div>
       </div>
       <p v-if="tasks.length === 0" class="empty">
-        Brak zadań. Dodaj magnet albo plik .torrent.
+        {{ total === 0 ? "Brak zadań. Dodaj magnet albo plik .torrent." : "Brak zadań dla tego filtra." }}
       </p>
     </div>
   </section>

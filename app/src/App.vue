@@ -5,7 +5,7 @@ import BottomPanel from "./components/BottomPanel.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TitleBar from "./components/TitleBar.vue";
-import { describeError, formatRate } from "./format";
+import { describeError, formatRate, formatSpeed, taskTitle } from "./format";
 import { currentWindow, hasTauri, invoke, snapshot, subscribe, type ResizeDirection } from "./ipc";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
@@ -32,6 +32,19 @@ const settingsOpen = ref(false);
 const events = ref<LogEntry[]>([]);
 const busy = ref(false);
 
+type TaskFilter = "all" | "active" | "done" | "paused";
+
+const filterOptions: Array<{ id: TaskFilter; label: string }> = [
+  { id: "all", label: "Wszystkie" },
+  { id: "active", label: "Aktywne" },
+  { id: "done", label: "Ukończone" },
+  { id: "paused", label: "Wstrzymane" },
+];
+const filter = ref<TaskFilter>("all");
+const query = ref("");
+const limitDown = ref("0");
+const limitUp = ref("0");
+
 let logId = 0;
 let refreshTimer: number | undefined;
 let pollTimer: number | undefined;
@@ -42,14 +55,57 @@ const selectedTask = computed(
   () => tasks.value.find((task) => task.taskId === selectedTaskId.value) ?? null,
 );
 
-const activeCount = computed(
-  () =>
-    tasks.value.filter((task) =>
-      ["downloading", "fetchingMetadata", "checkingFiles", "checkingResumeData"].includes(
-        task.state.type,
-      ),
-    ).length,
+function isPausedTask(task: TaskDto): boolean {
+  return task.paused || task.state.type === "paused";
+}
+
+function isActiveTask(task: TaskDto): boolean {
+  return (
+    !task.paused &&
+    ["downloading", "fetchingMetadata", "checkingFiles", "checkingResumeData"].includes(
+      task.state.type,
+    )
+  );
+}
+
+function isDoneTask(task: TaskDto): boolean {
+  return task.state.type === "finished" || task.state.type === "seeding";
+}
+
+const activeCount = computed(() => tasks.value.filter(isActiveTask).length);
+
+/** Counts always describe the whole list, never the filtered view. */
+const counts = computed(() => ({
+  all: tasks.value.length,
+  active: activeCount.value,
+  done: tasks.value.filter(isDoneTask).length,
+  paused: tasks.value.filter(isPausedTask).length,
+}));
+
+const visibleTasks = computed(() => {
+  const needle = query.value.trim().toLowerCase();
+  return tasks.value.filter((task) => {
+    if (filter.value === "active" && !isActiveTask(task)) return false;
+    if (filter.value === "done" && !isDoneTask(task)) return false;
+    if (filter.value === "paused" && !isPausedTask(task)) return false;
+    if (!needle) return true;
+    return (
+      taskTitle(task).toLowerCase().includes(needle) ||
+      task.taskId.toLowerCase().includes(needle)
+    );
+  });
+});
+
+const totalDownRate = computed(() =>
+  tasks.value.reduce((sum, task) => sum + task.downloadRate, 0),
 );
+const totalUpRate = computed(() => tasks.value.reduce((sum, task) => sum + task.uploadRate, 0));
+
+const downloadDirLabel = computed(() => {
+  const path = settings.value?.downloadDir ?? "";
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+});
 
 /** `cancel_add` only has something to abort while the metadata is missing. */
 const metadataMissing = computed(
@@ -204,6 +260,28 @@ async function applyLimits(next: { downloadBps: number; uploadBps: number }): Pr
   });
 }
 
+function applyBarLimits(): void {
+  const toBps = (raw: string): number => {
+    const kib = Number(raw);
+    return Number.isFinite(kib) && kib > 0 ? Math.round(kib * 1024) : 0;
+  };
+  void applyLimits({
+    downloadBps: toBps(limitDown.value),
+    uploadBps: toBps(limitUp.value),
+  });
+}
+
+// The inputs follow the session, so a limit changed in the settings panel is
+// visible in the bar without reopening anything.
+watch(
+  limits,
+  (value) => {
+    limitDown.value = String(Math.round(value.downloadBps / 1024));
+    limitUp.value = String(Math.round(value.uploadBps / 1024));
+  },
+  { immediate: true },
+);
+
 async function saveDownloadDir(path: string): Promise<void> {
   await run("set_download_dir", async () => {
     settings.value = await invoke<SettingsDto>("set_download_dir", { path });
@@ -255,7 +333,7 @@ function onKeydown(event: KeyboardEvent): void {
   else if (settingsOpen.value) settingsOpen.value = false;
 }
 
-watch(tasks, (value) => {
+watch(visibleTasks, (value) => {
   if (selectedTaskId.value && value.some((task) => task.taskId === selectedTaskId.value)) return;
   selectedTaskId.value = value[0]?.taskId ?? null;
 });
@@ -379,12 +457,72 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <section class="taskbar" aria-label="Filtry i limity">
+      <div class="filters" role="group" aria-label="Filtr zadań">
+        <button
+          v-for="entry in filterOptions"
+          :key="entry.id"
+          type="button"
+          :class="{ on: filter === entry.id }"
+          :aria-pressed="filter === entry.id"
+          @click="filter = entry.id"
+        >
+          {{ entry.label }} <span class="count">{{ counts[entry.id] }}</span>
+        </button>
+      </div>
+      <input
+        v-model="query"
+        class="search"
+        type="search"
+        placeholder="Szukaj zadań…"
+        aria-label="Szukaj zadań"
+      />
+      <div class="bar-limits" title="Globalny limit sesji; 0 oznacza brak limitu">
+        <label>
+          ↓
+          <input
+            v-model="limitDown"
+            type="number"
+            min="0"
+            step="16"
+            aria-label="Limit pobierania w KiB/s"
+          />
+          KiB/s
+        </label>
+        <label>
+          ↑
+          <input
+            v-model="limitUp"
+            type="number"
+            min="0"
+            step="16"
+            aria-label="Limit wysyłania w KiB/s"
+          />
+          KiB/s
+        </label>
+        <button type="button" :disabled="!available || busy" @click="applyBarLimits">
+          Zastosuj
+        </button>
+      </div>
+      <button
+        type="button"
+        class="dir"
+        :disabled="!settings"
+        :title="settings?.downloadDir ?? ''"
+        @click="settingsOpen = true"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h5l1.5 2H14v7H2z" /></svg>
+        {{ downloadDirLabel || "Katalog" }}
+      </button>
+    </section>
+
     <p v-if="!available" class="notice">
       Ten widok wymaga okna ANOVA (brak window.__TAURI__).
     </p>
     <TaskTable
       v-else
-      :tasks="tasks"
+      :tasks="visibleTasks"
+      :total="tasks.length"
       :selected="selectedTaskId"
       @select="selectedTaskId = $event"
     />
@@ -398,7 +536,9 @@ onUnmounted(() => {
 
     <footer class="statusbar">
       <span>Zadania: {{ tasks.length }}</span>
+      <span v-if="visibleTasks.length !== tasks.length">Widoczne: {{ visibleTasks.length }}</span>
       <span>Aktywne: {{ activeCount }}</span>
+      <span>↓ {{ formatSpeed(totalDownRate) }} · ↑ {{ formatSpeed(totalUpRate) }}</span>
       <span>Limit pobierania: {{ formatRate(limits.downloadBps) }}</span>
       <span>Limit wysyłania: {{ formatRate(limits.uploadBps) }}</span>
       <span class="right">sekwencja {{ sequence }}</span>

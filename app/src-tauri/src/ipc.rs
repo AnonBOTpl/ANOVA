@@ -150,6 +150,7 @@ pub struct TaskDto {
     pub download_rate: u32,
     pub upload_rate: u32,
     pub peers: u32,
+    pub seeds: u32,
     pub leechers: u32,
     /// Size of the whole torrent.
     pub total_bytes: u64,
@@ -175,6 +176,7 @@ impl From<TorrentSnapshot> for TaskDto {
             download_rate: task.download_rate,
             upload_rate: task.upload_rate,
             peers: task.peers,
+            seeds: task.seeds,
             leechers: task.leechers,
             total_bytes: task.total_bytes,
             wanted_bytes: task.wanted_bytes,
@@ -463,5 +465,29 @@ mod tests {
         assert_eq!(json["files"][0]["path"], "a.bin");
         assert_eq!(json["downloadedBytes"], 0);
         assert_eq!(json["totalBytes"], 10);
+    }
+
+    #[test]
+    fn a_task_carries_the_seed_count() {
+        let task = TaskDto::from(TorrentSnapshot {
+            task_id: TaskId::generate().expect("task id"),
+            state: TorrentState::Downloading,
+            save_path: "C:\\downloads".to_owned(),
+            paused: false,
+            files: Vec::new(),
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            download_rate: 0,
+            upload_rate: 0,
+            peers: 3,
+            seeds: 7,
+            leechers: 4,
+            total_bytes: 100,
+            wanted_bytes: 100,
+            wanted_done_bytes: 0,
+        });
+        let json = serde_json::to_value(task).expect("task json");
+        assert_eq!(json["seeds"], 7);
+        assert_eq!(json["peers"], 3);
     }
 }
