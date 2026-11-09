@@ -5,7 +5,15 @@ import BottomPanel from "./components/BottomPanel.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TitleBar from "./components/TitleBar.vue";
-import { describeError, formatRate, formatSpeed, taskTitle } from "./format";
+import { describeError, formatRate, formatSpeed } from "./format";
+import {
+  countTasks,
+  filterTasks,
+  isActiveTask,
+  kibInputToBps,
+  totalRates,
+  type TaskFilter,
+} from "./task-filter";
 import { currentWindow, hasTauri, invoke, snapshot, subscribe, type ResizeDirection } from "./ipc";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
@@ -32,8 +40,6 @@ const settingsOpen = ref(false);
 const events = ref<LogEntry[]>([]);
 const busy = ref(false);
 
-type TaskFilter = "all" | "active" | "done" | "paused";
-
 const filterOptions: Array<{ id: TaskFilter; label: string }> = [
   { id: "all", label: "Wszystkie" },
   { id: "active", label: "Aktywne" },
@@ -55,51 +61,15 @@ const selectedTask = computed(
   () => tasks.value.find((task) => task.taskId === selectedTaskId.value) ?? null,
 );
 
-function isPausedTask(task: TaskDto): boolean {
-  return task.paused || task.state.type === "paused";
-}
-
-function isActiveTask(task: TaskDto): boolean {
-  return (
-    !task.paused &&
-    ["downloading", "fetchingMetadata", "checkingFiles", "checkingResumeData"].includes(
-      task.state.type,
-    )
-  );
-}
-
-function isDoneTask(task: TaskDto): boolean {
-  return task.state.type === "finished" || task.state.type === "seeding";
-}
-
 const activeCount = computed(() => tasks.value.filter(isActiveTask).length);
 
 /** Counts always describe the whole list, never the filtered view. */
-const counts = computed(() => ({
-  all: tasks.value.length,
-  active: activeCount.value,
-  done: tasks.value.filter(isDoneTask).length,
-  paused: tasks.value.filter(isPausedTask).length,
-}));
+const counts = computed(() => countTasks(tasks.value));
 
-const visibleTasks = computed(() => {
-  const needle = query.value.trim().toLowerCase();
-  return tasks.value.filter((task) => {
-    if (filter.value === "active" && !isActiveTask(task)) return false;
-    if (filter.value === "done" && !isDoneTask(task)) return false;
-    if (filter.value === "paused" && !isPausedTask(task)) return false;
-    if (!needle) return true;
-    return (
-      taskTitle(task).toLowerCase().includes(needle) ||
-      task.taskId.toLowerCase().includes(needle)
-    );
-  });
-});
+const visibleTasks = computed(() => filterTasks(tasks.value, filter.value, query.value));
 
-const totalDownRate = computed(() =>
-  tasks.value.reduce((sum, task) => sum + task.downloadRate, 0),
-);
-const totalUpRate = computed(() => tasks.value.reduce((sum, task) => sum + task.uploadRate, 0));
+const totalDownRate = computed(() => totalRates(tasks.value).download);
+const totalUpRate = computed(() => totalRates(tasks.value).upload);
 
 const downloadDirLabel = computed(() => {
   const path = settings.value?.downloadDir ?? "";
@@ -261,13 +231,9 @@ async function applyLimits(next: { downloadBps: number; uploadBps: number }): Pr
 }
 
 function applyBarLimits(): void {
-  const toBps = (raw: string): number => {
-    const kib = Number(raw);
-    return Number.isFinite(kib) && kib > 0 ? Math.round(kib * 1024) : 0;
-  };
   void applyLimits({
-    downloadBps: toBps(limitDown.value),
-    uploadBps: toBps(limitUp.value),
+    downloadBps: kibInputToBps(limitDown.value),
+    uploadBps: kibInputToBps(limitUp.value),
   });
 }
 

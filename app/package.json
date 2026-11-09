@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "test:unit": "node --test tests/unit/format.test.ts tests/unit/task-filter.test.ts"
   },
   "dependencies": {
     "vue": "^3.5.44"

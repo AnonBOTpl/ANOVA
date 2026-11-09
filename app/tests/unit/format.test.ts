@@ -1,0 +1,104 @@
+// Run with `npm run test:unit` (Node 24 strips the types, no build step).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  etaLabel,
+  formatBytes,
+  formatRate,
+  formatSpeed,
+  progressLabel,
+  progressWidth,
+  stateLabel,
+  taskTitle,
+} from "../../src/format.ts";
+import type { TaskDto } from "../../src/types.ts";
+
+function task(overrides: Partial<TaskDto> = {}): TaskDto {
+  return {
+    taskId: "0123456789abcdef0123456789abcdef01234567",
+    state: { type: "downloading" },
+    savePath: "C:/Downloads",
+    paused: false,
+    files: [],
+    downloadedBytes: 0,
+    uploadedBytes: 0,
+    downloadRate: 0,
+    uploadRate: 0,
+    peers: 0,
+    seeds: 0,
+    leechers: 0,
+    totalBytes: 0,
+    wantedBytes: 0,
+    wantedDoneBytes: 0,
+    progress: null,
+    ...overrides,
+  };
+}
+
+test("formatBytes switches units and keeps one decimal above bytes", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(formatBytes(1536), "1,5 KiB");
+  assert.equal(formatBytes(1024 ** 3), "1,0 GiB");
+});
+
+test("zero means no limit for a limit and idle for a task", () => {
+  assert.equal(formatRate(0), "brak limitu");
+  assert.equal(formatRate(262_144), "256,0 KiB/s");
+  assert.equal(formatSpeed(0), "—");
+  assert.equal(formatSpeed(1024), "1,0 KiB/s");
+});
+
+test("progress stays unknown instead of turning into zero percent", () => {
+  assert.equal(progressLabel(task()), "—");
+  assert.equal(progressWidth(task()), "0%");
+  assert.equal(progressLabel(task({ progress: 0.5 })), "50,0 %");
+  assert.equal(progressWidth(task({ progress: 1.5 })), "100%");
+  assert.equal(progressWidth(task({ progress: -0.2 })), "0%");
+});
+
+test("state labels keep the engine error text", () => {
+  assert.equal(stateLabel(undefined), "Nieznany");
+  assert.equal(stateLabel({ type: "seeding" }), "Seedowanie");
+  assert.equal(stateLabel({ type: "error", message: "tracker odrzucił" }), "Błąd: tracker odrzucił");
+});
+
+test("task title falls back to the id before metadata arrives", () => {
+  assert.equal(taskTitle(task()), "0123456789abcdef");
+  assert.equal(
+    taskTitle(task({ files: [{ index: 0, path: "bundle/file-a.bin", size: 1, selected: false }] })),
+    "bundle",
+  );
+  assert.equal(
+    taskTitle(task({ files: [{ index: 0, path: "bundle\\file-a.bin", size: 1, selected: false }] })),
+    "bundle",
+  );
+});
+
+test("eta is only shown when the estimate is not a guess", () => {
+  const base = {
+    progress: 0.5,
+    downloadRate: 256 * 1024,
+    wantedBytes: 1024 * 1024,
+    wantedDoneBytes: 512 * 1024,
+  };
+  assert.equal(etaLabel(task(base)), "2 s");
+  assert.equal(etaLabel(task({ ...base, downloadRate: 0 })), "—");
+  assert.equal(etaLabel(task({ ...base, progress: null })), "—");
+  assert.equal(etaLabel(task({ ...base, progress: 1 })), "—");
+  assert.equal(etaLabel(task({ ...base, paused: true })), "—");
+  assert.equal(etaLabel(task({ ...base, state: { type: "notRunning" } })), "—");
+  assert.equal(etaLabel(task({ ...base, wantedDoneBytes: 1024 * 1024 })), "—");
+  assert.equal(
+    etaLabel(
+      task({
+        ...base,
+        wantedBytes: 512 * 1024 * 120,
+        wantedDoneBytes: 0,
+        downloadRate: 512 * 1024,
+      }),
+    ),
+    "2 min",
+  );
+});

@@ -121,6 +121,13 @@ function Invoke-Installer {
     Write-Output 'INSTALLER_RESULT: SUCCESS'
 }
 function Invoke-Test {
+    # Frontend logic runs on Node's own test runner: no extra dependencies and
+    # no build step, so the tab/search/ETA rules are checked in every test run.
+    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $npm) { $npm = Get-Command npm -CommandType Application -ErrorAction Stop | Select-Object -First 1 }
+    Write-Output 'COMMAND: npm run test:unit'
+    & $npm.Source run test:unit
+    if ($LASTEXITCODE -ne 0) { throw ('npm run test:unit failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'COMMAND: cargo test --workspace --locked --offline'
     & $cargo test --workspace --locked --offline
     if ($LASTEXITCODE -ne 0) { throw ('cargo test failed, exit {0}' -f $LASTEXITCODE) }
