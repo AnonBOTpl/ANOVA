@@ -38,6 +38,7 @@ let previewId: string | null = null;
 let pollTimer: number | undefined;
 /** True once the handle is committed or gone: unmount must not cancel it. */
 let settled = false;
+let unmounted = false;
 
 const files = computed(() => preview.value?.files ?? []);
 const tree = computed(() => buildFileTree(files.value));
@@ -45,6 +46,7 @@ const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
 
 onMounted(() => input.value?.focus());
 onUnmounted(() => {
+  unmounted = true;
   stopPolling();
   void cancelPreview();
 });
@@ -125,6 +127,12 @@ async function start(): Promise<void> {
       return;
     }
     previewId = start.previewId;
+    // Esc can close the window while `start_preview` was still in flight:
+    // nobody would otherwise cancel the handle that just appeared.
+    if (unmounted) {
+      await cancelPreview();
+      return;
+    }
     phase.value = "preview";
     await poll();
     if (previewId && files.value.length === 0) {
@@ -163,6 +171,8 @@ async function add(): Promise<void> {
   const id = previewId;
   busy.value = true;
   error.value = "";
+  // Keep the handle safe while the commit runs; a failed commit puts it back.
+  settled = true;
   try {
     const outcome = await invoke<AddOutcomeDto>("commit_preview", {
       previewId: id,
@@ -173,7 +183,12 @@ async function add(): Promise<void> {
     stopPolling();
     emit("added", outcome);
   } catch (caught) {
+    settled = false;
     error.value = describeError(caught);
+    if (unmounted) {
+      await cancelPreview();
+      return;
+    }
   } finally {
     busy.value = false;
   }
