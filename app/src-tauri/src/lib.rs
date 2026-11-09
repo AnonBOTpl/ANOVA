@@ -20,11 +20,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anon_engine_core::{
-    AddInput, AddOptions, EngineError, EngineService, EventStream, EventStreamError, FileSelection,
-    SessionLimits, Snapshot, TaskId, TorrentEngine,
+    AddInput, AddOptions, CommitOptions, EngineError, EngineService, EventStream, EventStreamError,
+    FileSelection, SessionLimits, Snapshot, TaskId, TorrentEngine,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
-use ipc::{AddOutcomeDto, EventEnvelope, FileDto, IpcError, LimitsDto, SnapshotDto};
+use ipc::{
+    AddOutcomeDto, EventEnvelope, FileDto, IpcError, LimitsDto, PreviewDto, PreviewStartDto,
+    SnapshotDto,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
@@ -404,14 +407,15 @@ fn stage_picked_torrent(bytes: &[u8], name: Option<&str>) -> Result<PathBuf, Ipc
     Ok(path)
 }
 
-async fn add_to(
-    state: &AppState,
+/// Resolves the one source the window sent and stages a picked `.torrent`.
+/// The staged path is returned so the caller removes it after the engine has
+/// read it, whatever the outcome.
+fn resolve_input(
     magnet: Option<String>,
     torrent_path: Option<String>,
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
-    save_path: Option<String>,
-) -> Result<AddOutcomeDto, IpcError> {
+) -> Result<(AddInput, Option<PathBuf>), IpcError> {
     let staged = match torrent_bytes.as_deref() {
         Some(bytes) => Some(stage_picked_torrent(bytes, torrent_name.as_deref())?),
         None => None,
@@ -428,17 +432,61 @@ async fn add_to(
             "pass exactly one of magnet, torrentPath or torrentBytes",
         ));
     }
-    let input = match (magnet, torrent_path, staged.as_ref()) {
-        (Some(magnet), None, None) => AddInput::Magnet(magnet),
-        (None, Some(path), None) => AddInput::TorrentFile(PathBuf::from(path)),
-        (None, None, Some(path)) => AddInput::TorrentFile(path.clone()),
-        _ => {
-            return Err(IpcError::new(
-                "invalid_input",
-                "pass exactly one of magnet, torrentPath or torrentBytes",
-            ));
-        }
+    let input = if let Some(magnet) = magnet {
+        AddInput::Magnet(magnet)
+    } else if let Some(path) = torrent_path {
+        AddInput::TorrentFile(PathBuf::from(path))
+    } else if let Some(path) = &staged {
+        AddInput::TorrentFile(path.clone())
+    } else {
+        // `sources` above guarantees that one branch runs.
+        return Err(IpcError::new(
+            "invalid_input",
+            "pass exactly one of magnet, torrentPath or torrentBytes",
+        ));
     };
+    Ok((input, staged))
+}
+
+/// A destination the dialog may create, but never a blank or a file.
+fn prepare_save_path(state: &AppState, save_path: Option<String>) -> Result<PathBuf, IpcError> {
+    let path = match save_path {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(IpcError::new(
+                    "invalid_input",
+                    "the save path must not be empty",
+                ));
+            }
+            PathBuf::from(trimmed)
+        }
+        None => current_download_dir(state),
+    };
+    fs::create_dir_all(&path).map_err(|error| {
+        IpcError::new(
+            "storage",
+            format!("could not create {}: {error}", path.display()),
+        )
+    })?;
+    if !path.is_dir() {
+        return Err(IpcError::new(
+            "storage",
+            format!("{} is not a directory", path.display()),
+        ));
+    }
+    Ok(path)
+}
+
+async fn add_to(
+    state: &AppState,
+    magnet: Option<String>,
+    torrent_path: Option<String>,
+    torrent_bytes: Option<Vec<u8>>,
+    torrent_name: Option<String>,
+    save_path: Option<String>,
+) -> Result<AddOutcomeDto, IpcError> {
+    let (input, staged) = resolve_input(magnet, torrent_path, torrent_bytes, torrent_name)?;
     let save_path = save_path
         .map(PathBuf::from)
         .unwrap_or_else(|| current_download_dir(state));
@@ -481,6 +529,126 @@ async fn add(
         save_path,
     )
     .await
+}
+
+async fn start_preview_to(
+    state: &AppState,
+    magnet: Option<String>,
+    torrent_path: Option<String>,
+    torrent_bytes: Option<Vec<u8>>,
+    torrent_name: Option<String>,
+    save_path: Option<String>,
+) -> Result<PreviewStartDto, IpcError> {
+    let (input, staged) = resolve_input(magnet, torrent_path, torrent_bytes, torrent_name)?;
+    let save_path = prepare_save_path(state, save_path);
+    let result = async {
+        let save_path = save_path?;
+        state
+            .engine
+            .start_preview(input, save_path)
+            .await
+            .map(PreviewStartDto::from)
+            .map_err(IpcError::from)
+    }
+    .await;
+    if let Some(path) = &staged {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+#[tauri::command]
+async fn start_preview(
+    state: tauri::State<'_, AppState>,
+    magnet: Option<String>,
+    torrent_path: Option<String>,
+    torrent_bytes: Option<Vec<u8>>,
+    torrent_name: Option<String>,
+    save_path: Option<String>,
+) -> Result<PreviewStartDto, IpcError> {
+    start_preview_to(
+        state.inner(),
+        magnet,
+        torrent_path,
+        torrent_bytes,
+        torrent_name,
+        save_path,
+    )
+    .await
+}
+
+async fn preview_status_of(state: &AppState, preview_id: &str) -> Result<PreviewDto, IpcError> {
+    let preview_id = parse_task_id(preview_id)?;
+    state
+        .engine
+        .preview_status(&preview_id)
+        .await
+        .map(PreviewDto::from)
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+async fn preview_status(
+    state: tauri::State<'_, AppState>,
+    preview_id: String,
+) -> Result<PreviewDto, IpcError> {
+    preview_status_of(state.inner(), &preview_id).await
+}
+
+async fn cancel_preview_of(state: &AppState, preview_id: &str) -> Result<(), IpcError> {
+    let preview_id = parse_task_id(preview_id)?;
+    state
+        .engine
+        .cancel_preview(&preview_id)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+async fn cancel_preview(
+    state: tauri::State<'_, AppState>,
+    preview_id: String,
+) -> Result<(), IpcError> {
+    cancel_preview_of(state.inner(), &preview_id).await
+}
+
+async fn commit_preview_to(
+    state: &AppState,
+    preview_id: &str,
+    selected: Vec<u32>,
+    save_path: Option<String>,
+    paused: bool,
+) -> Result<AddOutcomeDto, IpcError> {
+    let preview_id = parse_task_id(preview_id)?;
+    // A blank path is rejected before the engine sees the preview.
+    let save_path = match save_path {
+        Some(path) => Some(prepare_save_path(state, Some(path))?),
+        None => None,
+    };
+    state
+        .engine
+        .commit_preview(
+            &preview_id,
+            CommitOptions {
+                save_path,
+                selected,
+                paused,
+            },
+        )
+        .await
+        .map(AddOutcomeDto::from)
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+async fn commit_preview(
+    state: tauri::State<'_, AppState>,
+    preview_id: String,
+    selected: Vec<u32>,
+    save_path: Option<String>,
+    paused: bool,
+) -> Result<AddOutcomeDto, IpcError> {
+    commit_preview_to(state.inner(), &preview_id, selected, save_path, paused).await
 }
 
 #[tauri::command]
@@ -788,6 +956,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             add,
+            start_preview,
+            preview_status,
+            cancel_preview,
+            commit_preview,
             cancel_add,
             pause,
             resume,
@@ -908,6 +1080,85 @@ mod tests {
             "unexpected message: {}",
             error.message
         );
+
+        stop(&state, &dir);
+    }
+
+    #[test]
+    fn preview_commands_reject_ambiguous_input_and_empty_paths() {
+        let dir = test_dir("commands-preview-input");
+        let state = test_state(&dir);
+        let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned();
+
+        let ambiguous = tauri::async_runtime::block_on(start_preview_to(
+            &state,
+            Some(magnet.clone()),
+            Some(r"C:\example.torrent".to_owned()),
+            None,
+            None,
+            None,
+        ))
+        .expect_err("both inputs must be rejected");
+        assert_eq!(ambiguous.code, "invalid_input");
+
+        let empty = tauri::async_runtime::block_on(start_preview_to(
+            &state,
+            Some(magnet),
+            None,
+            None,
+            None,
+            Some("   ".to_owned()),
+        ))
+        .expect_err("an empty save path must be rejected");
+        assert_eq!(empty.code, "invalid_input");
+        assert!(
+            empty.message.contains("must not be empty"),
+            "unexpected message: {}",
+            empty.message
+        );
+
+        let preview_id = TaskId::generate().expect("preview id");
+        let blank = tauri::async_runtime::block_on(commit_preview_to(
+            &state,
+            &preview_id.to_string(),
+            Vec::new(),
+            Some(String::new()),
+            false,
+        ))
+        .expect_err("an empty commit path must be rejected before the engine");
+        assert_eq!(blank.code, "invalid_input");
+
+        stop(&state, &dir);
+    }
+
+    #[test]
+    fn a_preview_starts_and_cancels_without_a_task() {
+        let dir = test_dir("commands-preview");
+        let state = test_state(&dir);
+        let start = tauri::async_runtime::block_on(start_preview_to(
+            &state,
+            Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned()),
+            None,
+            None,
+            None,
+            None,
+        ))
+        .expect("start a preview");
+        let PreviewStartDto::Started { preview_id } = start else {
+            panic!("expected a new preview, got {start:?}");
+        };
+        assert!(
+            tauri::async_runtime::block_on(snapshot_of(&state))
+                .expect("snapshot")
+                .tasks
+                .is_empty(),
+            "a preview must not become a task"
+        );
+
+        tauri::async_runtime::block_on(cancel_preview_of(&state, &preview_id)).expect("cancel");
+        let missing = tauri::async_runtime::block_on(preview_status_of(&state, &preview_id))
+            .expect_err("a cancelled preview must be gone");
+        assert_eq!(missing.code, "not_found");
 
         stop(&state, &dir);
     }

@@ -6,8 +6,8 @@
 //! recognisable instead of guessed.
 
 use anon_engine_core::{
-    AddOutcome, EngineError, EngineEvent, EngineEventKind, FileEntry, SessionLimits, Snapshot,
-    TorrentSnapshot, TorrentState,
+    AddOutcome, EngineError, EngineEvent, EngineEventKind, FileEntry, PreviewSnapshot,
+    PreviewStart, SessionLimits, Snapshot, TorrentSnapshot, TorrentState,
 };
 use serde::Serialize;
 
@@ -218,6 +218,62 @@ impl From<AddOutcome> for AddOutcomeDto {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PreviewStartDto {
+    /// A new transient handle; metadata and files arrive without payload.
+    Started { preview_id: String },
+    /// The same torrent is already being previewed.
+    Reuse { preview_id: String },
+    /// The torrent is already a durable task; the dialog should select it.
+    AlreadyAdded { task_id: String },
+}
+
+impl From<PreviewStart> for PreviewStartDto {
+    fn from(start: PreviewStart) -> PreviewStartDto {
+        match start {
+            PreviewStart::Started(preview_id) => PreviewStartDto::Started {
+                preview_id: preview_id.to_string(),
+            },
+            PreviewStart::Reuse(preview_id) => PreviewStartDto::Reuse {
+                preview_id: preview_id.to_string(),
+            },
+            PreviewStart::AlreadyAdded(task_id) => PreviewStartDto::AlreadyAdded {
+                task_id: task_id.to_string(),
+            },
+        }
+    }
+}
+
+/// A preview in the shape the dialog reads. It never claims to be a task.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewDto {
+    pub preview_id: String,
+    pub state: StateDto,
+    pub save_path: String,
+    pub files: Vec<FileDto>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+}
+
+impl From<PreviewSnapshot> for PreviewDto {
+    fn from(preview: PreviewSnapshot) -> PreviewDto {
+        PreviewDto {
+            preview_id: preview.preview_id.to_string(),
+            state: StateDto::from(preview.state),
+            save_path: preview.save_path,
+            files: preview.files.into_iter().map(FileDto::from).collect(),
+            downloaded_bytes: preview.downloaded_bytes,
+            total_bytes: preview.total_bytes,
+        }
+    }
+}
+
 /// The versioned wrapper every engine event arrives in.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -360,5 +416,52 @@ mod tests {
         let json = serde_json::to_value(&event).expect("event json");
         assert_eq!(json["kind"]["type"], "taskError");
         assert_eq!(json["kind"]["message"], "boom");
+    }
+
+    #[test]
+    fn preview_shapes_keep_their_status_and_camel_case() {
+        let task_id = TaskId::generate().expect("task id");
+        let started = serde_json::to_value(PreviewStartDto::from(PreviewStart::Started(
+            task_id.clone(),
+        )))
+        .expect("started json");
+        assert_eq!(started["status"], "started");
+        assert_eq!(started["previewId"], task_id.to_string());
+        assert!(
+            started.get("preview_id").is_none(),
+            "fields must be camelCase: {started}"
+        );
+
+        let reuse =
+            serde_json::to_value(PreviewStartDto::from(PreviewStart::Reuse(task_id.clone())))
+                .expect("reuse json");
+        assert_eq!(reuse["status"], "reuse");
+
+        let known = serde_json::to_value(PreviewStartDto::from(PreviewStart::AlreadyAdded(
+            task_id.clone(),
+        )))
+        .expect("already-added json");
+        assert_eq!(known["status"], "alreadyAdded");
+        assert_eq!(known["taskId"], task_id.to_string());
+
+        let preview = PreviewDto::from(PreviewSnapshot {
+            preview_id: task_id.clone(),
+            state: TorrentState::AwaitingSelection,
+            save_path: "C:\\downloads".to_owned(),
+            files: vec![FileEntry {
+                index: 0,
+                path: "a.bin".to_owned(),
+                size: 10,
+                selected: false,
+            }],
+            downloaded_bytes: 0,
+            total_bytes: 10,
+        });
+        let json = serde_json::to_value(preview).expect("preview json");
+        assert_eq!(json["previewId"], task_id.to_string());
+        assert_eq!(json["state"]["type"], "awaitingSelection");
+        assert_eq!(json["files"][0]["path"], "a.bin");
+        assert_eq!(json["downloadedBytes"], 0);
+        assert_eq!(json["totalBytes"], 10);
     }
 }
