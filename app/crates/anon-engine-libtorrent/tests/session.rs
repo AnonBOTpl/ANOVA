@@ -721,10 +721,7 @@ async fn a_running_task_accepts_a_new_selection_in_both_directions() {
             assert!(!files[1].selected, "the second file must stay out");
             break files.into_iter().map(|file| file.size).collect();
         }
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "no metadata"
-        );
+        assert!(started.elapsed() < Duration::from_secs(30), "no metadata");
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
     let first = sizes[0];
