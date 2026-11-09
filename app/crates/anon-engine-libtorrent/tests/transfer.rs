@@ -117,13 +117,22 @@ async fn selecting_a_file_downloads_exactly_the_seeded_bytes() {
         );
         sleep(POLL).await;
     }
-    let waiting = engine.snapshot().await.expect("snapshot");
+    // Metadata and the resume-data check do not settle in one tick: the state
+    // can briefly be CheckingResumeData after the file list is known.
+    let settle_started = Instant::now();
+    let waiting = loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        if snapshot.tasks[0].state == TorrentState::AwaitingSelection {
+            break snapshot;
+        }
+        assert!(
+            settle_started.elapsed() < DEADLINE,
+            "the task never settled to AwaitingSelection (state {:?})",
+            snapshot.tasks[0].state
+        );
+        sleep(POLL).await;
+    };
     let task = &waiting.tasks[0];
-    assert_eq!(
-        task.state,
-        TorrentState::AwaitingSelection,
-        "the metadata is known but no file was picked yet"
-    );
     assert_eq!(
         task.wanted_bytes, 0,
         "nothing may be wanted before a choice"
@@ -138,15 +147,26 @@ async fn selecting_a_file_downloads_exactly_the_seeded_bytes() {
         .set_selection(&outcome.task_id, FileSelection { selected: vec![0] })
         .await
         .expect("selection");
-    let after = engine.snapshot().await.expect("snapshot");
+    // libtorrent recomputes `total_wanted` on its next tick, so the selection
+    // is not visible in the snapshot the instant the command returns.
+    let selection_started = Instant::now();
+    let after = loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_bytes == 4_194_304 && task.state != TorrentState::AwaitingSelection {
+            break snapshot;
+        }
+        assert!(
+            selection_started.elapsed() < DEADLINE,
+            "the selection never became visible (wanted={} state={:?})",
+            task.wanted_bytes,
+            task.state
+        );
+        sleep(POLL).await;
+    };
     assert_eq!(
         after.tasks[0].wanted_bytes, 4_194_304,
         "the tick must want exactly the selected file"
-    );
-    assert_ne!(
-        after.tasks[0].state,
-        TorrentState::AwaitingSelection,
-        "a tick must leave the selection state"
     );
 
     let started = Instant::now();
