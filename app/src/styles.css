@@ -853,6 +853,60 @@ body.column-resize {
   color: var(--bad);
 }
 
+/* ---------- add dialog: metadata preview and file tree ---------- */
+
+.dialog.add {
+  width: 720px;
+}
+
+.preview-status {
+  margin: 0 0 2px;
+  color: var(--dim);
+}
+
+.file-tree {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.tree-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 90px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 0;
+  border-bottom: 1px solid var(--line2);
+  font-size: 11px;
+}
+
+.tree-row:last-child {
+  border-bottom: 0;
+}
+
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-count {
+  color: var(--dim);
+}
+
+.tree-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dialog label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* ---------- toolbar: one add menu, one pause/resume toggle ---------- */
 
 .tools button svg {

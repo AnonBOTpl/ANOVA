@@ -155,27 +155,19 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
   }
 }
 
-async function addTask(payload: {
-  mode: "magnet" | "torrent";
-  value: string;
-  bytes?: number[];
-  name?: string;
-}): Promise<void> {
-  await run("add", async () => {
-    const args =
-      payload.mode === "magnet"
-        ? { magnet: payload.value }
-        : payload.bytes
-          ? { torrentBytes: payload.bytes, torrentName: payload.name }
-          : { torrentPath: payload.value };
-    const outcome = await invoke<AddOutcomeDto>("add", args);
-    addMode.value = null;
-    pushLog(
-      `dodano ${outcome.taskId.slice(0, 12)}${outcome.isDuplicate ? " (duplikat)" : ""}`,
-    );
-    await refresh();
-    selectedTaskId.value = outcome.taskId;
-  });
+/** The dialog commits its own preview; the window only reports and selects. */
+function onAdded(outcome: AddOutcomeDto): void {
+  addMode.value = null;
+  pushLog(`dodano ${outcome.taskId.slice(0, 12)}${outcome.isDuplicate ? " (duplikat)" : ""}`);
+  selectedTaskId.value = outcome.taskId;
+  scheduleRefresh();
+}
+
+function onAlreadyAdded(taskId: string): void {
+  addMode.value = null;
+  pushLog(`już dodane ${taskId.slice(0, 12)}`);
+  selectedTaskId.value = taskId;
+  scheduleRefresh();
 }
 
 async function runTaskAction(action: "pause" | "resume"): Promise<void> {
@@ -524,7 +516,8 @@ onUnmounted(() => {
       :mode="addMode ?? 'magnet'"
       :download-dir="settings?.downloadDir ?? ''"
       @close="addMode = null"
-      @submit="addTask"
+      @added="onAdded"
+      @already-added="onAlreadyAdded"
     />
 
     <SettingsPanel

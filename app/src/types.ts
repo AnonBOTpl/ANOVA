@@ -80,6 +80,22 @@ export interface AddOutcomeDto {
   isDuplicate: boolean;
 }
 
+/** A transient handle from `start_preview`; it is never a task. */
+export type PreviewStartDto =
+  | { status: "started"; previewId: string }
+  | { status: "reuse"; previewId: string }
+  | { status: "alreadyAdded"; taskId: string };
+
+/** `preview_status` for the add dialog. */
+export interface PreviewDto {
+  previewId: string;
+  state: TorrentState;
+  savePath: string;
+  files: FileDto[];
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
 export interface DiagnosticsDto {
   warnings: string[];
 }

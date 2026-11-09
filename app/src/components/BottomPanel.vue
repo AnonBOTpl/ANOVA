@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { formatBytes, stateLabel } from "../format";
 import type { LogEntry, TaskDto } from "../types";
 
@@ -22,10 +22,18 @@ watch(
 );
 
 /**
+ * The add dialog chooses the files before the task exists (D2). Only a task
+ * that reached metadata without a committed choice may still be edited here;
+ * otherwise the list is read-only (D3).
+ */
+const editable = computed(() => props.task?.state.type === "awaitingSelection");
+
+/**
  * A tick is the decision: there is no "apply" step, so the engine is told at
  * once and the row switches from "Wybierz pliki" to downloading immediately.
  */
 function commit(next: number[]): void {
+  if (!editable.value) return;
   draft.value = next;
   emit("selection", next);
 }
@@ -89,6 +97,7 @@ function selectNone(): void {
               <input
                 type="checkbox"
                 :checked="draft.includes(file.index)"
+                :disabled="!editable"
                 :aria-label="file.path"
                 @change="toggle(file.index, ($event.target as HTMLInputElement).checked)"
               />
@@ -109,11 +118,14 @@ function selectNone(): void {
     </div>
 
     <div v-if="tab === 'files' && task && task.files.length > 0" class="panel-foot">
-      <button type="button" @click="selectAll">Zaznacz wszystko</button>
-      <button type="button" @click="selectNone">Odznacz wszystko</button>
+      <template v-if="editable">
+        <button type="button" @click="selectAll">Zaznacz wszystko</button>
+        <button type="button" @click="selectNone">Odznacz wszystko</button>
+      </template>
       <span class="spacer"></span>
       <span class="hint">
-        Zaznaczenie działa od razu · wybrane {{ draft.length }} z {{ task.files.length }}
+        {{ editable ? "Zaznaczenie działa od razu" : "Wybór ustalono przy dodawaniu" }} · wybrane
+        {{ draft.length }} z {{ task.files.length }}
       </span>
     </div>
   </section>

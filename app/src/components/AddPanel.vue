@@ -1,14 +1,23 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import {
+  buildFileTree,
+  defaultSelection,
+  folderSelectionState,
+  selectedBytes,
+  toggleIndices,
+  type TreeRow,
+} from "../file-tree";
+import { describeError, formatBytes, stateLabel } from "../format";
+import { invoke } from "../ipc";
+import type { AddOutcomeDto, PreviewDto, PreviewStartDto } from "../types";
 
 const props = defineProps<{ mode: "magnet" | "torrent"; downloadDir: string }>();
 
 const emit = defineEmits<{
   (event: "close"): void;
-  (
-    event: "submit",
-    payload: { mode: "magnet" | "torrent"; value: string; bytes?: number[]; name?: string },
-  ): void;
+  (event: "added", outcome: AddOutcomeDto): void;
+  (event: "alreadyAdded", taskId: string): void;
 }>();
 
 const value = ref("");
@@ -18,7 +27,53 @@ const pickedName = ref("");
 const pickedBytes = ref<number[] | null>(null);
 const pickError = ref("");
 
+const phase = ref<"input" | "preview">("input");
+const preview = ref<PreviewDto | null>(null);
+const selected = ref<number[]>([]);
+const paused = ref(false);
+const error = ref("");
+const busy = ref(false);
+
+let previewId: string | null = null;
+let pollTimer: number | undefined;
+/** True once the handle is committed or gone: unmount must not cancel it. */
+let settled = false;
+
+const files = computed(() => preview.value?.files ?? []);
+const tree = computed(() => buildFileTree(files.value));
+const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
+
 onMounted(() => input.value?.focus());
+onUnmounted(() => {
+  stopPolling();
+  void cancelPreview();
+});
+
+function stopPolling(): void {
+  if (pollTimer !== undefined) {
+    window.clearInterval(pollTimer);
+    pollTimer = undefined;
+  }
+}
+
+function cancelPreview(): Promise<void> {
+  stopPolling();
+  const id = previewId;
+  previewId = null;
+  if (!id || settled) return Promise.resolve();
+  settled = true;
+  // A preview that is already gone is not an error the user needs to see.
+  return invoke("cancel_preview", { previewId: id }).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+function close(): void {
+  if (busy.value) return;
+  void cancelPreview();
+  emit("close");
+}
 
 /** WebView2 opens the Windows file dialog for a file input; the bytes are all
  *  the engine needs, so no plugin and no absolute path are involved. */
@@ -46,34 +101,112 @@ function clearPick(): void {
   if (fileInput.value) fileInput.value.value = "";
 }
 
-function submit(): void {
+function sourceArgs(): Record<string, unknown> | null {
+  const savePath = props.downloadDir || undefined;
   if (props.mode === "torrent") {
-    if (!pickedBytes.value || !pickedName.value) return;
-    emit("submit", {
-      mode: "torrent",
-      value: "",
-      bytes: pickedBytes.value,
-      name: pickedName.value,
-    });
-    return;
+    if (!pickedBytes.value || !pickedName.value) return null;
+    return { torrentBytes: pickedBytes.value, torrentName: pickedName.value, savePath };
   }
   const trimmed = value.value.trim();
-  if (!trimmed) return;
-  emit("submit", { mode: "magnet", value: trimmed });
+  if (!trimmed) return null;
+  return { magnet: trimmed, savePath };
+}
+
+async function start(): Promise<void> {
+  const args = sourceArgs();
+  if (!args || busy.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const start = await invoke<PreviewStartDto>("start_preview", args);
+    if (start.status === "alreadyAdded") {
+      settled = true;
+      emit("alreadyAdded", start.taskId);
+      return;
+    }
+    previewId = start.previewId;
+    phase.value = "preview";
+    await poll();
+    if (previewId && files.value.length === 0) {
+      pollTimer = window.setInterval(() => void poll(), 400);
+    }
+  } catch (caught) {
+    error.value = describeError(caught);
+  } finally {
+    busy.value = false;
+  }
+}
+
+/** Reads the transient handle until metadata arrives; preview ids never reach
+ *  the task list, so there is no event to wait for. */
+async function poll(): Promise<void> {
+  const id = previewId;
+  if (!id) return;
+  try {
+    const status = await invoke<PreviewDto>("preview_status", { previewId: id });
+    if (previewId !== id) return;
+    preview.value = status;
+    if (status.files.length > 0) {
+      stopPolling();
+      // D2: every file is wanted until the user deselects something.
+      if (selected.value.length === 0) selected.value = defaultSelection(status.files);
+    }
+  } catch (caught) {
+    if (previewId !== id) return;
+    stopPolling();
+    error.value = describeError(caught);
+  }
+}
+
+async function add(): Promise<void> {
+  if (!previewId || selected.value.length === 0 || busy.value) return;
+  const id = previewId;
+  busy.value = true;
+  error.value = "";
+  try {
+    const outcome = await invoke<AddOutcomeDto>("commit_preview", {
+      previewId: id,
+      selected: selected.value,
+      paused: paused.value,
+    });
+    settled = true;
+    stopPolling();
+    emit("added", outcome);
+  } catch (caught) {
+    error.value = describeError(caught);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function toggleFolder(row: TreeRow): void {
+  const checked = folderSelectionState(row, selected.value) !== "all";
+  selected.value = toggleIndices(selected.value, row.indices, checked);
+}
+
+function toggleFile(index: number, checked: boolean): void {
+  selected.value = toggleIndices(selected.value, [index], checked);
+}
+
+function selectAll(): void {
+  selected.value = defaultSelection(files.value);
 }
 </script>
 
 <template>
-  <div class="overlay" @click.self="emit('close')">
+  <div class="overlay" @click.self="close">
     <div
-      class="dialog"
+      class="dialog add"
       role="dialog"
       aria-modal="true"
-      :aria-label="mode === 'magnet' ? 'Dodaj magnet' : 'Dodaj plik .torrent'"
-      @keydown.esc="emit('close')"
+      :aria-label="phase === 'preview' ? 'Wybierz pliki do pobrania' : mode === 'magnet' ? 'Dodaj magnet' : 'Dodaj plik .torrent'"
+      @keydown.esc="close"
     >
-      <h2>{{ mode === "magnet" ? "Dodaj magnet" : "Dodaj plik .torrent" }}</h2>
-      <form @submit.prevent="submit">
+      <h2>
+        {{ phase === "preview" ? "Wybierz pliki do pobrania" : mode === "magnet" ? "Dodaj magnet" : "Dodaj plik .torrent" }}
+      </h2>
+
+      <form v-if="phase === 'input'" @submit.prevent="start">
         <template v-if="mode === 'magnet'">
           <label for="add-value">Adres magnet</label>
           <input
@@ -102,13 +235,77 @@ function submit(): void {
         </template>
 
         <p class="hint">Katalog pobierania: {{ downloadDir || "—" }}</p>
+        <p v-if="error" class="pick-error">{{ error }}</p>
         <div class="dialog-actions">
-          <button type="button" @click="emit('close')">Anuluj</button>
-          <button type="submit" :disabled="mode === 'torrent' ? !pickedBytes : !value.trim()">
-            Dodaj
+          <button type="button" @click="close">Anuluj</button>
+          <button type="submit" :disabled="busy || !sourceArgs()">
+            {{ busy ? "Pobieranie metadanych…" : "Dalej" }}
           </button>
         </div>
       </form>
+
+      <div v-else class="form">
+        <p class="preview-status">
+          {{ files.length > 0 ? `Metadane gotowe · ${stateLabel(preview?.state)}` : "Pobieranie metadanych…" }}
+          <span v-if="files.length === 0" class="hint">({{ stateLabel(preview?.state) }})</span>
+        </p>
+
+        <template v-if="tree.length > 0">
+          <div class="file-tree" role="tree" aria-label="Pliki torrenta">
+            <div
+              v-for="row in tree"
+              :key="row.key"
+              class="tree-row"
+              role="treeitem"
+              :aria-level="row.depth + 1"
+              :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
+            >
+              <input
+                type="checkbox"
+                :checked="row.folder ? folderSelectionState(row, selected) === 'all' : selected.includes(row.indices[0])"
+                :indeterminate.prop="row.folder && folderSelectionState(row, selected) === 'partial'"
+                :aria-label="row.name"
+                @change="
+                  row.folder
+                    ? toggleFolder(row)
+                    : toggleFile(row.indices[0], ($event.target as HTMLInputElement).checked)
+                "
+              />
+              <span class="tree-name" :title="row.name">
+                {{ row.name }}<span v-if="row.folder" class="tree-count"> · {{ row.indices.length }}</span>
+              </span>
+              <span class="num">{{ formatBytes(row.size) }}</span>
+            </div>
+          </div>
+
+          <div class="tree-actions">
+            <button type="button" @click="selectAll">Zaznacz wszystko</button>
+            <button type="button" @click="selected = []">Odznacz wszystko</button>
+            <span class="spacer"></span>
+            <span class="hint">wybrane {{ selected.length }} z {{ files.length }} · {{ formatBytes(chosenBytes) }}</span>
+          </div>
+
+          <label class="check">
+            <input v-model="paused" type="checkbox" />
+            Dodaj wstrzymane
+          </label>
+          <p class="hint">Katalog pobierania: {{ preview?.savePath || downloadDir || "—" }}</p>
+          <p v-if="error" class="pick-error">{{ error }}</p>
+          <div class="dialog-actions">
+            <button type="button" :disabled="busy" @click="close">Anuluj</button>
+            <button type="button" :disabled="busy || selected.length === 0" @click="add">
+              {{ busy ? "Dodawanie…" : "Dodaj do pobrania" }}
+            </button>
+          </div>
+        </template>
+
+        <template v-else>
+          <p v-if="error" class="pick-error">{{ error }}</p>
+          <div class="dialog-actions">
+            <button type="button" @click="close">Anuluj</button>
+          </div>
+        </template>
+      </div>
     </div>
   </div>
 </template>
