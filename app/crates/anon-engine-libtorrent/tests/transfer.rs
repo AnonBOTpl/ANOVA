@@ -207,6 +207,60 @@ async fn selecting_a_file_downloads_exactly_the_seeded_bytes() {
     };
     assert!(!downloaded.is_empty(), "the selected file is on disk");
 
+    // The same engine call the checkbox uses after adding: the task is already
+    // running, and a new full selection must replace every file priority.
+    engine
+        .set_selection(&outcome.task_id, FileSelection { selected: vec![1] })
+        .await
+        .expect("selection of the other file");
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_bytes == 2_097_152
+            && task.files.len() == 2
+            && !task.files[0].selected
+            && task.files[1].selected
+        {
+            break;
+        }
+        assert!(
+            started.elapsed() < DEADLINE,
+            "the second selection was not reflected (wanted={} selected={:?})",
+            task.wanted_bytes,
+            task.files
+                .iter()
+                .map(|file| file.selected)
+                .collect::<Vec<_>>()
+        );
+        sleep(POLL).await;
+    }
+
+    // Switching back is the same operation in the other direction; it must
+    // also restore the first file without stale priorities.
+    engine
+        .set_selection(&outcome.task_id, FileSelection { selected: vec![0] })
+        .await
+        .expect("selection of the first file again");
+    let started = Instant::now();
+    loop {
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let task = &snapshot.tasks[0];
+        if task.wanted_bytes == 4_194_304 && task.files[0].selected && !task.files[1].selected {
+            break;
+        }
+        assert!(
+            started.elapsed() < DEADLINE,
+            "the restored selection was not reflected (wanted={} selected={:?})",
+            task.wanted_bytes,
+            task.files
+                .iter()
+                .map(|file| file.selected)
+                .collect::<Vec<_>>()
+        );
+        sleep(POLL).await;
+    }
+
     engine.shutdown().await.expect("shutdown");
     seeder.shutdown().await.expect("seed shutdown");
     let _ = fs::remove_dir_all(&run);

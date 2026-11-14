@@ -5,6 +5,7 @@ import BottomPanel from "./components/BottomPanel.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TitleBar from "./components/TitleBar.vue";
+import TrackerEditor from "./components/TrackerEditor.vue";
 import { describeError, formatRate, formatSpeed, taskTitle } from "./format";
 import {
   countTasks,
@@ -15,6 +16,7 @@ import {
   type TaskFilter,
 } from "./task-filter";
 import { currentWindow, hasTauri, invoke, snapshot, subscribe, type ResizeDirection } from "./ipc";
+import { SelectionSync, withTaskSelection } from "./selection-sync";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
   AddOutcomeDto,
@@ -25,6 +27,7 @@ import type {
   SettingsDto,
   SnapshotDto,
   TaskDto,
+  TrackerDto,
 } from "./types";
 
 const available = hasTauri();
@@ -42,6 +45,8 @@ const busy = ref(false);
 const removeOpen = ref(false);
 const removeDeleteData = ref(false);
 const removeTarget = ref<TaskDto | null>(null);
+const trackerTask = ref<TaskDto | null>(null);
+const contextMenu = ref<{ taskId: string; x: number; y: number } | null>(null);
 
 const BOTTOM_HEIGHT_KEY = "anova.bottom-height";
 const MIN_BOTTOM_HEIGHT = 120;
@@ -84,12 +89,6 @@ const visibleTasks = computed(() => filterTasks(tasks.value, filter.value, query
 const totalDownRate = computed(() => totalRates(tasks.value).download);
 const totalUpRate = computed(() => totalRates(tasks.value).upload);
 
-const downloadDirLabel = computed(() => {
-  const path = settings.value?.downloadDir ?? "";
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path;
-});
-
 /** `cancel_add` only has something to abort while the metadata is missing. */
 const metadataMissing = computed(
   () => selectedTask.value !== null && selectedTask.value.files.length === 0,
@@ -119,8 +118,21 @@ function pushLog(text: string, bad = false): void {
   events.value = [{ id: logId, text, bad }, ...events.value].slice(0, 200);
 }
 
+const selectionSync = new SelectionSync({
+  send: (taskId, selected) => invoke("set_selection", { taskId, selected }),
+  refresh,
+  onError: (taskId, error) => {
+    pushLog(`set_selection ${taskId.slice(0, 12)}: ${describeError(error)}`, true);
+    refresh().catch((refreshError: unknown) =>
+      pushLog(`snapshot: ${describeError(refreshError)}`, true),
+    );
+  },
+});
+
 function applySnapshot(value: SnapshotDto): void {
-  tasks.value = value.tasks;
+  // A poll can answer with a snapshot taken before the last set_selection.
+  // Keep the user's newer choice visible until the engine catches up.
+  tasks.value = selectionSync.overlay(value.tasks);
   sequence.value = value.sequence;
   limits.value = value.limits;
 }
@@ -225,13 +237,13 @@ async function confirmRemove(): Promise<void> {
   });
 }
 
-async function applySelection(selected: number[]): Promise<void> {
+function applySelection(selected: number[]): void {
   const task = selectedTask.value;
   if (!task) return;
-  await run("set_selection", async () => {
-    await invoke("set_selection", { taskId: task.taskId, selected });
-    await refresh();
-  });
+  // The checkbox answers immediately; the queued command and the following
+  // snapshot only confirm what is already on screen.
+  tasks.value = withTaskSelection(tasks.value, task.taskId, selected);
+  selectionSync.request(task.taskId, selected);
 }
 
 async function applyTaskLimits(next: LimitsDto): Promise<void> {
@@ -362,10 +374,84 @@ function onEngineEvent(envelope: EventEnvelope): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape") return;
-  if (removeOpen.value) closeRemove();
+  if (contextMenu.value) closeContextMenu();
+  else if (removeOpen.value) closeRemove();
   else if (addMode.value) addMode.value = null;
   else if (addMenuOpen.value) addMenuOpen.value = false;
   else if (settingsOpen.value) settingsOpen.value = false;
+}
+
+function openTaskMenu(taskId: string, x: number, y: number): void {
+  selectedTaskId.value = taskId;
+  contextMenu.value = {
+    taskId,
+    x: Math.max(4, Math.min(x, window.innerWidth - 210)),
+    y: Math.max(4, Math.min(y, window.innerHeight - 210)),
+  };
+}
+
+function closeContextMenu(): void {
+  contextMenu.value = null;
+}
+
+function openTrackerEditor(task: TaskDto | null): void {
+  if (!task) return;
+  contextMenu.value = null;
+  trackerTask.value = task;
+}
+
+function editTrackersFromMenu(): void {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  const task = tasks.value.find((entry) => entry.taskId === menu.taskId) ?? null;
+  openTrackerEditor(task);
+}
+
+function toggleFromMenu(): void {
+  closeContextMenu();
+  toggleTask();
+}
+
+function removeFromMenu(): void {
+  closeContextMenu();
+  requestRemove();
+}
+
+async function openFolderFromMenu(): Promise<void> {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  closeContextMenu();
+  await run("open_task_folder", async () => {
+    await invoke("open_task_folder", { taskId: menu.taskId });
+  });
+}
+
+async function copyNameFromMenu(): Promise<void> {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  const task = tasks.value.find((entry) => entry.taskId === menu.taskId) ?? null;
+  closeContextMenu();
+  if (!task) return;
+  if (!navigator.clipboard) {
+    pushLog("schowek: niedostępny", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(taskTitle(task));
+    pushLog(`skopiowano nazwę: ${taskTitle(task)}`);
+  } catch (error) {
+    pushLog(`schowek: ${describeError(error)}`, true);
+  }
+}
+
+async function saveTaskTrackers(trackers: TrackerDto[]): Promise<void> {
+  const task = trackerTask.value;
+  if (!task) return;
+  await run("set_trackers", async () => {
+    await invoke("set_trackers", { taskId: task.taskId, trackers });
+    trackerTask.value = null;
+    await refresh();
+  });
 }
 
 watch(visibleTasks, (value) => {
@@ -376,6 +462,7 @@ watch(visibleTasks, (value) => {
 onMounted(async () => {
   theme.value = cachedTheme();
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("pointerdown", closeContextMenu);
   if (!available) return;
   pollTimer = window.setInterval(pollProgress, 1000);
   await run("start", async () => {
@@ -391,6 +478,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("pointerdown", closeContextMenu);
   if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
   if (pollTimer !== undefined) window.clearInterval(pollTimer);
   for (const dispose of disposers) dispose();
@@ -480,9 +568,9 @@ onUnmounted(() => {
           aria-label="Ustawienia"
           @click="settingsOpen = true"
         >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="2.4" />
-            <path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4" />
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
         </button>
       </div>
@@ -535,16 +623,6 @@ onUnmounted(() => {
           Zastosuj
         </button>
       </div>
-      <button
-        type="button"
-        class="dir"
-        :disabled="!settings"
-        :title="settings?.downloadDir ?? ''"
-        @click="settingsOpen = true"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h5l1.5 2H14v7H2z" /></svg>
-        {{ downloadDirLabel || "Katalog" }}
-      </button>
     </section>
 
     <p v-if="!available" class="notice">
@@ -556,6 +634,7 @@ onUnmounted(() => {
       :total="tasks.length"
       :selected="selectedTaskId"
       @select="selectedTaskId = $event"
+      @menu="openTaskMenu"
     />
 
     <div
@@ -574,6 +653,7 @@ onUnmounted(() => {
       :style="{ flexBasis: `${bottomHeight}px`, height: `${bottomHeight}px` }"
       @selection="applySelection"
       @limits="applyTaskLimits"
+      @edit-trackers="openTrackerEditor(selectedTask)"
     />
 
     <footer class="statusbar">
@@ -612,6 +692,51 @@ onUnmounted(() => {
       @theme="chooseTheme"
       @limits="applyLimits"
       @download-dir="saveDownloadDir"
+    />
+
+    <div
+      v-if="contextMenu"
+      class="context-menu"
+      role="menu"
+      aria-label="Akcje zadania"
+      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      @pointerdown.stop
+      @click.stop
+    >
+      <button
+        type="button"
+        role="menuitem"
+        :disabled="!toggleEnabled"
+        @click="toggleFromMenu"
+      >
+        {{ canResume ? "Wznów" : "Wstrzymaj" }}
+      </button>
+      <div class="menu-sep" role="separator"></div>
+      <button
+        type="button"
+        role="menuitem"
+        :disabled="!selectedTask?.savePath"
+        @click="openFolderFromMenu"
+      >
+        Otwórz folder docelowy
+      </button>
+      <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">
+        Kopiuj nazwę
+      </button>
+      <div class="menu-sep" role="separator"></div>
+      <button type="button" role="menuitem" @click="editTrackersFromMenu">
+        Edytuj trackery…
+      </button>
+      <button type="button" role="menuitem" class="danger" @click="removeFromMenu">
+        Usuń…
+      </button>
+    </div>
+
+    <TrackerEditor
+      v-if="trackerTask"
+      :trackers="trackerTask.trackers"
+      @close="trackerTask = null"
+      @save="saveTaskTrackers"
     />
 
     <div v-if="removeTarget" class="overlay" @click.self="closeRemove">

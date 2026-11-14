@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 const props = withDefaults(
   defineProps<{
@@ -55,6 +55,19 @@ function keepInViewport(): void {
     window.innerHeight - size.value.height - MARGIN,
   );
 }
+
+watch(
+  () => [props.width, props.height] as const,
+  ([width, height]) => {
+    // A dialog that changes step (add input -> file preview) should not keep
+    // the old step's empty height. Manual resizing does not touch these props.
+    size.value = {
+      width: Math.max(280, Math.min(width, window.innerWidth - MARGIN * 2)),
+      height: Math.max(220, Math.min(height, window.innerHeight - MARGIN * 2)),
+    };
+    keepInViewport();
+  },
+);
 
 onMounted(() => window.addEventListener("resize", keepInViewport));
 onUnmounted(() => {

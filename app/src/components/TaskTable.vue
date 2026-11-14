@@ -15,7 +15,10 @@ import type { TaskDto } from "../types";
 
 const props = defineProps<{ tasks: TaskDto[]; total: number; selected: string | null }>();
 
-defineEmits<{ (event: "select", taskId: string): void }>();
+const emit = defineEmits<{
+  (event: "select", taskId: string): void;
+  (event: "menu", taskId: string, x: number, y: number): void;
+}>();
 
 /** Widths the user can drag. The name column keeps the remaining space. */
 /** Defaults are wide enough for the longest honest label ("Pobieranie metadanych"). */
@@ -216,17 +219,23 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
         @click="$emit('select', task.taskId)"
         @keydown.enter="$emit('select', task.taskId)"
         @keydown.space.prevent="$emit('select', task.taskId)"
+        @contextmenu.prevent="emit('menu', task.taskId, $event.clientX, $event.clientY)"
       >
         <div class="cell">
           <span :class="['dot', stateTone(task.state)]" aria-hidden="true"></span>
         </div>
-        <div class="cell name" :title="taskTitle(task)">{{ taskTitle(task) }}</div>
+        <div class="cell name" :title="taskTitle(task)">
+          <span class="task-name">{{ taskTitle(task) }}</span>
+          <span class="task-sub" :title="task.savePath">{{ task.savePath }}</span>
+        </div>
         <div class="cell num">{{ task.totalBytes ? formatBytes(task.totalBytes) : "—" }}</div>
         <div class="cell progress">
           <span class="track" aria-hidden="true"><i :style="{ width: progressWidth(task) }"></i></span>
           <b>{{ progressLabel(task) }}</b>
         </div>
-        <div :class="['cell', 'state', stateTone(task.state)]">{{ stateLabel(task.state) }}</div>
+        <div class="cell state">
+          <span :class="['badge', stateTone(task.state)]"><i></i>{{ stateLabel(task.state) }}</span>
+        </div>
         <div class="cell num">{{ etaLabel(task) }}</div>
         <div class="cell num">{{ formatBytes(task.downloadedBytes) }}</div>
         <div class="cell num">{{ formatBytes(task.uploadedBytes) }}</div>

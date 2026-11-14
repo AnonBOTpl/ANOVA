@@ -37,7 +37,7 @@ function saveDownloadDir(): void {
   <DialogFrame
     title="Ustawienia"
     :width="660"
-    :height="560"
+    :height="500"
     :min-width="420"
     :min-height="320"
     @close="emit('close')"

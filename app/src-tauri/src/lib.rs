@@ -316,6 +316,54 @@ async fn snapshot_of(state: &AppState) -> Result<SnapshotDto, IpcError> {
     Ok(dto)
 }
 
+/// Opens the folder of a task known to the engine. The command takes a task id
+/// rather than a path, so the window cannot use it to open arbitrary locations.
+async fn open_task_folder_of(state: &AppState, task_id: &str) -> Result<(), IpcError> {
+    let task_id = parse_task_id(task_id)?;
+    let snapshot = state.engine.snapshot().await.map_err(IpcError::from)?;
+    let task = snapshot
+        .tasks
+        .iter()
+        .find(|task| &task.task_id == &task_id)
+        .ok_or_else(|| IpcError::new("not_found", "the task is not in the snapshot"))?;
+    let path = PathBuf::from(&task.save_path);
+    if !path.is_dir() {
+        return Err(IpcError::new(
+            "storage",
+            format!("the download folder {} is not available", path.display()),
+        ));
+    }
+    open_folder(&path)
+}
+
+fn open_folder(path: &Path) -> Result<(), IpcError> {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(path);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        command
+    };
+    command.spawn().map_err(|error| {
+        IpcError::new(
+            "internal",
+            format!("could not open {}: {error}", path.display()),
+        )
+    })?;
+    Ok(())
+}
+
 /// Adds the session that is ending to the saved totals. Called once, from the
 /// exit path, so the next start continues where this one stopped.
 fn fold_session_totals(state: &AppState, snapshot: &Snapshot) {
@@ -687,6 +735,14 @@ async fn set_trackers(
 }
 
 #[tauri::command]
+async fn open_task_folder(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+) -> Result<(), IpcError> {
+    open_task_folder_of(state.inner(), &task_id).await
+}
+
+#[tauri::command]
 async fn cancel_add(state: tauri::State<'_, AppState>, task_id: String) -> Result<(), IpcError> {
     let task_id = parse_task_id(&task_id)?;
     state
@@ -1013,6 +1069,7 @@ pub fn run() {
             cancel_preview,
             commit_preview,
             set_trackers,
+            open_task_folder,
             cancel_add,
             pause,
             resume,

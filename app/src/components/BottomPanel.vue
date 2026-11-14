@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { formatBytes, stateLabel } from "../format";
+import FileSelectionTree from "./FileSelectionTree.vue";
+import { etaLabel, formatBytes, formatSpeed, progressLabel, stateLabel, taskTitle } from "../format";
 import type { LimitsDto, LogEntry, TaskDto } from "../types";
 
 const props = defineProps<{
@@ -11,9 +12,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: "selection", selected: number[]): void;
   (event: "limits", limits: LimitsDto): void;
+  (event: "edit-trackers"): void;
 }>();
 
-const tab = ref<"files" | "events">("files");
+const tab = ref<"files" | "summary" | "trackers" | "activity">("files");
 const draft = ref<number[]>([]);
 const limitDown = ref("0");
 const limitUp = ref("0");
@@ -26,8 +28,6 @@ watch(
   { immediate: true, deep: true },
 );
 
-// The inputs follow the selected task, so switching rows never shows the
-// previous task's caps as if they belonged to the new one.
 watch(
   () => props.task?.limits,
   (limits) => {
@@ -37,38 +37,12 @@ watch(
   { immediate: true, deep: true },
 );
 
-/**
- * The add dialog chooses the files before the task exists (D2), but the user
- * may change their mind later: a tick here calls `set_selection` on the
- * running task, so newly selected files start and deselected ones stop (the
- * user's decision of 9.11.2026 supersedes the D3 read-only rule).
- */
 const editable = computed(() => (props.task?.files.length ?? 0) > 0);
 
-/**
- * A tick is the decision: there is no "apply" step, so the engine is told at
- * once and the row switches from "Wybierz pliki" to downloading immediately.
- */
 function commit(next: number[]): void {
   if (!editable.value) return;
   draft.value = next;
   emit("selection", next);
-}
-
-function toggle(index: number, checked: boolean): void {
-  commit(
-    checked
-      ? [...draft.value, index].sort((left, right) => left - right)
-      : draft.value.filter((value) => value !== index),
-  );
-}
-
-function selectAll(): void {
-  commit((props.task?.files ?? []).map((file) => file.index));
-}
-
-function selectNone(): void {
-  commit([]);
 }
 
 function applyLimits(): void {
@@ -81,22 +55,34 @@ function applyLimits(): void {
 
 <template>
   <section class="bottom">
+    <div v-if="task" class="detail-head">
+      <b>{{ taskTitle(task) }}</b>
+      <span>{{ stateLabel(task.state) }} · {{ formatBytes(task.totalBytes) }}</span>
+    </div>
+
     <div class="tabs" role="tablist">
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="tab === 'files'"
-        @click="tab = 'files'"
-      >
+      <button type="button" role="tab" :aria-selected="tab === 'files'" @click="tab = 'files'">
         Pliki
+      </button>
+      <button type="button" role="tab" :aria-selected="tab === 'summary'" @click="tab = 'summary'">
+        Podsumowanie
       </button>
       <button
         type="button"
         role="tab"
-        :aria-selected="tab === 'events'"
-        @click="tab = 'events'"
+        :aria-selected="tab === 'trackers'"
+        @click="tab = 'trackers'"
       >
-        Zdarzenia <span class="count">{{ events.length }}</span>
+        Trackery
+        <span class="count">{{ task?.trackers.length ?? 0 }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="tab === 'activity'"
+        @click="tab = 'activity'"
+      >
+        Aktywność <span class="count">{{ events.length }}</span>
       </button>
     </div>
 
@@ -106,32 +92,63 @@ function applyLimits(): void {
         Metadane jeszcze nie dotarły ({{ stateLabel(task.state) }}). Lista plików pojawi się po ich
         odebraniu; do tego czasu nic nie jest pobierane.
       </p>
-      <table v-else class="files">
-        <thead>
-          <tr>
-            <th></th>
-            <th>Ścieżka</th>
-            <th>Rozmiar</th>
-            <th>Priorytet</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="file in task.files" :key="file.index">
-            <td>
-              <input
-                type="checkbox"
-                :checked="draft.includes(file.index)"
-                :disabled="!editable"
-                :aria-label="file.path"
-                @change="toggle(file.index, ($event.target as HTMLInputElement).checked)"
-              />
-            </td>
-            <td class="path" :title="file.path">{{ file.path }}</td>
-            <td class="num">{{ formatBytes(file.size) }}</td>
-            <td>{{ draft.includes(file.index) ? "normalny" : "pominięty" }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <FileSelectionTree
+        v-else
+        :key="task.taskId"
+        class="files-tree"
+        :files="task.files"
+        :selected="draft"
+        default-collapsed
+        @update:selected="commit"
+      />
+    </div>
+
+    <div v-else-if="tab === 'summary'" class="panel-scroll">
+      <p v-if="!task" class="empty">Wybierz zadanie w tabeli.</p>
+      <div v-else class="summary-grid">
+        <div class="summary-item"><span>Stan</span><b>{{ stateLabel(task.state) }}</b></div>
+        <div class="summary-item"><span>Postęp</span><b>{{ progressLabel(task) }}</b></div>
+        <div class="summary-item"><span>Rozmiar</span><b>{{ formatBytes(task.totalBytes) }}</b></div>
+        <div class="summary-item">
+          <span>Pozostało</span><b>{{ etaLabel(task) }}</b>
+        </div>
+        <div class="summary-item">
+          <span>Pobrano</span><b>{{ formatBytes(task.downloadedBytes) }}</b>
+        </div>
+        <div class="summary-item">
+          <span>Wysłano</span><b>{{ formatBytes(task.uploadedBytes) }}</b>
+        </div>
+        <div class="summary-item">
+          <span>Prędkości</span
+          ><b>↓ {{ formatSpeed(task.downloadRate) }} · ↑ {{ formatSpeed(task.uploadRate) }}</b>
+        </div>
+        <div class="summary-item">
+          <span>Seedy / peery</span><b>{{ task.seeds }} / {{ task.peers }}</b>
+        </div>
+        <div class="summary-item wide">
+          <span>Katalog</span><b :title="task.savePath">{{ task.savePath }}</b>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="tab === 'trackers'" class="panel-scroll">
+      <p v-if="!task" class="empty">Wybierz zadanie w tabeli.</p>
+      <div v-else class="tracker-pane">
+        <div class="tracker-head">
+          <span class="hint">{{ task.trackers.length }} trackerów dla tego zadania</span>
+          <button type="button" @click="emit('edit-trackers')">Edytuj trackery…</button>
+        </div>
+        <p v-if="task.trackers.length === 0" class="empty">
+          Brak trackerów. To zadanie korzysta tylko z DHT, PEX lub peerów przekazanych przez
+          magnet.
+        </p>
+        <ul v-else class="tracker-detail-list">
+          <li v-for="tracker in task.trackers" :key="tracker.url">
+            <span class="tracker-url" :title="tracker.url">{{ tracker.url }}</span>
+            <span class="hint">tier {{ tracker.tier }}</span>
+          </li>
+        </ul>
+      </div>
     </div>
 
     <div v-else class="panel-scroll log">
@@ -167,17 +184,6 @@ function applyLimits(): void {
       </label>
       <button type="button" @click="applyLimits">Zastosuj</button>
       <span class="hint">0 = tylko limit sesji</span>
-    </div>
-
-    <div v-if="tab === 'files' && task && task.files.length > 0" class="panel-foot">
-      <template v-if="editable">
-        <button type="button" @click="selectAll">Zaznacz wszystko</button>
-        <button type="button" @click="selectNone">Odznacz wszystko</button>
-      </template>
-      <span class="spacer"></span>
-      <span class="hint">
-        Zaznaczenie działa od razu · wybrane {{ draft.length }} z {{ task.files.length }}
-      </span>
     </div>
   </section>
 </template>

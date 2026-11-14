@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
+import TrackerEditor from "./TrackerEditor.vue";
 import {
   buildFileTree,
   defaultSelection,
@@ -50,8 +51,8 @@ const advanced = ref<AdvancedOptionsDto>({
   disableDht: false,
 });
 const trackers = ref<TrackerDto[]>([]);
-const trackerDraft = ref("");
 const trackersReady = ref(false);
+const trackerEditorOpen = ref(false);
 const error = ref("");
 const busy = ref(false);
 
@@ -131,7 +132,6 @@ function resetPreviewState(): void {
   treeSort.value = { key: "name", direction: "asc" };
   advanced.value = { superSeeding: false, disablePex: false, disableDht: false };
   trackers.value = [];
-  trackerDraft.value = "";
   trackersReady.value = false;
   marquee.value = null;
   treeDrag = null;
@@ -275,15 +275,9 @@ async function add(): Promise<void> {
   }
 }
 
-function addTracker(): void {
-  const url = trackerDraft.value.trim();
-  if (!url || trackers.value.some((tracker) => tracker.url === url)) return;
-  trackers.value = [...trackers.value, { url, tier: 0 }];
-  trackerDraft.value = "";
-}
-
-function removeTracker(index: number): void {
-  trackers.value = trackers.value.filter((_, current) => current !== index);
+function saveTrackers(next: TrackerDto[]): void {
+  trackers.value = next;
+  trackerEditorOpen.value = false;
 }
 
 function isCollapsed(row: TreeRow): boolean {
@@ -420,9 +414,9 @@ function selectAll(): void {
   <DialogFrame
     :title="dialogTitle"
     :width="720"
-    :height="620"
+    :height="phase === 'input' ? 320 : 620"
     :min-width="520"
-    :min-height="380"
+    :min-height="280"
     @close="close"
   >
     <form v-if="phase === 'input'" @submit.prevent="start">
@@ -574,23 +568,20 @@ function selectAll(): void {
             Brak trackerów w źródle. Możesz dodać własny announce URL.
           </p>
           <ul v-else class="tracker-list">
-            <li v-for="(tracker, index) in trackers" :key="tracker.url">
+            <li v-for="tracker in trackers" :key="tracker.url">
               <span class="tracker-url" :title="tracker.url">{{ tracker.url }}</span>
               <span v-if="tracker.tier > 0" class="hint">tier {{ tracker.tier }}</span>
-              <button type="button" :disabled="busy" @click="removeTracker(index)">Usuń</button>
             </li>
           </ul>
-          <div class="tracker-add">
-            <input
-              v-model="trackerDraft"
-              placeholder="udp://tracker.example:6969/announce"
-              autocomplete="off"
-              aria-label="Nowy tracker"
-              @keydown.enter.prevent="addTracker"
-            />
-            <button type="button" :disabled="busy" @click="addTracker">Dodaj tracker</button>
-          </div>
-          <p class="hint">Lista jest pełna: usunięcie wpisu usuwa tracker z zadania.</p>
+          <button
+            type="button"
+            class="small-button"
+            :disabled="busy"
+            @click="trackerEditorOpen = true"
+          >
+            Edytuj trackery…
+          </button>
+          <p class="hint">Otwiera osobną listę; można wkleić całą zawartość naraz.</p>
         </fieldset>
 
         <label class="check">
@@ -614,5 +605,12 @@ function selectAll(): void {
         </div>
       </template>
     </div>
+
+    <TrackerEditor
+      v-if="trackerEditorOpen"
+      :trackers="trackers"
+      @close="trackerEditorOpen = false"
+      @save="saveTrackers"
+    />
   </DialogFrame>
 </template>
