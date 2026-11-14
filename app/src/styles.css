@@ -747,6 +747,37 @@ body.column-resize {
   margin-top: 4px;
 }
 
+.dialog.confirm {
+  width: 420px;
+}
+
+.dialog.confirm .form {
+  gap: 10px;
+}
+
+.confirm-text {
+  margin: 0;
+}
+
+.confirm-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.dialog.confirm .hint {
+  margin: 0;
+}
+
+button.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--bad);
+  color: var(--bg);
+}
+
 .section {
   display: grid;
   gap: 6px;

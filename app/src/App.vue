@@ -5,7 +5,7 @@ import BottomPanel from "./components/BottomPanel.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TitleBar from "./components/TitleBar.vue";
-import { describeError, formatRate, formatSpeed } from "./format";
+import { describeError, formatRate, formatSpeed, taskTitle } from "./format";
 import {
   countTasks,
   filterTasks,
@@ -39,6 +39,9 @@ const addMode = ref<"magnet" | "torrent" | null>(null);
 const settingsOpen = ref(false);
 const events = ref<LogEntry[]>([]);
 const busy = ref(false);
+const removeOpen = ref(false);
+const removeDeleteData = ref(false);
+const removeTarget = ref<TaskDto | null>(null);
 
 const BOTTOM_HEIGHT_KEY = "anova.bottom-height";
 const MIN_BOTTOM_HEIGHT = 120;
@@ -198,10 +201,24 @@ async function cancelSelected(): Promise<void> {
   });
 }
 
-async function removeSelected(deleteData: boolean): Promise<void> {
+function requestRemove(): void {
   const task = selectedTask.value;
   if (!task) return;
-  if (deleteData && !window.confirm("Usunąć zadanie razem z pobranymi danymi?")) return;
+  removeTarget.value = task;
+  removeDeleteData.value = false;
+  removeOpen.value = true;
+}
+
+function closeRemove(): void {
+  removeOpen.value = false;
+  removeTarget.value = null;
+}
+
+async function confirmRemove(): Promise<void> {
+  const task = removeTarget.value;
+  if (!task) return;
+  const deleteData = removeDeleteData.value;
+  closeRemove();
   await run("remove", async () => {
     await invoke("remove", { taskId: task.taskId, deleteData });
     await refresh();
@@ -332,7 +349,8 @@ function onEngineEvent(envelope: EventEnvelope): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape") return;
-  if (addMode.value) addMode.value = null;
+  if (removeOpen.value) closeRemove();
+  else if (addMode.value) addMode.value = null;
   else if (addMenuOpen.value) addMenuOpen.value = false;
   else if (settingsOpen.value) settingsOpen.value = false;
 }
@@ -429,20 +447,16 @@ onUnmounted(() => {
           Anuluj dodawanie
         </button>
         <span class="sep" aria-hidden="true"></span>
-        <button type="button" :disabled="!selectedTask || busy" @click="removeSelected(false)">
-          Usuń
-        </button>
         <button
           type="button"
-          class="icon"
           :disabled="!selectedTask || busy"
-          title="Usuń razem z danymi"
-          aria-label="Usuń razem z danymi"
-          @click="removeSelected(true)"
+          title="Usuń zaznaczone zadanie"
+          @click="requestRemove"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3 5h10M6 5V3h4v2M5 5l1 8h4l1-8" />
           </svg>
+          Usuń
         </button>
         <span class="spacer"></span>
         <button
@@ -585,5 +599,34 @@ onUnmounted(() => {
       @limits="applyLimits"
       @download-dir="saveDownloadDir"
     />
+
+    <div v-if="removeTarget" class="overlay" @click.self="closeRemove">
+      <div
+        class="dialog confirm"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="remove-title"
+      >
+        <h2 id="remove-title">Usuń zadanie</h2>
+        <div class="form">
+          <p class="confirm-text">
+            Usunąć <strong>{{ taskTitle(removeTarget) }}</strong> z listy?
+          </p>
+          <label class="check">
+            <input v-model="removeDeleteData" type="checkbox" :disabled="busy" />
+            Usuń również pobrane dane
+          </label>
+          <p class="hint">
+            Bez tej opcji pliki zostaną na dysku. Usunięcia zadania nie można cofnąć.
+          </p>
+          <div class="dialog-actions">
+            <button type="button" :disabled="busy" @click="closeRemove">Anuluj</button>
+            <button type="button" class="danger" :disabled="busy" @click="confirmRemove">
+              Usuń
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
