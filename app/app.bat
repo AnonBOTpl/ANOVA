@@ -11,7 +11,7 @@ if not defined ACTION goto :usage
 if /I "%ACTION%"=="help" goto :usage
 
 set "VALID="
-for %%M in (fetch web build release installer test headless fmt clippy all) do if /I "%ACTION%"=="%%M" set "VALID=1"
+for %%M in (fetch web build release installer test test-core test-engine test-shell test-web headless fmt clippy all) do if /I "%ACTION%"=="%%M" set "VALID=1"
 if not defined VALID (
     echo Unknown action: %ACTION%
     echo Run app.bat help for supported actions.
@@ -66,6 +66,10 @@ echo   build    cargo build --workspace --locked --offline
 echo   release  cargo build --release --workspace --locked --offline (optimised binary)
 echo   installer  tauri build --bundles nsis (needs @tauri-apps/cli in node_modules)
 echo   test     cargo test --workspace (engine, adapter and shell)
+echo   test-core   cargo test -p anon-engine-core
+echo   test-engine cargo test -p anon-engine-libtorrent (unit + integration)
+echo   test-shell  cargo test -p anova (uses dist; builds only if missing)
+echo   test-web    npm run build + npm run test:unit (no Rust)
 echo   headless headless integration test of anon-engine-libtorrent (stage 2, step 6)
 echo For a local debug build and launch, use dev.bat (see dev.bat --help).
 echo   fmt      cargo fmt --all -- --check

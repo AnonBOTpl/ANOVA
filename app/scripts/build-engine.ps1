@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('fetch', 'web', 'build', 'release', 'installer', 'test', 'headless', 'fmt', 'clippy', 'all')]
+    [ValidateSet('fetch', 'web', 'build', 'release', 'installer', 'test', 'test-core', 'test-engine', 'test-shell', 'test-web', 'headless', 'fmt', 'clippy', 'all')]
     [string]$Mode
 )
 $AppRoot = Split-Path -Parent $PSScriptRoot
@@ -64,6 +64,11 @@ Write-Output 'COMMAND: cargo --version'
 & $cargo --version
 if ($LASTEXITCODE -ne 0) { throw ('cargo --version failed, exit {0}' -f $LASTEXITCODE) }
 
+function Get-Npm {
+    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $npm) { $npm = Get-Command npm -CommandType Application -ErrorAction Stop | Select-Object -First 1 }
+    return $npm
+}
 function Invoke-Web {
     # `generate_context!` embeds `frontendDist` at compile time, so every cargo
     # mode that builds the shell needs app\dist to exist first.
@@ -71,12 +76,20 @@ function Invoke-Web {
     if (-not (Test-Path -LiteralPath $nodeModules -PathType Container)) {
         throw 'app\node_modules is missing; run "npm install" in app\ once (requires network).'
     }
-    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $npm) { $npm = Get-Command npm -CommandType Application -ErrorAction Stop | Select-Object -First 1 }
+    $npm = Get-Npm
     Write-Output 'COMMAND: npm run build (Vue frontend into app\dist)'
     & $npm.Source run build
     if ($LASTEXITCODE -ne 0) { throw ('npm run build failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'WEB_BUILD_RESULT: SUCCESS'
+}
+function Invoke-WebTest {
+    # The Node runner is deliberately separate from the Rust suites: a UI-only
+    # change can be checked with `test-web` without compiling the engine.
+    $npm = Get-Npm
+    Write-Output 'COMMAND: npm run test:unit'
+    & $npm.Source run test:unit
+    if ($LASTEXITCODE -ne 0) { throw ('npm run test:unit failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'WEB_TEST_RESULT: SUCCESS'
 }
 function Invoke-Fetch {
     Write-Output 'COMMAND: cargo fetch'
@@ -121,17 +134,38 @@ function Invoke-Installer {
     Write-Output 'INSTALLER_RESULT: SUCCESS'
 }
 function Invoke-Test {
-    # Frontend logic runs on Node's own test runner: no extra dependencies and
-    # no build step, so the tab/search/ETA rules are checked in every test run.
-    $npm = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $npm) { $npm = Get-Command npm -CommandType Application -ErrorAction Stop | Select-Object -First 1 }
-    Write-Output 'COMMAND: npm run test:unit'
-    & $npm.Source run test:unit
-    if ($LASTEXITCODE -ne 0) { throw ('npm run test:unit failed, exit {0}' -f $LASTEXITCODE) }
+    # Full gate: frontend logic plus every Rust target. The focused modes below
+    # keep the common cases short; this one stays the release-quality check.
+    Invoke-WebTest
     Write-Output 'COMMAND: cargo test --workspace --locked --offline'
     & $cargo test --workspace --locked --offline
     if ($LASTEXITCODE -ne 0) { throw ('cargo test failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'TEST_RESULT: SUCCESS'
+}
+function Invoke-CoreTest {
+    Write-Output 'COMMAND: cargo test -p anon-engine-core --locked --offline'
+    & $cargo test -p anon-engine-core --locked --offline
+    if ($LASTEXITCODE -ne 0) { throw ('anon-engine-core tests failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'CORE_TEST_RESULT: SUCCESS'
+}
+function Invoke-EngineTest {
+    Write-Output 'COMMAND: cargo test -p anon-engine-libtorrent --locked --offline'
+    & $cargo test -p anon-engine-libtorrent --locked --offline
+    if ($LASTEXITCODE -ne 0) { throw ('anon-engine-libtorrent tests failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'ENGINE_TEST_RESULT: SUCCESS'
+}
+function Invoke-ShellTest {
+    # The shell embeds dist at compile time. Reuse an existing build; only a
+    # missing dist needs the frontend build, so a normal shell test stays fast.
+    $dist = Join-Path $AppRoot 'dist\index.html'
+    if (-not (Test-Path -LiteralPath $dist -PathType Leaf)) {
+        Write-Output 'FRONTEND_DIST_MISSING: building the frontend once'
+        Invoke-Web
+    }
+    Write-Output 'COMMAND: cargo test -p anova --locked --offline'
+    & $cargo test -p anova --locked --offline
+    if ($LASTEXITCODE -ne 0) { throw ('anova tests failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'SHELL_TEST_RESULT: SUCCESS'
 }
 function Invoke-Fmt {
     Write-Output 'COMMAND: cargo fmt --all -- --check'
@@ -165,6 +199,10 @@ try {
         'release' { Invoke-Web; Invoke-Release }
         'installer' { Invoke-Installer }
         'test' { Invoke-Web; Invoke-Test }
+        'test-core' { Invoke-CoreTest }
+        'test-engine' { Invoke-EngineTest }
+        'test-shell' { Invoke-ShellTest }
+        'test-web' { Invoke-Web; Invoke-WebTest }
         'headless' { Invoke-Headless }
         'fmt' { Invoke-Fmt }
         'clippy' { Invoke-Web; Invoke-Clippy }
