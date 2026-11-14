@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('fetch', 'web', 'build', 'release', 'installer', 'test', 'test-core', 'test-engine', 'test-shell', 'test-web', 'headless', 'fmt', 'clippy', 'all')]
+    [ValidateSet('fetch', 'web', 'build', 'release', 'installer', 'test', 'test-core', 'test-engine', 'test-shell', 'test-web', 'test-public', 'headless', 'fmt', 'clippy', 'all')]
     [string]$Mode
 )
 $AppRoot = Split-Path -Parent $PSScriptRoot
@@ -154,6 +154,18 @@ function Invoke-EngineTest {
     if ($LASTEXITCODE -ne 0) { throw ('anon-engine-libtorrent tests failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'ENGINE_TEST_RESULT: SUCCESS'
 }
+function Invoke-PublicTest {
+    # Never part of the normal suite: this test is ignored and only reaches the
+    # public network when the caller names an official torrent explicitly.
+    if (-not $env:ANOVA_PUBLIC_TORRENT) {
+        throw 'ANOVA_PUBLIC_TORRENT is not set; pass an official .torrent path.'
+    }
+    Write-Output ('PUBLIC_TORRENT: {0}' -f $env:ANOVA_PUBLIC_TORRENT)
+    Write-Output 'COMMAND: cargo test -p anon-engine-libtorrent --test public_network --locked --offline -- --ignored --nocapture'
+    & $cargo test -p anon-engine-libtorrent --test public_network --locked --offline -- --ignored --nocapture
+    if ($LASTEXITCODE -ne 0) { throw ('public network test failed, exit {0}' -f $LASTEXITCODE) }
+    Write-Output 'PUBLIC_TEST_RESULT: SUCCESS'
+}
 function Invoke-ShellTest {
     # The shell embeds dist at compile time. Reuse an existing build; only a
     # missing dist needs the frontend build, so a normal shell test stays fast.
@@ -203,6 +215,7 @@ try {
         'test-engine' { Invoke-EngineTest }
         'test-shell' { Invoke-ShellTest }
         'test-web' { Invoke-Web; Invoke-WebTest }
+        'test-public' { Invoke-PublicTest }
         'headless' { Invoke-Headless }
         'fmt' { Invoke-Fmt }
         'clippy' { Invoke-Web; Invoke-Clippy }

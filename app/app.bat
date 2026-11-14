@@ -11,7 +11,7 @@ if not defined ACTION goto :usage
 if /I "%ACTION%"=="help" goto :usage
 
 set "VALID="
-for %%M in (fetch web build release installer test test-core test-engine test-shell test-web headless fmt clippy all) do if /I "%ACTION%"=="%%M" set "VALID=1"
+for %%M in (fetch web build release installer test test-core test-engine test-shell test-web test-public headless fmt clippy all) do if /I "%ACTION%"=="%%M" set "VALID=1"
 if not defined VALID (
     echo Unknown action: %ACTION%
     echo Run app.bat help for supported actions.
@@ -70,6 +70,7 @@ echo   test-core   cargo test -p anon-engine-core
 echo   test-engine cargo test -p anon-engine-libtorrent (unit + integration)
 echo   test-shell  cargo test -p anova (uses dist; builds only if missing)
 echo   test-web    npm run build + npm run test:unit (no Rust)
+echo   test-public  public-network probe; needs ANOVA_PUBLIC_TORRENT and consent
 echo   headless headless integration test of anon-engine-libtorrent (stage 2, step 6)
 echo For a local debug build and launch, use dev.bat (see dev.bat --help).
 echo   fmt      cargo fmt --all -- --check
