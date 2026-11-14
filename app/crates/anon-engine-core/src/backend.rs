@@ -9,7 +9,8 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::store::TorrentSource;
 use crate::{
-    AddInput, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits, TaskId, TorrentKey,
+    AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits,
+    TaskId, TorrentKey,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +24,8 @@ pub struct BackendAddRequest {
     /// Start the torrent paused. A preview must pass `false`: pausing also
     /// stops the metadata exchange it exists for.
     pub paused: bool,
+    /// Per-torrent network and seeding switches, applied at add time.
+    pub advanced: AdvancedOptions,
 }
 
 /// A point-in-time report from the engine about one torrent.
@@ -98,6 +101,15 @@ pub trait Backend: Send + Sync + 'static {
 
     fn set_selection<'a>(&'a self, task_id: &'a TaskId, selected: Vec<u32>)
     -> EngineFuture<'a, ()>;
+
+    /// Applies the per-torrent switches to an already attached torrent. Used
+    /// when a preview is committed: the dialog chooses them after the transient
+    /// handle already exists.
+    fn set_advanced<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        advanced: AdvancedOptions,
+    ) -> EngineFuture<'a, ()>;
 
     /// Last known status, or `None` when the task is not attached to the
     /// engine (for example a task restored from disk before a resume).

@@ -26,8 +26,8 @@ mod torrent_key;
 
 pub use backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 pub use dto::{
-    AddInput, AddOptions, AddOutcome, CommitOptions, EngineEvent, EngineEventKind, FileEntry,
-    FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot,
+    AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEvent, EngineEventKind,
+    FileEntry, FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot,
 };
 pub use engine::{EngineService, TorrentEngine};
 pub use error::EngineError;

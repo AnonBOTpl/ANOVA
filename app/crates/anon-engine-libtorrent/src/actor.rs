@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anon_engine_core::{
-    BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState, FileEntry,
-    SessionLimits, TaskId, TorrentKey, TorrentSource, TorrentState,
+    AdvancedOptions, BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState,
+    FileEntry, SessionLimits, TaskId, TorrentKey, TorrentSource, TorrentState,
 };
 use rbtorrent::{
     AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -74,6 +74,11 @@ pub(crate) enum Command {
     SetSelection {
         task_id: TaskId,
         selected: Vec<u32>,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
+    SetAdvanced {
+        task_id: TaskId,
+        advanced: AdvancedOptions,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
     Status {
@@ -331,6 +336,13 @@ async fn handle(
         } => {
             let _ = reply.send(set_selection(session, &state.keys, &task_id, &selected));
         }
+        Command::SetAdvanced {
+            task_id,
+            advanced,
+            reply,
+        } => {
+            let _ = reply.send(set_advanced(session, &state.keys, &task_id, advanced));
+        }
         Command::Status { task_id, reply } => {
             let _ = reply.send(status(session, &state.keys, &task_id));
         }
@@ -393,6 +405,9 @@ fn params_for(
     } else {
         flags &= !TorrentFlags::PAUSED;
     }
+    // Apply all three switches explicitly: resume data may carry an earlier
+    // value, and leaving a bit untouched would make the dialog's choice lie.
+    flags = (flags & !advanced_mask()) | advanced_flags(request.advanced);
     params.set_flags(flags);
     Ok(params)
 }
@@ -456,6 +471,35 @@ fn cancel_add(
     // data is the operation the user asked for; there is no separate "cancel"
     // in the engine for a torrent that exists.
     remove(session, keys, task_id, false, resume_dir)
+}
+
+fn advanced_mask() -> TorrentFlags {
+    TorrentFlags::SUPER_SEEDING | TorrentFlags::DISABLE_PEX | TorrentFlags::DISABLE_DHT
+}
+
+fn advanced_flags(advanced: AdvancedOptions) -> TorrentFlags {
+    let mut flags = TorrentFlags::empty();
+    if advanced.super_seeding {
+        flags |= TorrentFlags::SUPER_SEEDING;
+    }
+    if advanced.disable_pex {
+        flags |= TorrentFlags::DISABLE_PEX;
+    }
+    if advanced.disable_dht {
+        flags |= TorrentFlags::DISABLE_DHT;
+    }
+    flags
+}
+
+fn set_advanced(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+    advanced: AdvancedOptions,
+) -> Result<(), EngineError> {
+    let handle = find_handle(session, keys, task_id)?;
+    handle.set_flags(advanced_flags(advanced).bits(), advanced_mask().bits());
+    Ok(())
 }
 
 fn find_handle<'s>(
@@ -832,5 +876,67 @@ async fn save_all_resume(
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(advanced: AdvancedOptions) -> BackendAddRequest {
+        BackendAddRequest {
+            source: TorrentSource::Magnet(
+                "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+            ),
+            save_path: "C:\\downloads".to_owned(),
+            selected: Vec::new(),
+            paused: false,
+            advanced,
+        }
+    }
+
+    fn has(flags: TorrentFlags, flag: TorrentFlags) -> bool {
+        flags.bits() & flag.bits() != 0
+    }
+
+    #[test]
+    fn params_apply_each_advanced_flag_and_clear_it_when_off() {
+        let off = params_for(&request(AdvancedOptions::default()), None).expect("params");
+        assert!(!has(off.flags(), TorrentFlags::SUPER_SEEDING));
+        assert!(!has(off.flags(), TorrentFlags::DISABLE_PEX));
+        assert!(!has(off.flags(), TorrentFlags::DISABLE_DHT));
+
+        let on = params_for(
+            &request(AdvancedOptions {
+                super_seeding: true,
+                disable_pex: true,
+                disable_dht: true,
+            }),
+            None,
+        )
+        .expect("params");
+        assert!(has(on.flags(), TorrentFlags::SUPER_SEEDING));
+        assert!(has(on.flags(), TorrentFlags::DISABLE_PEX));
+        assert!(has(on.flags(), TorrentFlags::DISABLE_DHT));
+    }
+
+    #[test]
+    fn advanced_flags_only_touch_their_three_bits() {
+        assert_eq!(advanced_flags(AdvancedOptions::default()).bits(), 0);
+        assert_eq!(
+            advanced_mask().bits(),
+            TorrentFlags::SUPER_SEEDING.bits()
+                | TorrentFlags::DISABLE_PEX.bits()
+                | TorrentFlags::DISABLE_DHT.bits()
+        );
+
+        let flags = advanced_flags(AdvancedOptions {
+            super_seeding: true,
+            disable_pex: false,
+            disable_dht: true,
+        });
+        assert!(has(flags, TorrentFlags::SUPER_SEEDING));
+        assert!(!has(flags, TorrentFlags::DISABLE_PEX));
+        assert!(has(flags, TorrentFlags::DISABLE_DHT));
     }
 }

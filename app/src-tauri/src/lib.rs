@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anon_engine_core::{
-    AddInput, AddOptions, CommitOptions, EngineError, EngineService, EventStream, EventStreamError,
-    FileSelection, SessionLimits, Snapshot, TaskId, TorrentEngine,
+    AddInput, AddOptions, AdvancedOptions, CommitOptions, EngineError, EngineService, EventStream,
+    EventStreamError, FileSelection, SessionLimits, Snapshot, TaskId, TorrentEngine,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use ipc::{
@@ -485,6 +485,7 @@ async fn add_to(
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
     save_path: Option<String>,
+    advanced: AdvancedOptions,
 ) -> Result<AddOutcomeDto, IpcError> {
     let (input, staged) = resolve_input(magnet, torrent_path, torrent_bytes, torrent_name)?;
     let save_path = save_path
@@ -497,9 +498,11 @@ async fn add_to(
                 format!("could not create {}: {error}", save_path.display()),
             )
         })?;
+        let mut options = AddOptions::at(save_path);
+        options.advanced = advanced;
         state
             .engine
-            .add(input, AddOptions::at(save_path))
+            .add(input, options)
             .await
             .map(AddOutcomeDto::from)
             .map_err(IpcError::from)
@@ -519,6 +522,7 @@ async fn add(
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
     save_path: Option<String>,
+    advanced: Option<AdvancedOptions>,
 ) -> Result<AddOutcomeDto, IpcError> {
     add_to(
         state.inner(),
@@ -527,6 +531,7 @@ async fn add(
         torrent_bytes,
         torrent_name,
         save_path,
+        advanced.unwrap_or_default(),
     )
     .await
 }
@@ -618,6 +623,7 @@ async fn commit_preview_to(
     selected: Vec<u32>,
     save_path: Option<String>,
     paused: bool,
+    advanced: AdvancedOptions,
 ) -> Result<AddOutcomeDto, IpcError> {
     let preview_id = parse_task_id(preview_id)?;
     // A blank path is rejected before the engine sees the preview.
@@ -633,6 +639,7 @@ async fn commit_preview_to(
                 save_path,
                 selected,
                 paused,
+                advanced,
             },
         )
         .await
@@ -647,8 +654,17 @@ async fn commit_preview(
     selected: Vec<u32>,
     save_path: Option<String>,
     paused: bool,
+    advanced: Option<AdvancedOptions>,
 ) -> Result<AddOutcomeDto, IpcError> {
-    commit_preview_to(state.inner(), &preview_id, selected, save_path, paused).await
+    commit_preview_to(
+        state.inner(),
+        &preview_id,
+        selected,
+        save_path,
+        paused,
+        advanced.unwrap_or_default(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1072,6 +1088,7 @@ mod tests {
             None,
             None,
             None,
+            AdvancedOptions::default(),
         ))
         .expect_err("both inputs must be rejected");
         assert_eq!(error.code, "invalid_input");
@@ -1124,6 +1141,7 @@ mod tests {
             Vec::new(),
             Some(String::new()),
             false,
+            AdvancedOptions::default(),
         ))
         .expect_err("an empty commit path must be rejected before the engine");
         assert_eq!(blank.code, "invalid_input");
@@ -1270,6 +1288,7 @@ mod tests {
             None,
             None,
             Some(save_path.to_string_lossy().into_owned()),
+            AdvancedOptions::default(),
         ))
         .expect_err("an impossible download folder must be reported");
         assert_eq!(error.code, "storage");

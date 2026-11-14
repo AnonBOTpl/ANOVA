@@ -7,8 +7,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use anon_engine_core::{
-    AddInput, AddOptions, EngineError, EngineService, FileSelection, SessionLimits, TorrentEngine,
-    TorrentState,
+    AddInput, AddOptions, AdvancedOptions, EngineError, EngineService, FileSelection,
+    SessionLimits, TorrentEngine, TorrentState,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 
@@ -592,6 +592,7 @@ async fn a_paused_add_keeps_the_selected_files_idle() {
                 save_path: fixture.join("seed"),
                 selected: vec![0, 1],
                 paused: true,
+                advanced: AdvancedOptions::default(),
             },
         )
         .await
@@ -703,6 +704,7 @@ async fn a_running_task_accepts_a_new_selection_in_both_directions() {
                 save_path: run.join("download"),
                 selected: vec![0],
                 paused: false,
+                advanced: AdvancedOptions::default(),
             },
         )
         .await

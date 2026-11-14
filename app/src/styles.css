@@ -895,6 +895,23 @@ body.column-resize {
   color: var(--dim);
 }
 
+.advanced {
+  margin: 2px 0 0;
+  padding: 7px 10px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+}
+
+.advanced legend {
+  padding: 0 4px;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.advanced .check + .check {
+  margin-top: 2px;
+}
+
 .tree-actions {
   display: flex;
   align-items: center;

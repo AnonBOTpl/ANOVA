@@ -375,7 +375,28 @@ impl From<EngineEventKind> for EventKindDto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anon_engine_core::TaskId;
+    use anon_engine_core::{AdvancedOptions, TaskId};
+
+    #[test]
+    fn advanced_options_use_the_camel_case_dialog_shape() {
+        let options: AdvancedOptions = serde_json::from_value(serde_json::json!({
+            "superSeeding": true,
+            "disablePex": true,
+            "disableDht": false
+        }))
+        .expect("advanced options");
+        assert!(options.super_seeding);
+        assert!(options.disable_pex);
+        assert!(!options.disable_dht);
+
+        let partial: AdvancedOptions = serde_json::from_value(serde_json::json!({
+            "superSeeding": true
+        }))
+        .expect("partial advanced options");
+        assert!(partial.super_seeding);
+        assert!(!partial.disable_pex, "missing switches default to off");
+        assert!(!partial.disable_dht, "missing switches default to off");
+    }
 
     #[test]
     fn event_fields_are_camel_case_and_the_envelope_is_versioned() {

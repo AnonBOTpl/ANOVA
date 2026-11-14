@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{EngineError, TaskId, TorrentKey};
+use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey};
 
 const SCHEMA_VERSION: u32 = 1;
 const FILE_NAME: &str = "tasks.json";
@@ -46,6 +46,10 @@ pub struct TaskRecord {
     /// Older files have no such field and read as "nothing selected".
     #[serde(default)]
     pub selected_files: Vec<u32>,
+    /// Per-torrent switches, so a restart does not silently re-enable DHT or
+    /// PEX. Older files have no such field and read as all-default.
+    #[serde(default)]
+    pub advanced: AdvancedOptions,
     pub created_at_ms: u64,
 }
 
@@ -65,6 +69,7 @@ impl TaskRecord {
             save_path,
             paused,
             selected_files: Vec::new(),
+            advanced: AdvancedOptions::default(),
             created_at_ms: now_millis(),
         }
     }
@@ -338,6 +343,40 @@ mod tests {
         assert_eq!(stored.save_path, "C:\\downloads");
         assert!(!stored.paused);
         assert_eq!(stored.torrent_key().expect("valid key"), key(3));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn advanced_flags_survive_and_legacy_records_default_to_off() {
+        let dir = temp_dir("store-advanced");
+        let id = TaskId::generate().expect("random");
+        let mut record = record(&id);
+        record.advanced = AdvancedOptions {
+            super_seeding: true,
+            disable_pex: true,
+            disable_dht: true,
+        };
+        let mut store = TaskStore::open(&dir).expect("open");
+        store.insert(record.clone()).expect("insert");
+
+        let reopened = TaskStore::open(&dir).expect("reopen");
+        assert_eq!(reopened.records()[0].advanced, record.advanced);
+
+        // A record written before the field existed must still load as "all
+        // off"; the schema version deliberately stays 1.
+        let mut legacy = serde_json::to_value(&record).expect("encode record");
+        legacy
+            .as_object_mut()
+            .expect("record object")
+            .remove("advanced");
+        let file = serde_json::json!({"schema_version": SCHEMA_VERSION, "tasks": [legacy]});
+        fs::write(
+            dir.join(FILE_NAME),
+            serde_json::to_vec(&file).expect("encode file"),
+        )
+        .expect("write legacy file");
+        let reopened = TaskStore::open(&dir).expect("reopen legacy");
+        assert_eq!(reopened.records()[0].advanced, AdvancedOptions::default());
         let _ = fs::remove_dir_all(&dir);
     }
 

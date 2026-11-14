@@ -10,7 +10,10 @@ use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
-use crate::{AddInput, EngineError, EngineFuture, FileEntry, SessionLimits, TaskId, TorrentKey};
+use crate::{
+    AddInput, AdvancedOptions, EngineError, EngineFuture, FileEntry, SessionLimits, TaskId,
+    TorrentKey,
+};
 
 #[derive(Clone)]
 pub(crate) enum AddBehaviour {
@@ -31,6 +34,7 @@ pub(crate) struct FakeBackend {
     status: Mutex<Option<BackendStatus>>,
     limits: Mutex<SessionLimits>,
     selection: Mutex<Vec<u32>>,
+    advanced: Mutex<AdvancedOptions>,
     last_add: Mutex<Option<BackendAddRequest>>,
     remove_flags: Mutex<Vec<bool>>,
     sink: Mutex<Option<UnboundedSender<BackendEvent>>>,
@@ -48,6 +52,7 @@ impl FakeBackend {
             status: Mutex::new(None),
             limits: Mutex::new(SessionLimits::unlimited()),
             selection: Mutex::new(Vec::new()),
+            advanced: Mutex::new(AdvancedOptions::default()),
             last_add: Mutex::new(None),
             remove_flags: Mutex::new(Vec::new()),
             sink: Mutex::new(None),
@@ -74,6 +79,10 @@ impl FakeBackend {
 
     pub(crate) fn selection(&self) -> Vec<u32> {
         self.selection.lock().expect("fake lock").clone()
+    }
+
+    pub(crate) fn advanced(&self) -> AdvancedOptions {
+        *self.advanced.lock().expect("fake lock")
     }
 
     pub(crate) fn last_add_request(&self) -> Option<BackendAddRequest> {
@@ -184,6 +193,16 @@ impl Backend for FakeBackend {
     ) -> EngineFuture<'a, ()> {
         self.record("set_selection");
         *self.selection.lock().expect("fake lock") = selected;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn set_advanced<'a>(
+        &'a self,
+        _task_id: &'a TaskId,
+        advanced: AdvancedOptions,
+    ) -> EngineFuture<'a, ()> {
+        self.record("set_advanced");
+        *self.advanced.lock().expect("fake lock") = advanced;
         Box::pin(async { Ok(()) })
     }
 

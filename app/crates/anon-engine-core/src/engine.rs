@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::dto::{
-    AddInput, AddOptions, AddOutcome, CommitOptions, EngineEventKind, FileEntry, FileSelection,
-    PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot,
+    AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEventKind, FileEntry,
+    FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot,
 };
 use crate::events::{EventBus, EventStream};
 use crate::store::{TaskRecord, TorrentSource};
@@ -193,6 +193,7 @@ impl<B: Backend> EngineService<B> {
             save_path.clone(),
             options.paused,
             options.selected.clone(),
+            options.advanced,
         )?;
         let task_id = match decision {
             AddDecision::Duplicate(task_id) => {
@@ -225,6 +226,7 @@ impl<B: Backend> EngineService<B> {
             save_path,
             selected: options.selected,
             paused: options.paused,
+            advanced: options.advanced,
         };
         match self.backend.add(task_id.clone(), request).await {
             Ok(()) => match self.registry.commit_add(&task_id) {
@@ -312,6 +314,7 @@ impl<B: Backend> EngineService<B> {
                 // that is later than the add itself.
                 selected: record.selected_files.clone(),
                 paused: record.paused,
+                advanced: record.advanced,
             };
             if let Err(error) = self.backend.add(record.task_id.clone(), request).await {
                 failures.push((record.task_id.clone(), error.clone()));
@@ -370,6 +373,7 @@ impl<B: Backend> EngineService<B> {
             // not. Pausing here would also stop the metadata exchange.
             selected: Vec::new(),
             paused: false,
+            advanced: AdvancedOptions::default(),
         };
         if let Err(error) = self.backend.add(preview_id.clone(), request).await {
             let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
@@ -493,11 +497,15 @@ impl<B: Backend> EngineService<B> {
             options.paused,
         );
         record.selected_files = options.selected.clone();
+        record.advanced = options.advanced;
         self.registry.insert_existing(&key, record)?;
 
         // The record exists before the engine is changed: a crash from here on
         // restores the choice. A refusal rolls both sides back.
         let applied = async {
+            self.backend
+                .set_advanced(preview_id, options.advanced)
+                .await?;
             if !options.selected.is_empty() {
                 self.backend
                     .set_selection(preview_id, options.selected.clone())
@@ -1067,6 +1075,11 @@ mod tests {
         else {
             panic!("expected a new preview");
         };
+        let advanced = AdvancedOptions {
+            super_seeding: true,
+            disable_pex: true,
+            disable_dht: true,
+        };
 
         let outcome = engine
             .commit_preview(
@@ -1075,6 +1088,7 @@ mod tests {
                     save_path: Some(dir.join("elsewhere")),
                     selected: vec![1],
                     paused: true,
+                    advanced,
                 },
             )
             .await
@@ -1086,12 +1100,14 @@ mod tests {
             "commit must adopt the handle instead of adding it again"
         );
         assert_eq!(engine.backend().selection(), vec![1]);
+        assert_eq!(engine.backend().advanced(), advanced);
         assert_eq!(engine.backend().count_calls("pause"), 1);
 
         let records = engine.registry.records();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].task_id, preview_id);
         assert_eq!(records[0].selected_files, vec![1]);
+        assert_eq!(records[0].advanced, advanced);
         assert!(records[0].paused);
         assert_eq!(
             records[0].save_path,
@@ -1197,6 +1213,11 @@ mod tests {
         let dir = temp_dir("engine-add-plan");
         let backend = FakeBackend::new(key(35));
         let engine = service(&dir, backend).await;
+        let advanced = AdvancedOptions {
+            super_seeding: true,
+            disable_pex: false,
+            disable_dht: true,
+        };
         let outcome = engine
             .add(
                 magnet(),
@@ -1204,6 +1225,7 @@ mod tests {
                     save_path: dir.join("downloads"),
                     selected: vec![1],
                     paused: true,
+                    advanced,
                 },
             )
             .await
@@ -1212,9 +1234,49 @@ mod tests {
         let request = engine.backend().last_add_request().expect("add request");
         assert_eq!(request.selected, vec![1]);
         assert!(request.paused);
+        assert_eq!(request.advanced, advanced);
         let record = engine.registry.record(&outcome.task_id).expect("record");
         assert_eq!(record.selected_files, vec![1]);
         assert!(record.paused);
+        assert_eq!(record.advanced, advanced);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn restore_reapplies_saved_advanced_options() {
+        let dir = temp_dir("engine-restore-advanced");
+        let advanced = AdvancedOptions {
+            super_seeding: true,
+            disable_pex: true,
+            disable_dht: false,
+        };
+        {
+            let backend = FakeBackend::new(key(36));
+            let engine = service(&dir, backend).await;
+            engine
+                .add(
+                    magnet(),
+                    AddOptions {
+                        save_path: dir.join("downloads"),
+                        selected: vec![1],
+                        paused: false,
+                        advanced,
+                    },
+                )
+                .await
+                .expect("add");
+            engine.shutdown().await.expect("shutdown");
+        }
+
+        let backend = FakeBackend::new(key(36));
+        let engine = service(&dir, backend).await;
+        assert!(engine.restore().await.is_empty());
+        let request = engine
+            .backend()
+            .last_add_request()
+            .expect("restore request");
+        assert_eq!(request.advanced, advanced);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }

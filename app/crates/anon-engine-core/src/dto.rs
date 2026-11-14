@@ -6,6 +6,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{EngineError, SessionLimits, TaskId, TorrentState};
 
 /// What the user adds.
@@ -15,9 +17,25 @@ pub enum AddInput {
     TorrentFile(PathBuf),
 }
 
-/// Per-add settings: the destination, the files the dialog chose and whether
-/// the torrent should start paused. All three are durable before the engine
-/// sees the torrent.
+/// Per-torrent switches that do not fit the global session settings.
+///
+/// They are kept together so the dialog, the durable record and the engine
+/// boundary all carry the same set. Defaults are the libtorrent defaults:
+/// normal seeding, PEX enabled and DHT enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AdvancedOptions {
+    /// Advertise whole pieces instead of downloading while seeding.
+    pub super_seeding: bool,
+    /// Disable Peer Exchange for this torrent.
+    pub disable_pex: bool,
+    /// Disable DHT for this torrent.
+    pub disable_dht: bool,
+}
+
+/// Per-add settings: the destination, the files the dialog chose, whether
+/// the torrent should start paused and the per-torrent advanced switches.
+/// All of them are durable before the engine sees the torrent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddOptions {
     pub save_path: PathBuf,
@@ -26,6 +44,8 @@ pub struct AddOptions {
     pub selected: Vec<u32>,
     /// The user's start/pause intent.
     pub paused: bool,
+    /// Network/seeding switches selected for this torrent.
+    pub advanced: AdvancedOptions,
 }
 
 impl AddOptions {
@@ -35,6 +55,7 @@ impl AddOptions {
             save_path: save_path.into(),
             selected: Vec::new(),
             paused: false,
+            advanced: AdvancedOptions::default(),
         }
     }
 }
@@ -69,6 +90,8 @@ pub struct CommitOptions {
     pub save_path: Option<PathBuf>,
     pub selected: Vec<u32>,
     pub paused: bool,
+    /// Applied to the preview handle before it becomes a task.
+    pub advanced: AdvancedOptions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

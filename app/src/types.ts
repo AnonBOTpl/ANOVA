@@ -80,6 +80,13 @@ export interface AddOutcomeDto {
   isDuplicate: boolean;
 }
 
+/** Per-torrent switches sent when a preview is committed. */
+export interface AdvancedOptionsDto {
+  superSeeding: boolean;
+  disablePex: boolean;
+  disableDht: boolean;
+}
+
 /** A transient handle from `start_preview`; it is never a task. */
 export type PreviewStartDto =
   | { status: "started"; previewId: string }

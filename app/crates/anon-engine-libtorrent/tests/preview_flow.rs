@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anon_engine_core::{
-    AddInput, AddOptions, CommitOptions, EngineError, EngineService, FileSelection, PreviewStart,
-    SessionLimits, TorrentEngine, TorrentState,
+    AddInput, AddOptions, AdvancedOptions, CommitOptions, EngineError, EngineService,
+    FileSelection, PreviewStart, SessionLimits, TorrentEngine, TorrentState,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 
@@ -211,6 +211,7 @@ async fn preview_commit_downloads_and_writes_resume_only_for_the_task() {
                 save_path: None,
                 selected: vec![0],
                 paused: false,
+                advanced: AdvancedOptions::default(),
             },
         )
         .await

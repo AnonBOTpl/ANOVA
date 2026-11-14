@@ -18,7 +18,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use anon_engine_core::{
-    AddInput, Backend, BackendAddRequest, BackendEvent, EngineState, TaskId, TorrentSource,
+    AddInput, AdvancedOptions, Backend, BackendAddRequest, BackendEvent, EngineState, TaskId,
+    TorrentSource,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use rbtorrent::AddTorrentParams;
@@ -100,6 +101,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 save_path: fixture.join("seed").to_string_lossy().into_owned(),
                 selected: vec![0, 1],
                 paused: false,
+                advanced: AdvancedOptions::default(),
             },
         )
         .await
@@ -138,6 +140,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 // Exactly what the dialog needs: metadata, but no payload.
                 selected: Vec::new(),
                 paused: false,
+                advanced: AdvancedOptions::default(),
             },
         )
         .await
@@ -249,6 +252,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 save_path: run.join("duplicate").to_string_lossy().into_owned(),
                 selected: Vec::new(),
                 paused: false,
+                advanced: AdvancedOptions::default(),
             },
         )
         .await;
@@ -324,6 +328,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 save_path: run.join("readd").to_string_lossy().into_owned(),
                 selected: Vec::new(),
                 paused: false,
+                advanced: AdvancedOptions::default(),
             },
         )
         .await

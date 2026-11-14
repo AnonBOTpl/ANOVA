@@ -14,7 +14,7 @@ import {
 } from "../file-tree";
 import { describeError, formatBytes, stateLabel } from "../format";
 import { invoke } from "../ipc";
-import type { AddOutcomeDto, PreviewDto, PreviewStartDto } from "../types";
+import type { AddOutcomeDto, AdvancedOptionsDto, PreviewDto, PreviewStartDto } from "../types";
 
 const props = defineProps<{ mode: "magnet" | "torrent"; downloadDir: string }>();
 
@@ -38,6 +38,11 @@ const highlighted = ref<Set<string>>(new Set());
 const collapsed = ref<Set<string>>(new Set());
 const treeSort = ref<TreeSort>({ key: "name", direction: "asc" });
 const paused = ref(false);
+const advanced = ref<AdvancedOptionsDto>({
+  superSeeding: false,
+  disablePex: false,
+  disableDht: false,
+});
 const error = ref("");
 const busy = ref(false);
 
@@ -115,6 +120,7 @@ function resetPreviewState(): void {
   highlighted.value = new Set();
   collapsed.value = new Set();
   treeSort.value = { key: "name", direction: "asc" };
+  advanced.value = { superSeeding: false, disablePex: false, disableDht: false };
   marquee.value = null;
   treeDrag = null;
   treeReady = false;
@@ -235,6 +241,7 @@ async function add(): Promise<void> {
       previewId: id,
       selected: selected.value,
       paused: paused.value,
+      advanced: advanced.value,
     });
     settled = true;
     stopPolling();
@@ -518,6 +525,21 @@ function selectAll(): void {
           <span class="hint">wiersze: {{ highlighted.size }} · przeciągnij lub Ctrl+klik</span>
         </div>
 
+        <fieldset class="advanced">
+          <legend>Zaawansowane</legend>
+          <label class="check">
+            <input v-model="advanced.superSeeding" type="checkbox" :disabled="busy" />
+            Seedowanie początkowe (initial seeding)
+          </label>
+          <label class="check">
+            <input v-model="advanced.disablePex" type="checkbox" :disabled="busy" />
+            Wyłącz Peer Exchange (PEX)
+          </label>
+          <label class="check">
+            <input v-model="advanced.disableDht" type="checkbox" :disabled="busy" />
+            Wyłącz DHT dla tego torrenta
+          </label>
+        </fieldset>
         <label class="check">
           <input v-model="paused" type="checkbox" />
           Dodaj wstrzymane

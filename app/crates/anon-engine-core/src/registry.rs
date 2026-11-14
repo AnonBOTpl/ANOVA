@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::store::{TaskRecord, TaskStore, TorrentSource, find_overlapping};
-use crate::{EngineError, TaskId, TorrentKey};
+use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey};
 
 /// Outcome of asking the registry to add a torrent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +63,14 @@ impl TaskRegistry {
         source: TorrentSource,
         save_path: impl Into<String>,
     ) -> Result<AddDecision, EngineError> {
-        self.begin_add_with(key, source, save_path, false, Vec::new())
+        self.begin_add_with(
+            key,
+            source,
+            save_path,
+            false,
+            Vec::new(),
+            AdvancedOptions::default(),
+        )
     }
 
     /// Reserves a task with the user's start/pause intent and file choice
@@ -76,6 +83,7 @@ impl TaskRegistry {
         save_path: impl Into<String>,
         paused: bool,
         selected: Vec<u32>,
+        advanced: AdvancedOptions,
     ) -> Result<AddDecision, EngineError> {
         let mut state = self.lock();
         if let Some(existing) = find_overlapping(state.store.records(), &key)? {
@@ -84,6 +92,7 @@ impl TaskRegistry {
         let task_id = TaskId::generate()?;
         let mut record = TaskRecord::new(task_id.clone(), key, source, save_path.into(), paused);
         record.selected_files = selected;
+        record.advanced = advanced;
         state.store.insert(record)?;
         state.phases.insert(task_id.clone(), TaskPhase::Adding);
         Ok(AddDecision::New(task_id))
