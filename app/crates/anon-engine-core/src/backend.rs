@@ -103,6 +103,13 @@ pub trait Backend: Send + Sync + 'static {
 
     fn resume<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
+    /// Forces a full recheck of the local data. The service decides whether
+    /// the task is in a state where a recheck makes sense.
+    fn recheck<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    /// Forces an immediate announce to every tracker.
+    fn reannounce<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
 
     /// Files known from the metadata; empty while the metadata is missing.

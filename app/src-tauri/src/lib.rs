@@ -765,6 +765,22 @@ async fn resume(state: tauri::State<'_, AppState>, task_id: String) -> Result<()
 }
 
 #[tauri::command]
+async fn recheck(state: tauri::State<'_, AppState>, task_id: String) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state.engine.recheck(&task_id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+async fn reannounce(state: tauri::State<'_, AppState>, task_id: String) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .reannounce(&task_id)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
 async fn remove(
     state: tauri::State<'_, AppState>,
     task_id: String,
@@ -1073,6 +1089,8 @@ pub fn run() {
             cancel_add,
             pause,
             resume,
+            recheck,
+            reannounce,
             remove,
             files,
             set_selection,

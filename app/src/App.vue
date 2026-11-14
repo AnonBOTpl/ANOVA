@@ -106,6 +106,16 @@ const canPause = computed(() => {
 });
 const toggleEnabled = computed(() => canPause.value || canResume.value);
 const toggleLabel = computed(() => (canResume.value ? "Wznów" : "Wstrzymaj"));
+const canRecheck = computed(() => {
+  const task = selectedTask.value;
+  if (!task || task.files.length === 0) return false;
+  return !["notRunning", "checkingFiles", "checkingResumeData"].includes(task.state.type);
+});
+const canReannounce = computed(() => {
+  const task = selectedTask.value;
+  if (!task || task.trackers.length === 0) return false;
+  return !["notRunning", "checkingFiles", "checkingResumeData"].includes(task.state.type);
+});
 const addMenuOpen = ref(false);
 
 function toggleTask(): void {
@@ -385,8 +395,8 @@ function openTaskMenu(taskId: string, x: number, y: number): void {
   selectedTaskId.value = taskId;
   contextMenu.value = {
     taskId,
-    x: Math.max(4, Math.min(x, window.innerWidth - 210)),
-    y: Math.max(4, Math.min(y, window.innerHeight - 210)),
+    x: Math.max(4, Math.min(x, window.innerWidth - 240)),
+    y: Math.max(4, Math.min(y, window.innerHeight - 290)),
   };
 }
 
@@ -415,6 +425,26 @@ function toggleFromMenu(): void {
 function removeFromMenu(): void {
   closeContextMenu();
   requestRemove();
+}
+
+async function recheckFromMenu(): Promise<void> {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  closeContextMenu();
+  await run("recheck", async () => {
+    await invoke("recheck", { taskId: menu.taskId });
+    await refresh();
+  });
+}
+
+async function reannounceFromMenu(): Promise<void> {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  closeContextMenu();
+  await run("reannounce", async () => {
+    await invoke("reannounce", { taskId: menu.taskId });
+    await refresh();
+  });
 }
 
 async function openFolderFromMenu(): Promise<void> {
@@ -722,6 +752,13 @@ onUnmounted(() => {
       </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">
         Kopiuj nazwę
+      </button>
+      <div class="menu-sep" role="separator"></div>
+      <button type="button" role="menuitem" :disabled="!canRecheck" @click="recheckFromMenu">
+        Wymuś ponowne sprawdzenie
+      </button>
+      <button type="button" role="menuitem" :disabled="!canReannounce" @click="reannounceFromMenu">
+        Wymuś reannounce trackerów
       </button>
       <div class="menu-sep" role="separator"></div>
       <button type="button" role="menuitem" @click="editTrackersFromMenu">

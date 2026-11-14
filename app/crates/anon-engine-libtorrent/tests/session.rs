@@ -42,6 +42,45 @@ async fn a_session_opens_and_accepts_new_limits() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn recheck_and_reannounce_work_on_an_attached_torrent() {
+    let root = common::project_root();
+    let Some(fixture) = common::skip_missing_fixture(&root) else {
+        return;
+    };
+    let torrent_path = fixture.join("fixture.torrent");
+    let run = common::temp_dir("maintenance");
+    let download_root = run.join("download");
+    fs::create_dir_all(&download_root).expect("download root");
+
+    let backend = LibtorrentBackend::start(SessionConfig::loopback()).expect("session");
+    let engine = EngineService::open(backend, run.join("state"), SessionLimits::unlimited())
+        .await
+        .expect("open");
+    let outcome = engine
+        .add(
+            AddInput::TorrentFile(torrent_path),
+            AddOptions::at(download_root),
+        )
+        .await
+        .expect("add");
+    let before = engine.snapshot().await.expect("snapshot");
+    assert_eq!(before.tasks.len(), 1);
+    assert!(!before.tasks[0].files.is_empty());
+
+    engine.recheck(&outcome.task_id).await.expect("recheck");
+    engine
+        .reannounce(&outcome.task_id)
+        .await
+        .expect("reannounce");
+
+    let after = engine.snapshot().await.expect("snapshot after");
+    assert_eq!(after.tasks.len(), 1);
+    assert!(!after.tasks[0].files.is_empty());
+    engine.shutdown().await.expect("shutdown");
+    let _ = fs::remove_dir_all(&run);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_task_restored_from_disk_is_not_running() {
     let root = common::project_root();
     let Some(fixture) = common::skip_missing_fixture(&root) else {

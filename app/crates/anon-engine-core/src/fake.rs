@@ -192,6 +192,16 @@ impl Backend for FakeBackend {
         Box::pin(async { Ok(()) })
     }
 
+    fn recheck<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        self.record("recheck");
+        Box::pin(async { Ok(()) })
+    }
+
+    fn reannounce<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        self.record("reannounce");
+        Box::pin(async { Ok(()) })
+    }
+
     fn remove<'a>(&'a self, _task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
         self.record("remove");
         self.remove_flags

@@ -63,6 +63,14 @@ pub(crate) enum Command {
         task_id: TaskId,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
+    Recheck {
+        task_id: TaskId,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
+    Reannounce {
+        task_id: TaskId,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
     Remove {
         task_id: TaskId,
         delete_data: bool,
@@ -323,6 +331,12 @@ async fn handle(
         }
         Command::Resume { task_id, reply } => {
             let _ = reply.send(resume(session, &state.keys, &task_id));
+        }
+        Command::Recheck { task_id, reply } => {
+            let _ = reply.send(recheck(session, &state.keys, &task_id));
+        }
+        Command::Reannounce { task_id, reply } => {
+            let _ = reply.send(reannounce(session, &state.keys, &task_id));
         }
         Command::Remove {
             task_id,
@@ -610,6 +624,24 @@ fn resume(
     task_id: &TaskId,
 ) -> Result<(), EngineError> {
     find_handle(session, keys, task_id)?.resume();
+    Ok(())
+}
+
+fn recheck(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+) -> Result<(), EngineError> {
+    find_handle(session, keys, task_id)?.force_recheck();
+    Ok(())
+}
+
+fn reannounce(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+) -> Result<(), EngineError> {
+    find_handle(session, keys, task_id)?.force_reannounce(0, -1, 0);
     Ok(())
 }
 

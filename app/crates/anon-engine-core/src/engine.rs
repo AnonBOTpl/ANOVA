@@ -51,6 +51,12 @@ pub trait TorrentEngine {
 
     fn resume<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
+    /// Forces a full recheck of the local data.
+    fn recheck<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    /// Forces an immediate announce to every tracker.
+    fn reannounce<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
     /// Removes the task. Downloaded data is deleted only when `delete_data` is
     /// explicitly set.
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
@@ -677,6 +683,27 @@ impl<B: Backend> EngineService<B> {
         Ok(())
     }
 
+    async fn recheck_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        // libtorrent can only recheck a torrent whose metadata it knows. The
+        // window hides this action in that state, but IPC must not trust it.
+        if self.backend.files(task_id).await?.is_empty() {
+            return Err(EngineError::InvalidState {
+                task_id: task_id.clone(),
+                operation: "recheck",
+                state: Some(TorrentState::FetchingMetadata),
+            });
+        }
+        self.backend.recheck(task_id).await
+    }
+
+    async fn reannounce_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        self.backend.reannounce(task_id).await
+    }
+
     async fn remove_impl(&self, task_id: &TaskId, delete_data: bool) -> Result<(), EngineError> {
         self.ensure_running()?;
         self.record(task_id)?;
@@ -967,6 +994,14 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 
     fn resume<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
         Box::pin(self.resume_impl(task_id))
+    }
+
+    fn recheck<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        Box::pin(self.recheck_impl(task_id))
+    }
+
+    fn reannounce<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        Box::pin(self.reannounce_impl(task_id))
     }
 
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
@@ -1880,6 +1915,44 @@ mod tests {
         assert!(snapshot.tasks[0].paused, "pause intent must survive");
         assert!(snapshot.tasks[0].files.is_empty());
         restored.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn recheck_and_reannounce_are_forwarded_for_a_known_task() {
+        let dir = temp_dir("engine-maintenance");
+        let backend = FakeBackend::new(key(39));
+        backend.set_files(vec![file(0, "a.bin", 10)]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        engine.recheck(&outcome.task_id).await.expect("recheck");
+        engine
+            .reannounce(&outcome.task_id)
+            .await
+            .expect("reannounce");
+
+        assert_eq!(engine.backend().count_calls("recheck"), 1);
+        assert_eq!(engine.backend().count_calls("reannounce"), 1);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn recheck_requires_metadata_before_touching_the_backend() {
+        let dir = temp_dir("engine-recheck-metadata");
+        let backend = FakeBackend::new(key(40));
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        match engine.recheck(&outcome.task_id).await {
+            Err(EngineError::InvalidState { operation, .. }) => assert_eq!(operation, "recheck"),
+            other => panic!("expected invalid state, got {other:?}"),
+        }
+        assert_eq!(engine.backend().count_calls("recheck"), 0);
+        engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

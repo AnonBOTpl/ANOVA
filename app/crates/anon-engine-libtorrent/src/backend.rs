@@ -182,6 +182,16 @@ impl Backend for LibtorrentBackend {
         Box::pin(self.roundtrip(move |reply| Command::Resume { task_id, reply }))
     }
 
+    fn recheck<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        let task_id = task_id.clone();
+        Box::pin(self.roundtrip(move |reply| Command::Recheck { task_id, reply }))
+    }
+
+    fn reannounce<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
+        let task_id = task_id.clone();
+        Box::pin(self.roundtrip(move |reply| Command::Reannounce { task_id, reply }))
+    }
+
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
         let task_id = task_id.clone();
         Box::pin(self.roundtrip(move |reply| Command::Remove {
