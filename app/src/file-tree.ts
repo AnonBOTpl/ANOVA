@@ -12,6 +12,11 @@ export interface TreeRow {
   indices: number[];
 }
 
+export interface TreeSort {
+  key: "name" | "size";
+  direction: "asc" | "desc";
+}
+
 interface Folder {
   name: string;
   path: string;
@@ -19,16 +24,31 @@ interface Folder {
   files: TreeRow[];
 }
 
+const DEFAULT_SORT: TreeSort = { key: "name", direction: "asc" };
+
 export function splitPath(path: string): string[] {
   return path.replace(/\\/g, "/").split("/").filter(Boolean);
 }
 
+function compareNamed(
+  left: { name: string; size: number },
+  right: { name: string; size: number },
+  sort: TreeSort,
+): number {
+  const order = sort.direction === "asc" ? 1 : -1;
+  if (sort.key === "size") {
+    const difference = left.size - right.size;
+    if (difference !== 0) return difference * order;
+  }
+  // Name stays the tiebreak, so equal sizes still render predictably.
+  return left.name.localeCompare(right.name, "pl");
+}
+
 /**
  * Builds the dialog tree from the flat file list libtorrent returns.
- * Folders come before files and both are sorted by name, so the same torrent
- * always renders in the same order.
+ * Folders come before files; within each group the caller's sort applies.
  */
-export function buildFileTree(files: FileDto[]): TreeRow[] {
+export function buildFileTree(files: FileDto[], sort: TreeSort = DEFAULT_SORT): TreeRow[] {
   const root: Folder = { name: "", path: "", folders: new Map(), files: [] };
   for (const file of files) {
     const parts = splitPath(file.path);
@@ -56,18 +76,29 @@ export function buildFileTree(files: FileDto[]): TreeRow[] {
       indices: [file.index],
     });
   }
-  return buildRows(root, 0).rows;
+  return buildRows(root, 0, sort).rows;
 }
 
-function buildRows(folder: Folder, depth: number): { rows: TreeRow[]; size: number; indices: number[] } {
+function buildRows(
+  folder: Folder,
+  depth: number,
+  sort: TreeSort,
+): { rows: TreeRow[]; size: number; indices: number[] } {
   const rows: TreeRow[] = [];
   let size = 0;
   const indices: number[] = [];
-  const folders = [...folder.folders.values()].sort((left, right) =>
-    left.name.localeCompare(right.name),
+  const builtFolders = [...folder.folders.values()].map((child) => ({
+    child,
+    built: buildRows(child, depth + 1, sort),
+  }));
+  builtFolders.sort((left, right) =>
+    compareNamed(
+      { name: left.child.name, size: left.built.size },
+      { name: right.child.name, size: right.built.size },
+      sort,
+    ),
   );
-  for (const child of folders) {
-    const built = buildRows(child, depth + 1);
+  for (const { child, built } of builtFolders) {
     rows.push({
       key: `d:${child.path}`,
       name: child.name,
@@ -80,7 +111,7 @@ function buildRows(folder: Folder, depth: number): { rows: TreeRow[]; size: numb
     size += built.size;
     indices.push(...built.indices);
   }
-  const files = [...folder.files].sort((left, right) => left.name.localeCompare(right.name));
+  const files = [...folder.files].sort((left, right) => compareNamed(left, right, sort));
   for (const file of files) {
     rows.push({ ...file, depth });
     size += file.size;
@@ -88,6 +119,21 @@ function buildRows(folder: Folder, depth: number): { rows: TreeRow[]; size: numb
   }
   indices.sort((left, right) => left - right);
   return { rows, size, indices };
+}
+
+/** Hides the descendants of every collapsed folder while keeping depth-first order. */
+export function visibleTreeRows(rows: TreeRow[], collapsed: ReadonlySet<string>): TreeRow[] {
+  const visible: TreeRow[] = [];
+  let hiddenBelow: number | null = null;
+  for (const row of rows) {
+    if (hiddenBelow !== null) {
+      if (row.depth > hiddenBelow) continue;
+      hiddenBelow = null;
+    }
+    visible.push(row);
+    if (row.folder && collapsed.has(row.key)) hiddenBelow = row.depth;
+  }
+  return visible;
 }
 
 /** D2: the dialog starts with every file selected. */
@@ -119,4 +165,17 @@ export function toggleIndices(selected: number[], indices: number[], checked: bo
 export function selectedBytes(files: FileDto[], selected: number[]): number {
   const chosen = new Set(selected);
   return files.reduce((sum, file) => sum + (chosen.has(file.index) ? file.size : 0), 0);
+}
+
+/**
+ * The file indices covered by a group of highlighted rows. Folders contribute
+ * all their descendants, and overlapping rows are counted once.
+ */
+export function indicesForRows(rows: TreeRow[], keys: ReadonlySet<string>): number[] {
+  const chosen = new Set<number>();
+  for (const row of rows) {
+    if (!keys.has(row.key)) continue;
+    for (const index of row.indices) chosen.add(index);
+  }
+  return [...chosen].sort((left, right) => left - right);
 }

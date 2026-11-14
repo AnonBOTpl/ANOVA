@@ -974,3 +974,259 @@ body.column-resize {
 .tools .spacer {
   flex: 1;
 }
+
+/* ---------- sortable headers ---------- */
+
+.row.head > div.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.row.head > div.sortable:hover {
+  background: var(--menu);
+  color: var(--text);
+}
+
+.sort-arrow {
+  margin-left: 4px;
+  color: var(--accent);
+  font-size: 9px;
+}
+
+/* ---------- resizable bottom panel ---------- */
+
+.panel-splitter {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 6px;
+  margin-top: -3px;
+  margin-bottom: -3px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.panel-splitter::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  left: 8px;
+  height: 2px;
+  background: transparent;
+}
+
+.panel-splitter:hover::after {
+  background: var(--accent);
+}
+
+body.panel-resize {
+  cursor: row-resize;
+  user-select: none;
+}
+
+.bottom {
+  min-height: 120px;
+  max-height: calc(100vh - 200px);
+}
+
+/* ---------- add dialog: tree header, collapse and marquee ---------- */
+
+.file-tree {
+  position: relative;
+  user-select: none;
+}
+
+.tree-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 16px 18px minmax(0, 1fr) 90px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--head);
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.tree-sort {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.tree-sort:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+
+.tree-sort.num {
+  text-align: right;
+}
+
+.tree-row {
+  grid-template-columns: 16px 18px minmax(0, 1fr) 90px;
+}
+
+.tree-row.row-selected {
+  background: var(--sel);
+}
+
+.twisty {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 1;
+}
+
+button.twisty:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+
+.marquee {
+  position: absolute;
+  z-index: 4;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+
+body.marquee-select {
+  cursor: default;
+  user-select: none;
+}
+
+.preview-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  background: var(--menu);
+  color: var(--dim);
+}
+
+.preview-summary b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- draggable / resizable dialog frame ---------- */
+
+.dialog.framed {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+}
+
+.dialog-title {
+  flex: 0 0 auto;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+.dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dialog-resize {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+}
+
+.dialog-resize.n {
+  top: 0;
+  right: 8px;
+  left: 8px;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+.dialog-resize.s {
+  right: 8px;
+  bottom: 0;
+  left: 8px;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+.dialog-resize.e {
+  top: 8px;
+  right: 0;
+  bottom: 8px;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.dialog-resize.w {
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.dialog-resize.ne,
+.dialog-resize.nw,
+.dialog-resize.se,
+.dialog-resize.sw {
+  width: 12px;
+  height: 12px;
+}
+
+.dialog-resize.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.dialog-resize.nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.dialog-resize.se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.dialog-resize.sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+body.dialog-dragging,
+body.dialog-resizing {
+  user-select: none;
+}
+
+body.dialog-dragging {
+  cursor: move;
+}
+
+body.dialog-resizing {
+  cursor: nwse-resize;
+}

@@ -6,9 +6,11 @@ import {
   buildFileTree,
   defaultSelection,
   folderSelectionState,
+  indicesForRows,
   selectedBytes,
   splitPath,
   toggleIndices,
+  visibleTreeRows,
 } from "../../src/file-tree.ts";
 import type { FileDto } from "../../src/types.ts";
 
@@ -64,4 +66,39 @@ test("only the selected files count towards the size", () => {
   assert.equal(selectedBytes(files, [0, 2]), 150);
   assert.equal(selectedBytes(files, []), 0);
   assert.equal(selectedBytes(files, [0, 1, 2]), 350);
+});
+
+test("sorting by size keeps folders before files", () => {
+  const sized: FileDto[] = [
+    { index: 0, path: "bundle/small.bin", size: 10, selected: false },
+    { index: 1, path: "bundle/large.bin", size: 500, selected: false },
+  ];
+  assert.deepEqual(
+    buildFileTree(sized, { key: "size", direction: "asc" }).map((row) => row.key),
+    ["d:bundle", "f:0", "f:1"],
+  );
+  assert.deepEqual(
+    buildFileTree(sized, { key: "size", direction: "desc" }).map((row) => row.key),
+    ["d:bundle", "f:1", "f:0"],
+  );
+});
+
+test("a collapsed folder hides its descendants until it is expanded", () => {
+  const tree = buildFileTree(files);
+  assert.deepEqual(visibleTreeRows(tree, new Set()), tree);
+  assert.deepEqual(
+    visibleTreeRows(tree, new Set(["d:bundle"])).map((row) => row.key),
+    ["d:bundle", "f:2"],
+  );
+  assert.deepEqual(
+    visibleTreeRows(tree, new Set(["d:bundle/sub"])).map((row) => row.key),
+    ["d:bundle", "d:bundle/sub", "f:0", "f:2"],
+  );
+});
+
+test("a highlighted group covers folder descendants exactly once", () => {
+  const tree = buildFileTree(files);
+  assert.deepEqual(indicesForRows(tree, new Set(["d:bundle", "f:1"])), [0, 1]);
+  assert.deepEqual(indicesForRows(tree, new Set(["f:0", "f:2"])), [0, 2]);
+  assert.deepEqual(indicesForRows(tree, new Set()), []);
 });

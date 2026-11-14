@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import DialogFrame from "./DialogFrame.vue";
 import { THEMES, themeById, type ThemeId } from "../theme";
 import type { SettingsDto } from "../types";
 
@@ -33,70 +34,74 @@ function saveDownloadDir(): void {
 </script>
 
 <template>
-  <div class="overlay" @click.self="emit('close')">
-    <div class="dialog settings" role="dialog" aria-modal="true" aria-label="Ustawienia" @keydown.esc="emit('close')">
-      <h2>Ustawienia</h2>
-      <div class="form">
-        <div class="section">
-          <h3>Motyw</h3>
-          <div class="themes">
-            <button
-              v-for="entry in THEMES"
-              :key="entry.id"
-              type="button"
-              class="theme"
-              :aria-pressed="entry.id === theme"
-              @click="emit('theme', entry.id)"
+  <DialogFrame
+    title="Ustawienia"
+    :width="660"
+    :height="560"
+    :min-width="420"
+    :min-height="320"
+    @close="emit('close')"
+  >
+    <div class="form">
+      <div class="section">
+        <h3>Motyw</h3>
+        <div class="themes">
+          <button
+            v-for="entry in THEMES"
+            :key="entry.id"
+            type="button"
+            class="theme"
+            :aria-pressed="entry.id === theme"
+            @click="emit('theme', entry.id)"
+          >
+            <span
+              class="preview"
+              :style="{ background: entry.tokens.bg, borderColor: entry.tokens.line }"
+              aria-hidden="true"
             >
-              <span
-                class="preview"
-                :style="{ background: entry.tokens.bg, borderColor: entry.tokens.line }"
-                aria-hidden="true"
-              >
-                <i :style="{ background: entry.tokens.panel }"></i>
-                <i :style="{ background: entry.tokens.accent }"></i>
-                <i :style="{ background: entry.tokens.text }"></i>
-                <i :style="{ background: entry.tokens.warn }"></i>
-              </span>
-              <span class="theme-name">{{ entry.label }}</span>
-            </button>
-          </div>
-          <p class="hint">{{ current.note }}</p>
+              <i :style="{ background: entry.tokens.panel }"></i>
+              <i :style="{ background: entry.tokens.accent }"></i>
+              <i :style="{ background: entry.tokens.text }"></i>
+              <i :style="{ background: entry.tokens.warn }"></i>
+            </span>
+            <span class="theme-name">{{ entry.label }}</span>
+          </button>
         </div>
+        <p class="hint">{{ current.note }}</p>
+      </div>
 
-        <div class="section">
-          <h3>Limity sesji</h3>
-          <div class="fields">
-            <label for="limit-down">Pobieranie (KiB/s)</label>
-            <input id="limit-down" v-model="downKiB" type="number" min="0" step="16" />
-            <label for="limit-up">Wysyłanie (KiB/s)</label>
-            <input id="limit-up" v-model="upKiB" type="number" min="0" step="16" />
-            <button type="button" @click="applyLimits">Zastosuj</button>
-          </div>
-          <p class="hint">0 oznacza brak limitu. Limit dotyczy całej sesji.</p>
+      <div class="section">
+        <h3>Limity sesji</h3>
+        <div class="fields">
+          <label for="limit-down">Pobieranie (KiB/s)</label>
+          <input id="limit-down" v-model="downKiB" type="number" min="0" step="16" />
+          <label for="limit-up">Wysyłanie (KiB/s)</label>
+          <input id="limit-up" v-model="upKiB" type="number" min="0" step="16" />
+          <button type="button" @click="applyLimits">Zastosuj</button>
         </div>
+        <p class="hint">0 oznacza brak limitu. Limit dotyczy całej sesji.</p>
+      </div>
 
-        <div class="section">
-          <h3>Katalog pobierania</h3>
-          <div class="fields">
-            <input
-              v-model="downloadDir"
-              class="grow"
-              placeholder="C:\\…"
-              autocomplete="off"
-              aria-label="Katalog pobierania"
-            />
-            <button type="button" @click="saveDownloadDir">Zapisz</button>
-          </div>
-          <p class="hint">
-            Nowe zadania trafiają tutaj; istniejące zachowują zapisaną ścieżkę.
-          </p>
+      <div class="section">
+        <h3>Katalog pobierania</h3>
+        <div class="fields">
+          <input
+            v-model="downloadDir"
+            class="grow"
+            placeholder="C:\\…"
+            autocomplete="off"
+            aria-label="Katalog pobierania"
+          />
+          <button type="button" @click="saveDownloadDir">Zapisz</button>
         </div>
+        <p class="hint">
+          Nowe zadania trafiają tutaj; istniejące zachowują zapisaną ścieżkę.
+        </p>
+      </div>
 
-        <div class="dialog-actions">
-          <button type="button" @click="emit('close')">Zamknij</button>
-        </div>
+      <div class="dialog-actions">
+        <button type="button" @click="emit('close')">Zamknij</button>
       </div>
     </div>
-  </div>
+  </DialogFrame>
 </template>

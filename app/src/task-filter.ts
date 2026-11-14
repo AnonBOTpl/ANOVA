@@ -1,4 +1,4 @@
-import { taskTitle } from "./format.ts";
+import { stateLabel, taskTitle } from "./format.ts";
 import type { TaskDto } from "./types";
 
 export type TaskFilter = "all" | "active" | "done" | "paused";
@@ -59,6 +59,68 @@ export function countTasks(tasks: TaskDto[]): TaskCounts {
     done: tasks.filter(isDoneTask).length,
     paused: tasks.filter(isPausedTask).length,
   };
+}
+
+export type TaskSortKey =
+  | "name"
+  | "size"
+  | "progress"
+  | "state"
+  | "eta"
+  | "downloaded"
+  | "uploaded"
+  | "downRate"
+  | "upRate"
+  | "peers"
+  | "leech";
+
+export type SortDirection = "asc" | "desc";
+
+function sortValue(task: TaskDto, key: TaskSortKey): number | string {
+  switch (key) {
+    case "name":
+      return taskTitle(task);
+    case "size":
+      return task.totalBytes;
+    case "progress":
+      return task.progress ?? -1;
+    case "state":
+      return stateLabel(task.state);
+    case "eta":
+      return Math.max(0, task.wantedBytes - task.wantedDoneBytes);
+    case "downloaded":
+      return task.downloadedBytes;
+    case "uploaded":
+      return task.uploadedBytes;
+    case "downRate":
+      return task.downloadRate;
+    case "upRate":
+      return task.uploadRate;
+    case "peers":
+      return task.peers;
+    case "leech":
+      return task.leechers;
+  }
+}
+
+/** Sorts a copy of the visible list; the name breaks ties, then the task id. */
+export function sortTasks(
+  tasks: TaskDto[],
+  key: TaskSortKey,
+  direction: SortDirection,
+): TaskDto[] {
+  const order = direction === "asc" ? 1 : -1;
+  return [...tasks].sort((left, right) => {
+    const first = sortValue(left, key);
+    const second = sortValue(right, key);
+    const difference =
+      typeof first === "string" || typeof second === "string"
+        ? String(first).localeCompare(String(second), "pl")
+        : first - second;
+    if (difference !== 0) return difference * order;
+    const byName = taskTitle(left).localeCompare(taskTitle(right), "pl");
+    return byName !== 0 ? byName : left.taskId.localeCompare(right.taskId);
+  });
 }
 
 export function totalRates(tasks: TaskDto[]): { download: number; upload: number } {

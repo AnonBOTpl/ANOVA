@@ -9,6 +9,7 @@ import {
   isDoneTask,
   isPausedTask,
   kibInputToBps,
+  sortTasks,
   totalRates,
 } from "../../src/task-filter.ts";
 import type { TaskDto } from "../../src/types.ts";
@@ -82,6 +83,48 @@ test("rates are summed over every task", () => {
   ];
   assert.deepEqual(totalRates(tasks), { download: 350, upload: 50 });
   assert.deepEqual(totalRates([]), { download: 0, upload: 0 });
+});
+
+test("sorting follows a column and reverses on the second click", () => {
+  const alpha = task({
+    taskId: "alpha",
+    files: [{ index: 0, path: "Alpha/file.bin", size: 1, selected: true }],
+    totalBytes: 300,
+    progress: 0.2,
+    wantedBytes: 300,
+    wantedDoneBytes: 60,
+  });
+  const beta = task({
+    taskId: "beta",
+    files: [{ index: 0, path: "Beta/file.bin", size: 1, selected: true }],
+    totalBytes: 100,
+    progress: 0.9,
+    wantedBytes: 100,
+    wantedDoneBytes: 90,
+  });
+  const tasks = [beta, alpha];
+
+  assert.deepEqual(sortTasks(tasks, "name", "asc").map((entry) => entry.taskId), [
+    "alpha",
+    "beta",
+  ]);
+  assert.deepEqual(sortTasks(tasks, "name", "desc").map((entry) => entry.taskId), [
+    "beta",
+    "alpha",
+  ]);
+  assert.deepEqual(sortTasks(tasks, "size", "desc").map((entry) => entry.taskId), [
+    "alpha",
+    "beta",
+  ]);
+  assert.deepEqual(sortTasks(tasks, "progress", "desc").map((entry) => entry.taskId), [
+    "beta",
+    "alpha",
+  ]);
+  assert.deepEqual(sortTasks(tasks, "eta", "asc").map((entry) => entry.taskId), [
+    "beta",
+    "alpha",
+  ]);
+  assert.deepEqual(tasks.map((entry) => entry.taskId), ["beta", "alpha"]);
 });
 
 test("bar input treats empty and invalid values as no limit", () => {

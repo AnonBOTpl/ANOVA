@@ -40,6 +40,16 @@ const settingsOpen = ref(false);
 const events = ref<LogEntry[]>([]);
 const busy = ref(false);
 
+const BOTTOM_HEIGHT_KEY = "anova.bottom-height";
+const MIN_BOTTOM_HEIGHT = 120;
+const bottomHeight = ref(216);
+try {
+  const stored = Number(window.localStorage.getItem(BOTTOM_HEIGHT_KEY));
+  if (Number.isFinite(stored) && stored >= MIN_BOTTOM_HEIGHT) bottomHeight.value = stored;
+} catch {
+  // The default height holds when the cache is unavailable.
+}
+
 const filterOptions: Array<{ id: TaskFilter; label: string }> = [
   { id: "all", label: "Wszystkie" },
   { id: "active", label: "Aktywne" },
@@ -253,6 +263,42 @@ function startResize(direction: ResizeDirection): void {
   currentWindow()
     .startResizeDragging(direction)
     .catch((error: unknown) => pushLog(`okno: ${describeError(error)}`, true));
+}
+
+function clampBottomHeight(value: number): number {
+  const maximum = Math.max(MIN_BOTTOM_HEIGHT, window.innerHeight - 220);
+  return Math.min(maximum, Math.max(MIN_BOTTOM_HEIGHT, Math.round(value)));
+}
+
+/** The splitter above the details panel works like a classic window divider. */
+function startPanelResize(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const handle = event.currentTarget as HTMLElement;
+  const startY = event.clientY;
+  const startHeight = bottomHeight.value;
+  handle.setPointerCapture(event.pointerId);
+  document.body.classList.add("panel-resize");
+
+  const move = (moveEvent: PointerEvent): void => {
+    if (moveEvent.pointerId !== event.pointerId) return;
+    bottomHeight.value = clampBottomHeight(startHeight - (moveEvent.clientY - startY));
+  };
+  const finish = (): void => {
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", finish);
+    handle.removeEventListener("pointercancel", finish);
+    document.body.classList.remove("panel-resize");
+    try {
+      window.localStorage.setItem(BOTTOM_HEIGHT_KEY, String(bottomHeight.value));
+    } catch {
+      // The height still holds for this session.
+    }
+  };
+
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", finish);
+  handle.addEventListener("pointercancel", finish);
 }
 
 /** The palette changes first, so the switch is immediate; a rejected save puts it back. */
@@ -485,10 +531,20 @@ onUnmounted(() => {
       @select="selectedTaskId = $event"
     />
 
+    <div
+      v-if="available"
+      class="panel-splitter"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Zmień wysokość dolnego panelu"
+      title="Przeciągnij, aby zmienić wysokość panelu"
+      @pointerdown="startPanelResize"
+    ></div>
     <BottomPanel
       v-if="available"
       :task="selectedTask"
       :events="events"
+      :style="{ flexBasis: `${bottomHeight}px`, height: `${bottomHeight}px` }"
       @selection="applySelection"
     />
 

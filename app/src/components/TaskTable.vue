@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import {
   etaLabel,
   formatBytes,
@@ -10,9 +10,10 @@ import {
   stateTone,
   taskTitle,
 } from "../format";
+import { sortTasks, type SortDirection, type TaskSortKey } from "../task-filter";
 import type { TaskDto } from "../types";
 
-defineProps<{ tasks: TaskDto[]; total: number; selected: string | null }>();
+const props = defineProps<{ tasks: TaskDto[]; total: number; selected: string | null }>();
 
 defineEmits<{ (event: "select", taskId: string): void }>();
 
@@ -32,15 +33,74 @@ const COLUMNS = {
 } as const;
 type ColumnKey = keyof typeof COLUMNS;
 
+interface Header {
+  key: TaskSortKey;
+  label: string;
+  width?: ColumnKey;
+  numeric?: boolean;
+  title?: string;
+}
+
+/** One entry per grid column, in the same order as the row cells. */
+const HEADERS: Header[] = [
+  { key: "name", label: "Nazwa" },
+  { key: "size", label: "Rozmiar", width: "size", numeric: true },
+  { key: "progress", label: "Postęp", width: "progress" },
+  { key: "state", label: "Stan", width: "state" },
+  {
+    key: "eta",
+    label: "Pozostało",
+    width: "eta",
+    numeric: true,
+    title: "Szacowany czas do końca wybranego podzbioru; kliknięcie sortuje po pozostałych bajtach",
+  },
+  { key: "downloaded", label: "Pobrane", width: "downloaded", numeric: true },
+  { key: "uploaded", label: "Wysłane", width: "uploaded", numeric: true },
+  {
+    key: "downRate",
+    label: "Pręd. ↓",
+    width: "downRate",
+    numeric: true,
+    title: "Prędkość pobierania",
+  },
+  {
+    key: "upRate",
+    label: "Pręd. ↑",
+    width: "upRate",
+    numeric: true,
+    title: "Prędkość wysyłania",
+  },
+  {
+    key: "peers",
+    label: "Seed / Peery",
+    width: "peers",
+    numeric: true,
+    title: "Seedy / połączone peery",
+  },
+  {
+    key: "leech",
+    label: "Leech",
+    width: "leech",
+    numeric: true,
+    title: "Leechowie w swarmie, którzy nie ukończyli pobierania",
+  },
+];
+
 const MIN_WIDTH = 64;
 const MAX_WIDTH = 320;
 const STORAGE_KEY = "anova.task-columns";
 
 const widths = ref<Record<ColumnKey, number>>({ ...COLUMNS });
+const sortKey = ref<TaskSortKey | null>(null);
+const sortDirection = ref<SortDirection>("asc");
 
 const gridTemplate = computed(
   () =>
     `22px minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.eta}px ${widths.value.downloaded}px ${widths.value.uploaded}px ${widths.value.downRate}px ${widths.value.upRate}px ${widths.value.peers}px ${widths.value.leech}px`,
+);
+
+const sortedTasks = computed(() =>
+  sortKey.value ? sortTasks(props.tasks, sortKey.value, sortDirection.value) : props.tasks,
 );
 
 function clamp(value: number): number {
@@ -69,7 +129,25 @@ function store(): void {
   }
 }
 
-onMounted(readStored);
+readStored();
+
+function toggleSort(key: TaskSortKey): void {
+  if (sortKey.value === key) {
+    sortDirection.value = sortDirection.value === "asc" ? "desc" : "asc";
+  } else {
+    sortKey.value = key;
+    sortDirection.value = "asc";
+  }
+}
+
+function ariaSort(key: TaskSortKey): "none" | "ascending" | "descending" {
+  if (sortKey.value !== key) return "none";
+  return sortDirection.value === "asc" ? "ascending" : "descending";
+}
+
+function startHeaderDrag(header: Header, event: PointerEvent): void {
+  if (header.width) startDrag(header.width, event);
+}
 
 function startDrag(key: ColumnKey, event: PointerEvent): void {
   if (event.button !== 0) return;
@@ -101,111 +179,34 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
   <section class="tasks" aria-label="Zadania">
     <div class="row head" role="row" :style="{ gridTemplateColumns: gridTemplate }">
       <div></div>
-      <div>Nazwa</div>
-      <div>
-        Rozmiar
+      <div
+        v-for="header in HEADERS"
+        :key="header.key"
+        :class="['sortable', { num: header.numeric }]"
+        role="columnheader"
+        :aria-sort="ariaSort(header.key)"
+        :title="header.title ?? `Sortuj według: ${header.label}`"
+        @click="toggleSort(header.key)"
+      >
+        {{ header.label }}<span
+          v-if="sortKey === header.key"
+          class="sort-arrow"
+          aria-hidden="true"
+        >{{ sortDirection === "asc" ? "▲" : "▼" }}</span>
         <span
+          v-if="header.width"
           class="grip"
           role="separator"
           aria-orientation="vertical"
           title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('size', $event)"
-        ></span>
-      </div>
-      <div>
-        Postęp
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('progress', $event)"
-        ></span>
-      </div>
-      <div>
-        Stan
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('state', $event)"
-        ></span>
-      </div>
-      <div class="num" title="Szacowany czas do końca wybranego podzbioru">
-        Pozostało
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('eta', $event)"
-        ></span>
-      </div>
-      <div class="num">
-        Pobrane
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('downloaded', $event)"
-        ></span>
-      </div>
-      <div class="num">
-        Wysłane
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('uploaded', $event)"
-        ></span>
-      </div>
-      <div class="num" title="Prędkość pobierania">
-        Pręd. ↓
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('downRate', $event)"
-        ></span>
-      </div>
-      <div class="num" title="Prędkość wysyłania">
-        Pręd. ↑
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('upRate', $event)"
-        ></span>
-      </div>
-      <div class="num" title="Seedy / połączone peery">
-        Seed / Peery
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('peers', $event)"
-        ></span>
-      </div>
-      <div class="num" title="Leechowie w swarmie, którzy nie ukończyli pobierania">
-        Leech
-        <span
-          class="grip"
-          role="separator"
-          aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown="startDrag('leech', $event)"
+          @pointerdown.stop="startHeaderDrag(header, $event)"
+          @click.stop
         ></span>
       </div>
     </div>
     <div class="body">
       <div
-        v-for="task in tasks"
+        v-for="task in sortedTasks"
         :key="task.taskId"
         :class="['row', 'task', { selected: task.taskId === selected }]"
         :style="{ gridTemplateColumns: gridTemplate }"
