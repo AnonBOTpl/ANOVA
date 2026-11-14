@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anon_engine_core::{
     AddInput, AdvancedOptions, Backend, BackendAddRequest, BackendEvent, BackendStatus,
-    EngineError, EngineFuture, FileEntry, SessionLimits, TaskId, TorrentKey,
+    EngineError, EngineFuture, FileEntry, SessionLimits, TaskId, TorrentKey, TorrentLimits,
 };
 use rbtorrent::AddTorrentParams;
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -207,6 +207,19 @@ impl Backend for LibtorrentBackend {
         Box::pin(self.roundtrip(move |reply| Command::SetAdvanced {
             task_id,
             advanced,
+            reply,
+        }))
+    }
+
+    fn set_torrent_limits<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        limits: TorrentLimits,
+    ) -> EngineFuture<'a, ()> {
+        let task_id = task_id.clone();
+        Box::pin(self.roundtrip(move |reply| Command::SetTorrentLimits {
+            task_id,
+            limits,
             reply,
         }))
     }

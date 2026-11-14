@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use anon_engine_core::{
     AddInput, AdvancedOptions, Backend, BackendAddRequest, BackendEvent, EngineState, TaskId,
-    TorrentSource,
+    TorrentLimits, TorrentSource,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use rbtorrent::AddTorrentParams;
@@ -102,6 +102,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 selected: vec![0, 1],
                 paused: false,
                 advanced: AdvancedOptions::default(),
+                limits: TorrentLimits::default(),
             },
         )
         .await
@@ -141,6 +142,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 selected: Vec::new(),
                 paused: false,
                 advanced: AdvancedOptions::default(),
+                limits: TorrentLimits::default(),
             },
         )
         .await
@@ -253,6 +255,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 selected: Vec::new(),
                 paused: false,
                 advanced: AdvancedOptions::default(),
+                limits: TorrentLimits::default(),
             },
         )
         .await;
@@ -329,6 +332,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 selected: Vec::new(),
                 paused: false,
                 advanced: AdvancedOptions::default(),
+                limits: TorrentLimits::default(),
             },
         )
         .await

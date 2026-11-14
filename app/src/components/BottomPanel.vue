@@ -1,22 +1,38 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { formatBytes, stateLabel } from "../format";
-import type { LogEntry, TaskDto } from "../types";
+import type { LimitsDto, LogEntry, TaskDto } from "../types";
 
 const props = defineProps<{
   task: TaskDto | null;
   events: LogEntry[];
 }>();
 
-const emit = defineEmits<{ (event: "selection", selected: number[]): void }>();
+const emit = defineEmits<{
+  (event: "selection", selected: number[]): void;
+  (event: "limits", limits: LimitsDto): void;
+}>();
 
 const tab = ref<"files" | "events">("files");
 const draft = ref<number[]>([]);
+const limitDown = ref("0");
+const limitUp = ref("0");
 
 watch(
   () => props.task?.files,
   (files) => {
     draft.value = (files ?? []).filter((file) => file.selected).map((file) => file.index);
+  },
+  { immediate: true, deep: true },
+);
+
+// The inputs follow the selected task, so switching rows never shows the
+// previous task's caps as if they belonged to the new one.
+watch(
+  () => props.task?.limits,
+  (limits) => {
+    limitDown.value = String(Math.round((limits?.downloadBps ?? 0) / 1024));
+    limitUp.value = String(Math.round((limits?.uploadBps ?? 0) / 1024));
   },
   { immediate: true, deep: true },
 );
@@ -53,6 +69,13 @@ function selectAll(): void {
 
 function selectNone(): void {
   commit([]);
+}
+
+function applyLimits(): void {
+  emit("limits", {
+    downloadBps: Math.max(0, Math.round(Number(limitDown.value) * 1024)) || 0,
+    uploadBps: Math.max(0, Math.round(Number(limitUp.value) * 1024)) || 0,
+  });
 }
 </script>
 
@@ -116,6 +139,34 @@ function selectNone(): void {
       <div v-for="entry in events" :key="entry.id" :class="['line', { bad: entry.bad }]">
         <span class="seq">#{{ entry.id }}</span>{{ entry.text }}
       </div>
+    </div>
+
+    <div v-if="task" class="task-limits">
+      <span class="label">Limity zadania</span>
+      <label>
+        ↓
+        <input
+          v-model="limitDown"
+          type="number"
+          min="0"
+          step="16"
+          aria-label="Limit pobierania zadania w KiB/s"
+        />
+        KiB/s
+      </label>
+      <label>
+        ↑
+        <input
+          v-model="limitUp"
+          type="number"
+          min="0"
+          step="16"
+          aria-label="Limit wysyłania zadania w KiB/s"
+        />
+        KiB/s
+      </label>
+      <button type="button" @click="applyLimits">Zastosuj</button>
+      <span class="hint">0 = tylko limit sesji</span>
     </div>
 
     <div v-if="tab === 'files' && task && task.files.length > 0" class="panel-foot">

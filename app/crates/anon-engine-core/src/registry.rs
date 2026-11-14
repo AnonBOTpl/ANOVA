@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::store::{TaskRecord, TaskStore, TorrentSource, find_overlapping};
-use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey};
+use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey, TorrentLimits};
 
 /// Outcome of asking the registry to add a torrent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +223,26 @@ impl TaskRegistry {
             return Ok(());
         }
         record.selected_files = selected;
+        state.store.update(record)
+    }
+
+    /// Persists per-torrent caps. Idempotent, so applying the same values does
+    /// not rewrite the file.
+    pub fn set_limits(&self, task_id: &TaskId, limits: TorrentLimits) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.limits == limits {
+            return Ok(());
+        }
+        record.limits = limits;
         state.store.update(record)
     }
 

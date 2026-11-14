@@ -25,6 +25,7 @@ function task(overrides: Partial<TaskDto> = {}): TaskDto {
     uploadedBytes: 0,
     downloadRate: 0,
     uploadRate: 0,
+    limits: { downloadBps: 0, uploadBps: 0 },
     peers: 0,
     seeds: 0,
     leechers: 0,

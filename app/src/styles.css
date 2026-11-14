@@ -630,6 +630,31 @@ body.column-resize {
   white-space: nowrap;
 }
 
+.task-limits {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--tool);
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.task-limits .label {
+  color: var(--text);
+}
+
+.task-limits label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.task-limits input {
+  width: 62px;
+}
+
 .panel-foot {
   display: flex;
   align-items: center;

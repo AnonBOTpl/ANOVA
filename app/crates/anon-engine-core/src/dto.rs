@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{EngineError, SessionLimits, TaskId, TorrentState};
+use crate::{EngineError, SessionLimits, TaskId, TorrentLimits, TorrentState};
 
 /// What the user adds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +150,8 @@ pub struct TorrentSnapshot {
     /// Payload rates of the running session, bytes per second.
     pub download_rate: u32,
     pub upload_rate: u32,
+    /// Per-torrent caps; zero means the global session limit is the only cap.
+    pub limits: TorrentLimits,
     /// Peers connected to this torrent right now.
     pub peers: u32,
     /// Seeds the swarm reports for this torrent.
@@ -220,6 +222,10 @@ pub enum EngineEventKind {
     LimitsChanged {
         limits: SessionLimits,
     },
+    TorrentLimitsChanged {
+        task_id: TaskId,
+        limits: TorrentLimits,
+    },
     TaskRemoved {
         task_id: TaskId,
     },
@@ -242,6 +248,7 @@ mod tests {
             uploaded_bytes: 0,
             download_rate: 0,
             upload_rate: 0,
+            limits: TorrentLimits::default(),
             peers: 0,
             seeds: 0,
             leechers: 0,

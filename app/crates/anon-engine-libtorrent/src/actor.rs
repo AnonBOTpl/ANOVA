@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use anon_engine_core::{
     AdvancedOptions, BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState,
-    FileEntry, SessionLimits, TaskId, TorrentKey, TorrentSource, TorrentState,
+    FileEntry, SessionLimits, TaskId, TorrentKey, TorrentLimits, TorrentSource, TorrentState,
 };
 use rbtorrent::{
     AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -79,6 +79,11 @@ pub(crate) enum Command {
     SetAdvanced {
         task_id: TaskId,
         advanced: AdvancedOptions,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
+    SetTorrentLimits {
+        task_id: TaskId,
+        limits: TorrentLimits,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
     Status {
@@ -343,6 +348,13 @@ async fn handle(
         } => {
             let _ = reply.send(set_advanced(session, &state.keys, &task_id, advanced));
         }
+        Command::SetTorrentLimits {
+            task_id,
+            limits,
+            reply,
+        } => {
+            let _ = reply.send(set_torrent_limits(session, &state.keys, &task_id, limits));
+        }
         Command::Status { task_id, reply } => {
             let _ = reply.send(status(session, &state.keys, &task_id));
         }
@@ -409,6 +421,10 @@ fn params_for(
     // value, and leaving a bit untouched would make the dialog's choice lie.
     flags = (flags & !advanced_mask()) | advanced_flags(request.advanced);
     params.set_flags(flags);
+    // Set them at add time as well as at restore: a magnet may start payload
+    // before the UI can issue a separate command. Zero removes the cap.
+    params.set_download_limit(request.limits.download_bps_i32());
+    params.set_upload_limit(request.limits.upload_bps_i32());
     Ok(params)
 }
 
@@ -500,6 +516,21 @@ fn set_advanced(
     let handle = find_handle(session, keys, task_id)?;
     handle.set_flags(advanced_flags(advanced).bits(), advanced_mask().bits());
     Ok(())
+}
+
+fn set_torrent_limits(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+    limits: TorrentLimits,
+) -> Result<(), EngineError> {
+    let handle = find_handle(session, keys, task_id)?;
+    handle
+        .set_download_limit(limits.download_bps_i32())
+        .map_err(map_engine_error)?;
+    handle
+        .set_upload_limit(limits.upload_bps_i32())
+        .map_err(map_engine_error)
 }
 
 fn find_handle<'s>(
@@ -892,6 +923,7 @@ mod tests {
             selected: Vec::new(),
             paused: false,
             advanced,
+            limits: TorrentLimits::default(),
         }
     }
 
@@ -918,6 +950,15 @@ mod tests {
         assert!(has(on.flags(), TorrentFlags::SUPER_SEEDING));
         assert!(has(on.flags(), TorrentFlags::DISABLE_PEX));
         assert!(has(on.flags(), TorrentFlags::DISABLE_DHT));
+    }
+
+    #[test]
+    fn params_carry_per_torrent_limits() {
+        let mut request = request(AdvancedOptions::default());
+        request.limits = TorrentLimits::new(65_536, 32_768).expect("limits");
+        let params = params_for(&request, None).expect("params");
+        assert_eq!(params.download_limit(), 65_536);
+        assert_eq!(params.upload_limit(), 32_768);
     }
 
     #[test]

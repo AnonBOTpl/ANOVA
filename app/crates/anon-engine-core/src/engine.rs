@@ -24,7 +24,7 @@ use crate::events::{EventBus, EventStream};
 use crate::store::{TaskRecord, TorrentSource};
 use crate::{
     AddDecision, EngineError, EngineFuture, SessionLimits, TaskId, TaskRegistry, TorrentKey,
-    TorrentState,
+    TorrentLimits, TorrentState,
 };
 
 pub trait TorrentEngine {
@@ -76,8 +76,7 @@ pub trait TorrentEngine {
     fn set_torrent_limits<'a>(
         &'a self,
         task_id: &'a TaskId,
-        download_bps: i64,
-        upload_bps: i64,
+        limits: TorrentLimits,
     ) -> EngineFuture<'a, ()>;
 
     fn set_file_priorities<'a>(
@@ -227,6 +226,7 @@ impl<B: Backend> EngineService<B> {
             selected: options.selected,
             paused: options.paused,
             advanced: options.advanced,
+            limits: TorrentLimits::default(),
         };
         match self.backend.add(task_id.clone(), request).await {
             Ok(()) => match self.registry.commit_add(&task_id) {
@@ -315,6 +315,7 @@ impl<B: Backend> EngineService<B> {
                 selected: record.selected_files.clone(),
                 paused: record.paused,
                 advanced: record.advanced,
+                limits: record.limits,
             };
             if let Err(error) = self.backend.add(record.task_id.clone(), request).await {
                 failures.push((record.task_id.clone(), error.clone()));
@@ -374,6 +375,7 @@ impl<B: Backend> EngineService<B> {
             selected: Vec::new(),
             paused: false,
             advanced: AdvancedOptions::default(),
+            limits: TorrentLimits::default(),
         };
         if let Err(error) = self.backend.add(preview_id.clone(), request).await {
             let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
@@ -706,6 +708,24 @@ impl<B: Backend> EngineService<B> {
         Ok(())
     }
 
+    async fn set_torrent_limits_impl(
+        &self,
+        task_id: &TaskId,
+        limits: TorrentLimits,
+    ) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        self.backend.set_torrent_limits(task_id, limits).await?;
+        // Persisted after the engine accepted the caps, so a restart restores
+        // exactly what the running torrent is using.
+        self.registry.set_limits(task_id, limits)?;
+        self.publish(EngineEventKind::TorrentLimitsChanged {
+            task_id: task_id.clone(),
+            limits,
+        });
+        Ok(())
+    }
+
     async fn set_session_limits_impl(&self, limits: SessionLimits) -> Result<(), EngineError> {
         self.ensure_running()?;
         self.backend.set_session_limits(limits).await?;
@@ -738,6 +758,7 @@ impl<B: Backend> EngineService<B> {
                     uploaded_bytes: status.uploaded_bytes,
                     download_rate: status.download_rate,
                     upload_rate: status.upload_rate,
+                    limits: record.limits,
                     peers: status.peers,
                     seeds: status.seeds,
                     leechers: status.leechers,
@@ -757,6 +778,7 @@ impl<B: Backend> EngineService<B> {
                     uploaded_bytes: 0,
                     download_rate: 0,
                     upload_rate: 0,
+                    limits: record.limits,
                     peers: 0,
                     seeds: 0,
                     leechers: 0,
@@ -942,11 +964,10 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 
     fn set_torrent_limits<'a>(
         &'a self,
-        _task_id: &'a TaskId,
-        _download_bps: i64,
-        _upload_bps: i64,
+        task_id: &'a TaskId,
+        limits: TorrentLimits,
     ) -> EngineFuture<'a, ()> {
-        Box::pin(async { Err(EngineError::not_implemented("set_torrent_limits")) })
+        Box::pin(self.set_torrent_limits_impl(task_id, limits))
     }
 
     fn set_file_priorities<'a>(
@@ -1277,6 +1298,51 @@ mod tests {
             .last_add_request()
             .expect("restore request");
         assert_eq!(request.advanced, advanced);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn per_torrent_limits_are_forwarded_persisted_and_restored() {
+        let dir = temp_dir("engine-torrent-limits");
+        let limits = TorrentLimits::new(65_536, 0).expect("valid limits");
+        let task_id = {
+            let backend = FakeBackend::new(key(37));
+            let engine = service(&dir, backend).await;
+            let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+            engine
+                .set_torrent_limits(&outcome.task_id, limits)
+                .await
+                .expect("set limits");
+            assert_eq!(engine.backend().torrent_limits(), limits);
+            assert_eq!(
+                engine.snapshot().await.expect("snapshot").tasks[0].limits,
+                limits
+            );
+            engine.shutdown().await.expect("shutdown");
+            outcome.task_id
+        };
+
+        let backend = FakeBackend::new(key(37));
+        let engine = service(&dir, backend).await;
+        assert!(engine.restore().await.is_empty());
+        let request = engine
+            .backend()
+            .last_add_request()
+            .expect("restore request");
+        assert_eq!(request.limits, limits);
+        assert_eq!(
+            engine
+                .snapshot()
+                .await
+                .expect("snapshot")
+                .tasks
+                .iter()
+                .find(|task| task.task_id == task_id)
+                .expect("restored task")
+                .limits,
+            limits
+        );
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1885,10 +1951,6 @@ mod tests {
 
         for (operation, result) in [
             ("queue_move", engine.queue_move(&task_id, 1).await),
-            (
-                "set_torrent_limits",
-                engine.set_torrent_limits(&task_id, 0, 0).await,
-            ),
             (
                 "set_file_priorities",
                 engine.set_file_priorities(&task_id, vec![(0, 4)]).await,

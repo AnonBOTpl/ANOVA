@@ -7,7 +7,7 @@
 
 use anon_engine_core::{
     AddOutcome, EngineError, EngineEvent, EngineEventKind, FileEntry, PreviewSnapshot,
-    PreviewStart, SessionLimits, Snapshot, TorrentSnapshot, TorrentState,
+    PreviewStart, SessionLimits, Snapshot, TorrentLimits, TorrentSnapshot, TorrentState,
 };
 use serde::Serialize;
 
@@ -137,6 +137,15 @@ impl From<SessionLimits> for LimitsDto {
     }
 }
 
+impl From<TorrentLimits> for LimitsDto {
+    fn from(limits: TorrentLimits) -> LimitsDto {
+        LimitsDto {
+            download_bps: limits.download_bytes_per_sec(),
+            upload_bps: limits.upload_bytes_per_sec(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDto {
@@ -149,6 +158,8 @@ pub struct TaskDto {
     pub uploaded_bytes: u64,
     pub download_rate: u32,
     pub upload_rate: u32,
+    /// Per-torrent caps; zero means no cap beyond the session limit.
+    pub limits: LimitsDto,
     pub peers: u32,
     pub seeds: u32,
     pub leechers: u32,
@@ -175,6 +186,7 @@ impl From<TorrentSnapshot> for TaskDto {
             uploaded_bytes: task.uploaded_bytes,
             download_rate: task.download_rate,
             upload_rate: task.upload_rate,
+            limits: LimitsDto::from(task.limits),
             peers: task.peers,
             seeds: task.seeds,
             leechers: task.leechers,
@@ -325,6 +337,10 @@ pub enum EventKindDto {
     LimitsChanged {
         limits: LimitsDto,
     },
+    TorrentLimitsChanged {
+        task_id: String,
+        limits: LimitsDto,
+    },
     TaskRemoved {
         task_id: String,
     },
@@ -363,6 +379,12 @@ impl From<EngineEventKind> for EventKindDto {
             EngineEventKind::LimitsChanged { limits } => EventKindDto::LimitsChanged {
                 limits: LimitsDto::from(limits),
             },
+            EngineEventKind::TorrentLimitsChanged { task_id, limits } => {
+                EventKindDto::TorrentLimitsChanged {
+                    task_id: task_id.to_string(),
+                    limits: LimitsDto::from(limits),
+                }
+            }
             EngineEventKind::TaskRemoved { task_id } => EventKindDto::TaskRemoved {
                 task_id: task_id.to_string(),
             },
@@ -500,6 +522,7 @@ mod tests {
             uploaded_bytes: 0,
             download_rate: 0,
             upload_rate: 0,
+            limits: Default::default(),
             peers: 3,
             seeds: 7,
             leechers: 4,
@@ -510,5 +533,7 @@ mod tests {
         let json = serde_json::to_value(task).expect("task json");
         assert_eq!(json["seeds"], 7);
         assert_eq!(json["peers"], 3);
+        assert_eq!(json["limits"]["downloadBps"], 0);
+        assert_eq!(json["limits"]["uploadBps"], 0);
     }
 }

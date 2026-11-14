@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anon_engine_core::{
     AddInput, AddOptions, AdvancedOptions, CommitOptions, EngineError, EngineService, EventStream,
-    EventStreamError, FileSelection, SessionLimits, Snapshot, TaskId, TorrentEngine,
+    EventStreamError, FileSelection, SessionLimits, Snapshot, TaskId, TorrentEngine, TorrentLimits,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use ipc::{
@@ -728,6 +728,23 @@ async fn set_selection(
 }
 
 #[tauri::command]
+async fn set_torrent_limits(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    download_bps: i64,
+    upload_bps: i64,
+) -> Result<LimitsDto, IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    let limits = TorrentLimits::new(download_bps, upload_bps).map_err(IpcError::from)?;
+    state
+        .engine
+        .set_torrent_limits(&task_id, limits)
+        .await
+        .map_err(IpcError::from)?;
+    Ok(LimitsDto::from(limits))
+}
+
+#[tauri::command]
 async fn set_session_limits(
     state: tauri::State<'_, AppState>,
     download_bps: i64,
@@ -982,6 +999,7 @@ pub fn run() {
             remove,
             files,
             set_selection,
+            set_torrent_limits,
             set_session_limits,
             snapshot,
             settings,

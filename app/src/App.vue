@@ -234,6 +234,19 @@ async function applySelection(selected: number[]): Promise<void> {
   });
 }
 
+async function applyTaskLimits(next: LimitsDto): Promise<void> {
+  const task = selectedTask.value;
+  if (!task) return;
+  await run("set_torrent_limits", async () => {
+    await invoke("set_torrent_limits", {
+      taskId: task.taskId,
+      downloadBps: next.downloadBps,
+      uploadBps: next.uploadBps,
+    });
+    await refresh();
+  });
+}
+
 async function applyLimits(next: { downloadBps: number; uploadBps: number }): Promise<void> {
   await run("set_session_limits", async () => {
     limits.value = await invoke<LimitsDto>("set_session_limits", next);
@@ -560,6 +573,7 @@ onUnmounted(() => {
       :events="events"
       :style="{ flexBasis: `${bottomHeight}px`, height: `${bottomHeight}px` }"
       @selection="applySelection"
+      @limits="applyTaskLimits"
     />
 
     <footer class="statusbar">

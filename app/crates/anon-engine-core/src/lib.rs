@@ -32,7 +32,7 @@ pub use dto::{
 pub use engine::{EngineService, TorrentEngine};
 pub use error::EngineError;
 pub use events::{EventStream, EventStreamError};
-pub use limits::{MAX_LIMIT_BPS, SessionLimits, validate_limit_bps};
+pub use limits::{MAX_LIMIT_BPS, SessionLimits, TorrentLimits, validate_limit_bps};
 pub use registry::{AddDecision, TaskRegistry};
 pub use state::{EngineState, TorrentState};
 pub use store::{TaskRecord, TaskStore, TorrentSource};

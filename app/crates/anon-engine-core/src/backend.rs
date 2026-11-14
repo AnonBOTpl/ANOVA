@@ -10,7 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::store::TorrentSource;
 use crate::{
     AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits,
-    TaskId, TorrentKey,
+    TaskId, TorrentKey, TorrentLimits,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +26,9 @@ pub struct BackendAddRequest {
     pub paused: bool,
     /// Per-torrent network and seeding switches, applied at add time.
     pub advanced: AdvancedOptions,
+    /// Per-torrent caps, applied at add time and on restore. Zero means no
+    /// additional cap.
+    pub limits: TorrentLimits,
 }
 
 /// A point-in-time report from the engine about one torrent.
@@ -109,6 +112,14 @@ pub trait Backend: Send + Sync + 'static {
         &'a self,
         task_id: &'a TaskId,
         advanced: AdvancedOptions,
+    ) -> EngineFuture<'a, ()>;
+
+    /// Applies per-torrent caps to an attached torrent. Zero removes the extra
+    /// cap but never disables the session limit.
+    fn set_torrent_limits<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        limits: TorrentLimits,
     ) -> EngineFuture<'a, ()>;
 
     /// Last known status, or `None` when the task is not attached to the

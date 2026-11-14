@@ -1,9 +1,10 @@
-//! Global session limits.
+//! Session and per-torrent limits.
 //!
 //! Zero means "no limit" in both directions, matching the engine's session
-//! settings. Negative values are rejected rather than silently reinterpreted,
-//! and values above the engine's `i32` range are rejected because the engine
-//! cannot represent them.
+//! settings. For a torrent it means "no additional cap": the global session
+//! limit still applies. Negative values are rejected rather than silently
+//! reinterpreted, and values above the engine's `i32` range are rejected
+//! because the engine cannot represent them.
 //!
 //! The fields are private and every constructor validates, including
 //! deserialization: a JSON payload from the UI cannot smuggle in a limit the
@@ -77,6 +78,69 @@ impl SessionLimits {
     }
 
     /// The engine limit for the upload direction, safe for the same reason.
+    pub fn upload_bps_i32(&self) -> i32 {
+        self.upload_bytes_per_sec as i32
+    }
+
+    pub fn download_is_unlimited(&self) -> bool {
+        self.download_bytes_per_sec == 0
+    }
+
+    pub fn upload_is_unlimited(&self) -> bool {
+        self.upload_bytes_per_sec == 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(try_from = "TorrentLimitsWire", rename_all = "camelCase")]
+pub struct TorrentLimits {
+    download_bytes_per_sec: u32,
+    upload_bytes_per_sec: u32,
+}
+
+/// Deserialization form for a stored task. Missing fields read as zero, so an
+/// older `tasks.json` gets the same behaviour as a task added without limits.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct TorrentLimitsWire {
+    #[serde(alias = "download_bytes_per_sec")]
+    download_bytes_per_sec: u32,
+    #[serde(alias = "upload_bytes_per_sec")]
+    upload_bytes_per_sec: u32,
+}
+
+impl TryFrom<TorrentLimitsWire> for TorrentLimits {
+    type Error = EngineError;
+
+    fn try_from(wire: TorrentLimitsWire) -> Result<TorrentLimits, EngineError> {
+        TorrentLimits::new(
+            i64::from(wire.download_bytes_per_sec),
+            i64::from(wire.upload_bytes_per_sec),
+        )
+    }
+}
+
+impl TorrentLimits {
+    /// Builds per-torrent caps; zero in a direction means no extra cap.
+    pub fn new(download: i64, upload: i64) -> Result<TorrentLimits, EngineError> {
+        Ok(TorrentLimits {
+            download_bytes_per_sec: validate_limit_bps("download_bytes_per_sec", download)?,
+            upload_bytes_per_sec: validate_limit_bps("upload_bytes_per_sec", upload)?,
+        })
+    }
+
+    pub fn download_bytes_per_sec(&self) -> u32 {
+        self.download_bytes_per_sec
+    }
+
+    pub fn upload_bytes_per_sec(&self) -> u32 {
+        self.upload_bytes_per_sec
+    }
+
+    pub fn download_bps_i32(&self) -> i32 {
+        self.download_bytes_per_sec as i32
+    }
+
     pub fn upload_bps_i32(&self) -> i32 {
         self.upload_bytes_per_sec as i32
     }
@@ -175,6 +239,29 @@ mod tests {
             serde_json::from_str::<SessionLimits>(old).expect("old settings still load"),
             limits
         );
+    }
+
+    #[test]
+    fn torrent_limits_default_to_no_extra_cap() {
+        let limits = TorrentLimits::default();
+        assert_eq!(limits, TorrentLimits::new(0, 0).expect("zero is valid"));
+        assert!(limits.download_is_unlimited());
+        assert!(limits.upload_is_unlimited());
+
+        let capped = TorrentLimits::new(65_536, 0).expect("valid cap");
+        assert_eq!(capped.download_bps_i32(), 65_536);
+        assert_eq!(capped.upload_bps_i32(), 0);
+        assert!(!capped.download_is_unlimited());
+        assert!(capped.upload_is_unlimited());
+    }
+
+    #[test]
+    fn torrent_limits_reject_negative_values_and_load_old_missing_fields() {
+        assert!(TorrentLimits::new(-1, 0).is_err());
+        let old = r#"{"downloadBytesPerSec":65536}"#;
+        let limits: TorrentLimits = serde_json::from_str(old).expect("missing upload field");
+        assert_eq!(limits.download_bytes_per_sec(), 65_536);
+        assert_eq!(limits.upload_bytes_per_sec(), 0);
     }
 
     #[test]

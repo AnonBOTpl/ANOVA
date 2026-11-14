@@ -36,6 +36,8 @@ export interface TaskDto {
   /** Payload rates of the running session, bytes per second. */
   downloadRate: number;
   uploadRate: number;
+  /** Per-torrent caps; zero means the session limit is the only cap. */
+  limits: LimitsDto;
   /** Peers connected right now. */
   peers: number;
   /** Seeds the swarm reports. */
@@ -120,6 +122,7 @@ export type EventKind =
   | { type: "selectionChanged"; taskId: string; selected: number[] }
   | { type: "taskError"; taskId: string; message: string }
   | { type: "limitsChanged"; limits: LimitsDto }
+  | { type: "torrentLimitsChanged"; taskId: string; limits: LimitsDto }
   | { type: "taskRemoved"; taskId: string }
   | { type: "shutdown" }
   | { type: "unknown" };

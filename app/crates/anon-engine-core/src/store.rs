@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey};
+use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey, TorrentLimits};
 
 const SCHEMA_VERSION: u32 = 1;
 const FILE_NAME: &str = "tasks.json";
@@ -50,6 +50,10 @@ pub struct TaskRecord {
     /// PEX. Older files have no such field and read as all-default.
     #[serde(default)]
     pub advanced: AdvancedOptions,
+    /// Per-torrent caps. Zero means no extra cap; the session limit still
+    /// applies. Older files have no such field and read as no extra cap.
+    #[serde(default)]
+    pub limits: TorrentLimits,
     pub created_at_ms: u64,
 }
 
@@ -70,6 +74,7 @@ impl TaskRecord {
             paused,
             selected_files: Vec::new(),
             advanced: AdvancedOptions::default(),
+            limits: TorrentLimits::default(),
             created_at_ms: now_millis(),
         }
     }

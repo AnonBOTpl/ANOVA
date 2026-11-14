@@ -12,7 +12,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 use crate::{
     AddInput, AdvancedOptions, EngineError, EngineFuture, FileEntry, SessionLimits, TaskId,
-    TorrentKey,
+    TorrentKey, TorrentLimits,
 };
 
 #[derive(Clone)]
@@ -35,6 +35,7 @@ pub(crate) struct FakeBackend {
     limits: Mutex<SessionLimits>,
     selection: Mutex<Vec<u32>>,
     advanced: Mutex<AdvancedOptions>,
+    torrent_limits: Mutex<TorrentLimits>,
     last_add: Mutex<Option<BackendAddRequest>>,
     remove_flags: Mutex<Vec<bool>>,
     sink: Mutex<Option<UnboundedSender<BackendEvent>>>,
@@ -53,6 +54,7 @@ impl FakeBackend {
             limits: Mutex::new(SessionLimits::unlimited()),
             selection: Mutex::new(Vec::new()),
             advanced: Mutex::new(AdvancedOptions::default()),
+            torrent_limits: Mutex::new(TorrentLimits::default()),
             last_add: Mutex::new(None),
             remove_flags: Mutex::new(Vec::new()),
             sink: Mutex::new(None),
@@ -83,6 +85,10 @@ impl FakeBackend {
 
     pub(crate) fn advanced(&self) -> AdvancedOptions {
         *self.advanced.lock().expect("fake lock")
+    }
+
+    pub(crate) fn torrent_limits(&self) -> TorrentLimits {
+        *self.torrent_limits.lock().expect("fake lock")
     }
 
     pub(crate) fn last_add_request(&self) -> Option<BackendAddRequest> {
@@ -203,6 +209,16 @@ impl Backend for FakeBackend {
     ) -> EngineFuture<'a, ()> {
         self.record("set_advanced");
         *self.advanced.lock().expect("fake lock") = advanced;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn set_torrent_limits<'a>(
+        &'a self,
+        _task_id: &'a TaskId,
+        limits: TorrentLimits,
+    ) -> EngineFuture<'a, ()> {
+        self.record("set_torrent_limits");
+        *self.torrent_limits.lock().expect("fake lock") = limits;
         Box::pin(async { Ok(()) })
     }
 
