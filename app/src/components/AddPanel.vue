@@ -14,7 +14,13 @@ import {
 } from "../file-tree";
 import { describeError, formatBytes, stateLabel } from "../format";
 import { invoke } from "../ipc";
-import type { AddOutcomeDto, AdvancedOptionsDto, PreviewDto, PreviewStartDto } from "../types";
+import type {
+  AddOutcomeDto,
+  AdvancedOptionsDto,
+  PreviewDto,
+  PreviewStartDto,
+  TrackerDto,
+} from "../types";
 
 const props = defineProps<{ mode: "magnet" | "torrent"; downloadDir: string }>();
 
@@ -43,6 +49,9 @@ const advanced = ref<AdvancedOptionsDto>({
   disablePex: false,
   disableDht: false,
 });
+const trackers = ref<TrackerDto[]>([]);
+const trackerDraft = ref("");
+const trackersReady = ref(false);
 const error = ref("");
 const busy = ref(false);
 
@@ -121,6 +130,9 @@ function resetPreviewState(): void {
   collapsed.value = new Set();
   treeSort.value = { key: "name", direction: "asc" };
   advanced.value = { superSeeding: false, disablePex: false, disableDht: false };
+  trackers.value = [];
+  trackerDraft.value = "";
+  trackersReady.value = false;
   marquee.value = null;
   treeDrag = null;
   treeReady = false;
@@ -207,6 +219,10 @@ async function poll(): Promise<void> {
     const status = await invoke<PreviewDto>("preview_status", { previewId: id });
     if (previewId !== id) return;
     preview.value = status;
+    if (!trackersReady.value) {
+      trackers.value = status.trackers;
+      trackersReady.value = true;
+    }
     if (status.files.length > 0) {
       stopPolling();
       if (!treeReady) {
@@ -242,6 +258,7 @@ async function add(): Promise<void> {
       selected: selected.value,
       paused: paused.value,
       advanced: advanced.value,
+      trackers: trackers.value,
     });
     settled = true;
     stopPolling();
@@ -256,6 +273,17 @@ async function add(): Promise<void> {
   } finally {
     busy.value = false;
   }
+}
+
+function addTracker(): void {
+  const url = trackerDraft.value.trim();
+  if (!url || trackers.value.some((tracker) => tracker.url === url)) return;
+  trackers.value = [...trackers.value, { url, tier: 0 }];
+  trackerDraft.value = "";
+}
+
+function removeTracker(index: number): void {
+  trackers.value = trackers.value.filter((_, current) => current !== index);
 }
 
 function isCollapsed(row: TreeRow): boolean {
@@ -540,6 +568,31 @@ function selectAll(): void {
             Wyłącz DHT dla tego torrenta
           </label>
         </fieldset>
+        <fieldset class="advanced">
+          <legend>Trackery</legend>
+          <p v-if="trackers.length === 0" class="hint">
+            Brak trackerów w źródle. Możesz dodać własny announce URL.
+          </p>
+          <ul v-else class="tracker-list">
+            <li v-for="(tracker, index) in trackers" :key="tracker.url">
+              <span class="tracker-url" :title="tracker.url">{{ tracker.url }}</span>
+              <span v-if="tracker.tier > 0" class="hint">tier {{ tracker.tier }}</span>
+              <button type="button" :disabled="busy" @click="removeTracker(index)">Usuń</button>
+            </li>
+          </ul>
+          <div class="tracker-add">
+            <input
+              v-model="trackerDraft"
+              placeholder="udp://tracker.example:6969/announce"
+              autocomplete="off"
+              aria-label="Nowy tracker"
+              @keydown.enter.prevent="addTracker"
+            />
+            <button type="button" :disabled="busy" @click="addTracker">Dodaj tracker</button>
+          </div>
+          <p class="hint">Lista jest pełna: usunięcie wpisu usuwa tracker z zadania.</p>
+        </fieldset>
+
         <label class="check">
           <input v-model="paused" type="checkbox" />
           Dodaj wstrzymane

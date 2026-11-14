@@ -10,7 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::store::TorrentSource;
 use crate::{
     AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits,
-    TaskId, TorrentKey, TorrentLimits,
+    TaskId, TorrentKey, TorrentLimits, Tracker,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub struct BackendAddRequest {
     /// Per-torrent caps, applied at add time and on restore. Zero means no
     /// additional cap.
     pub limits: TorrentLimits,
+    /// Full tracker list; `None` keeps the source list, `Some([])` removes it.
+    pub trackers: Option<Vec<Tracker>>,
 }
 
 /// A point-in-time report from the engine about one torrent.
@@ -82,6 +84,10 @@ pub trait Backend: Send + Sync + 'static {
     /// added yet, so a rejected input leaves no trace.
     fn identify(&self, input: &AddInput) -> Result<TorrentKey, EngineError>;
 
+    /// Trackers found in the source before it is added. The add dialog edits
+    /// this list so it can replace, not merely append to, the source trackers.
+    fn trackers(&self, input: &AddInput) -> Result<Vec<Tracker>, EngineError>;
+
     /// Starts the torrent. Resolves once the engine accepted it; metadata and
     /// payload progress arrive later.
     fn add(&self, task_id: TaskId, request: BackendAddRequest) -> EngineFuture<'_, ()>;
@@ -120,6 +126,14 @@ pub trait Backend: Send + Sync + 'static {
         &'a self,
         task_id: &'a TaskId,
         limits: TorrentLimits,
+    ) -> EngineFuture<'a, ()>;
+
+    /// Replaces the attached torrent's tracker list. An empty list removes
+    /// every tracker; it does not fall back to the source list.
+    fn set_trackers<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        trackers: Vec<Tracker>,
     ) -> EngineFuture<'a, ()>;
 
     /// Last known status, or `None` when the task is not attached to the

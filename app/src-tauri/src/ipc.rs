@@ -7,7 +7,7 @@
 
 use anon_engine_core::{
     AddOutcome, EngineError, EngineEvent, EngineEventKind, FileEntry, PreviewSnapshot,
-    PreviewStart, SessionLimits, Snapshot, TorrentLimits, TorrentSnapshot, TorrentState,
+    PreviewStart, SessionLimits, Snapshot, TorrentLimits, TorrentSnapshot, TorrentState, Tracker,
 };
 use serde::Serialize;
 
@@ -148,6 +148,22 @@ impl From<TorrentLimits> for LimitsDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TrackerDto {
+    pub url: String,
+    pub tier: u8,
+}
+
+impl From<Tracker> for TrackerDto {
+    fn from(tracker: Tracker) -> TrackerDto {
+        TrackerDto {
+            url: tracker.url,
+            tier: tracker.tier,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskDto {
     pub task_id: String,
     pub state: StateDto,
@@ -160,6 +176,8 @@ pub struct TaskDto {
     pub upload_rate: u32,
     /// Per-torrent caps; zero means no cap beyond the session limit.
     pub limits: LimitsDto,
+    /// Complete tracker list for this task.
+    pub trackers: Vec<TrackerDto>,
     pub peers: u32,
     pub seeds: u32,
     pub leechers: u32,
@@ -187,6 +205,7 @@ impl From<TorrentSnapshot> for TaskDto {
             download_rate: task.download_rate,
             upload_rate: task.upload_rate,
             limits: LimitsDto::from(task.limits),
+            trackers: task.trackers.into_iter().map(TrackerDto::from).collect(),
             peers: task.peers,
             seeds: task.seeds,
             leechers: task.leechers,
@@ -271,6 +290,7 @@ pub struct PreviewDto {
     pub state: StateDto,
     pub save_path: String,
     pub files: Vec<FileDto>,
+    pub trackers: Vec<TrackerDto>,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
 }
@@ -282,6 +302,7 @@ impl From<PreviewSnapshot> for PreviewDto {
             state: StateDto::from(preview.state),
             save_path: preview.save_path,
             files: preview.files.into_iter().map(FileDto::from).collect(),
+            trackers: preview.trackers.into_iter().map(TrackerDto::from).collect(),
             downloaded_bytes: preview.downloaded_bytes,
             total_bytes: preview.total_bytes,
         }
@@ -341,6 +362,10 @@ pub enum EventKindDto {
         task_id: String,
         limits: LimitsDto,
     },
+    TrackersChanged {
+        task_id: String,
+        trackers: Vec<TrackerDto>,
+    },
     TaskRemoved {
         task_id: String,
     },
@@ -385,6 +410,12 @@ impl From<EngineEventKind> for EventKindDto {
                     limits: LimitsDto::from(limits),
                 }
             }
+            EngineEventKind::TrackersChanged { task_id, trackers } => {
+                EventKindDto::TrackersChanged {
+                    task_id: task_id.to_string(),
+                    trackers: trackers.into_iter().map(TrackerDto::from).collect(),
+                }
+            }
             EngineEventKind::TaskRemoved { task_id } => EventKindDto::TaskRemoved {
                 task_id: task_id.to_string(),
             },
@@ -397,7 +428,7 @@ impl From<EngineEventKind> for EventKindDto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anon_engine_core::{AdvancedOptions, TaskId};
+    use anon_engine_core::{AdvancedOptions, TaskId, Tracker};
 
     #[test]
     fn advanced_options_use_the_camel_case_dialog_shape() {
@@ -499,6 +530,7 @@ mod tests {
                 size: 10,
                 selected: false,
             }],
+            trackers: vec![Tracker::new("udp://tracker.example:80/announce", 0)],
             downloaded_bytes: 0,
             total_bytes: 10,
         });
@@ -523,6 +555,7 @@ mod tests {
             download_rate: 0,
             upload_rate: 0,
             limits: Default::default(),
+            trackers: Vec::new(),
             peers: 3,
             seeds: 7,
             leechers: 4,

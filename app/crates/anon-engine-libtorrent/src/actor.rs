@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use anon_engine_core::{
     AdvancedOptions, BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState,
     FileEntry, SessionLimits, TaskId, TorrentKey, TorrentLimits, TorrentSource, TorrentState,
+    Tracker,
 };
 use rbtorrent::{
     AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -84,6 +85,11 @@ pub(crate) enum Command {
     SetTorrentLimits {
         task_id: TaskId,
         limits: TorrentLimits,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
+    SetTrackers {
+        task_id: TaskId,
+        trackers: Vec<Tracker>,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
     Status {
@@ -355,6 +361,13 @@ async fn handle(
         } => {
             let _ = reply.send(set_torrent_limits(session, &state.keys, &task_id, limits));
         }
+        Command::SetTrackers {
+            task_id,
+            trackers,
+            reply,
+        } => {
+            let _ = reply.send(set_trackers(session, &state.keys, &task_id, &trackers));
+        }
         Command::Status { task_id, reply } => {
             let _ = reply.send(status(session, &state.keys, &task_id));
         }
@@ -425,6 +438,14 @@ fn params_for(
     // before the UI can issue a separate command. Zero removes the cap.
     params.set_download_limit(request.limits.download_bps_i32());
     params.set_upload_limit(request.limits.upload_bps_i32());
+    // A `Some` list is the user's complete choice; `None` keeps the source
+    // trackers from the magnet or `.torrent`.
+    if let Some(trackers) = &request.trackers {
+        params.clear_trackers();
+        for tracker in trackers {
+            params.add_tracker(&tracker.url, i32::from(tracker.tier));
+        }
+    }
     Ok(params)
 }
 
@@ -531,6 +552,24 @@ fn set_torrent_limits(
     handle
         .set_upload_limit(limits.upload_bps_i32())
         .map_err(map_engine_error)
+}
+
+fn set_trackers(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+    trackers: &[Tracker],
+) -> Result<(), EngineError> {
+    let handle = find_handle(session, keys, task_id)?;
+    let pairs: Vec<(&str, u8)> = trackers
+        .iter()
+        .map(|tracker| (tracker.url.as_str(), tracker.tier))
+        .collect();
+    handle.replace_trackers(&pairs);
+    // The replacement is what the user chose; announce it now rather than
+    // waiting for the next scheduled interval.
+    handle.force_reannounce(0, -1, 0);
+    Ok(())
 }
 
 fn find_handle<'s>(
@@ -924,6 +963,7 @@ mod tests {
             paused: false,
             advanced,
             limits: TorrentLimits::default(),
+            trackers: None,
         }
     }
 
@@ -950,6 +990,23 @@ mod tests {
         assert!(has(on.flags(), TorrentFlags::SUPER_SEEDING));
         assert!(has(on.flags(), TorrentFlags::DISABLE_PEX));
         assert!(has(on.flags(), TorrentFlags::DISABLE_DHT));
+    }
+
+    #[test]
+    fn params_carry_the_users_tracker_list() {
+        let mut request = request(AdvancedOptions::default());
+        request.trackers = Some(vec![
+            Tracker::new("udp://tracker.example:80/announce", 0),
+            Tracker::new("https://tracker.example/announce", 2),
+        ]);
+        let params = params_for(&request, None).expect("params");
+        let trackers: Vec<(String, i32)> = params
+            .trackers()
+            .map(|(url, tier)| (url.into_owned(), tier))
+            .collect();
+        assert_eq!(trackers.len(), 2);
+        assert_eq!(trackers[0].0, "udp://tracker.example:80/announce");
+        assert_eq!(trackers[1].1, 2);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 use crate::{
     AddInput, AdvancedOptions, EngineError, EngineFuture, FileEntry, SessionLimits, TaskId,
-    TorrentKey, TorrentLimits,
+    TorrentKey, TorrentLimits, Tracker,
 };
 
 #[derive(Clone)]
@@ -36,6 +36,7 @@ pub(crate) struct FakeBackend {
     selection: Mutex<Vec<u32>>,
     advanced: Mutex<AdvancedOptions>,
     torrent_limits: Mutex<TorrentLimits>,
+    trackers: Mutex<Vec<Tracker>>,
     last_add: Mutex<Option<BackendAddRequest>>,
     remove_flags: Mutex<Vec<bool>>,
     sink: Mutex<Option<UnboundedSender<BackendEvent>>>,
@@ -55,6 +56,7 @@ impl FakeBackend {
             selection: Mutex::new(Vec::new()),
             advanced: Mutex::new(AdvancedOptions::default()),
             torrent_limits: Mutex::new(TorrentLimits::default()),
+            trackers: Mutex::new(Vec::new()),
             last_add: Mutex::new(None),
             remove_flags: Mutex::new(Vec::new()),
             sink: Mutex::new(None),
@@ -89,6 +91,14 @@ impl FakeBackend {
 
     pub(crate) fn torrent_limits(&self) -> TorrentLimits {
         *self.torrent_limits.lock().expect("fake lock")
+    }
+
+    pub(crate) fn set_source_trackers(&self, trackers: Vec<Tracker>) {
+        *self.trackers.lock().expect("fake lock") = trackers;
+    }
+
+    pub(crate) fn trackers(&self) -> Vec<Tracker> {
+        self.trackers.lock().expect("fake lock").clone()
     }
 
     pub(crate) fn last_add_request(&self) -> Option<BackendAddRequest> {
@@ -143,6 +153,11 @@ impl Backend for FakeBackend {
 
     fn identify(&self, _input: &AddInput) -> Result<TorrentKey, EngineError> {
         Ok(self.key)
+    }
+
+    fn trackers(&self, _input: &AddInput) -> Result<Vec<Tracker>, EngineError> {
+        self.record("trackers");
+        Ok(self.trackers.lock().expect("fake lock").clone())
     }
 
     fn add(&self, _task_id: TaskId, request: BackendAddRequest) -> EngineFuture<'_, ()> {
@@ -219,6 +234,16 @@ impl Backend for FakeBackend {
     ) -> EngineFuture<'a, ()> {
         self.record("set_torrent_limits");
         *self.torrent_limits.lock().expect("fake lock") = limits;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn set_trackers<'a>(
+        &'a self,
+        _task_id: &'a TaskId,
+        trackers: Vec<Tracker>,
+    ) -> EngineFuture<'a, ()> {
+        self.record("set_trackers");
+        *self.trackers.lock().expect("fake lock") = trackers;
         Box::pin(async { Ok(()) })
     }
 

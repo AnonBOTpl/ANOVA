@@ -22,6 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anon_engine_core::{
     AddInput, AddOptions, AdvancedOptions, CommitOptions, EngineError, EngineService, EventStream,
     EventStreamError, FileSelection, SessionLimits, Snapshot, TaskId, TorrentEngine, TorrentLimits,
+    Tracker,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use ipc::{
@@ -624,6 +625,7 @@ async fn commit_preview_to(
     save_path: Option<String>,
     paused: bool,
     advanced: AdvancedOptions,
+    trackers: Option<Vec<Tracker>>,
 ) -> Result<AddOutcomeDto, IpcError> {
     let preview_id = parse_task_id(preview_id)?;
     // A blank path is rejected before the engine sees the preview.
@@ -640,6 +642,7 @@ async fn commit_preview_to(
                 selected,
                 paused,
                 advanced,
+                trackers,
             },
         )
         .await
@@ -655,6 +658,7 @@ async fn commit_preview(
     save_path: Option<String>,
     paused: bool,
     advanced: Option<AdvancedOptions>,
+    trackers: Option<Vec<Tracker>>,
 ) -> Result<AddOutcomeDto, IpcError> {
     commit_preview_to(
         state.inner(),
@@ -663,8 +667,23 @@ async fn commit_preview(
         save_path,
         paused,
         advanced.unwrap_or_default(),
+        trackers,
     )
     .await
+}
+
+#[tauri::command]
+async fn set_trackers(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    trackers: Vec<Tracker>,
+) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .set_trackers(&task_id, trackers)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -993,6 +1012,7 @@ pub fn run() {
             preview_status,
             cancel_preview,
             commit_preview,
+            set_trackers,
             cancel_add,
             pause,
             resume,
@@ -1160,6 +1180,7 @@ mod tests {
             Some(String::new()),
             false,
             AdvancedOptions::default(),
+            None,
         ))
         .expect_err("an empty commit path must be rejected before the engine");
         assert_eq!(blank.code, "invalid_input");

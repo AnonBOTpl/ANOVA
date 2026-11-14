@@ -34,6 +34,10 @@ pub enum TorrentSource {
 /// readable and the parser can reject anything that is not a real identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskRecord {
+    /// `None` means the source tracker list was never captured (old record or
+    /// a direct add); `Some([])` means the user explicitly removed them all.
+    #[serde(default)]
+    pub trackers: Option<Vec<crate::Tracker>>,
     pub task_id: TaskId,
     pub info_hash_v1: Option<String>,
     pub info_hash_v2: Option<String>,
@@ -75,6 +79,7 @@ impl TaskRecord {
             selected_files: Vec::new(),
             advanced: AdvancedOptions::default(),
             limits: TorrentLimits::default(),
+            trackers: None,
             created_at_ms: now_millis(),
         }
     }

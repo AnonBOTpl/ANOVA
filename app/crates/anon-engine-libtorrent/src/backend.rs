@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anon_engine_core::{
     AddInput, AdvancedOptions, Backend, BackendAddRequest, BackendEvent, BackendStatus,
     EngineError, EngineFuture, FileEntry, SessionLimits, TaskId, TorrentKey, TorrentLimits,
+    Tracker,
 };
 use rbtorrent::AddTorrentParams;
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -23,6 +24,15 @@ use tokio::sync::oneshot;
 use crate::actor::{self, Command};
 use crate::config::SessionConfig;
 use crate::mapping::{key_from_params, map_engine_error};
+
+fn params_from_input(input: &AddInput) -> Result<AddTorrentParams, EngineError> {
+    match input {
+        AddInput::Magnet(uri) => AddTorrentParams::from_magnet_uri(uri).map_err(map_engine_error),
+        AddInput::TorrentFile(path) => {
+            AddTorrentParams::from_torrent_file(path.as_path()).map_err(map_engine_error)
+        }
+    }
+}
 
 pub struct LibtorrentBackend {
     inner: Arc<Inner>,
@@ -135,17 +145,18 @@ impl Backend for LibtorrentBackend {
     }
 
     fn identify(&self, input: &AddInput) -> Result<TorrentKey, EngineError> {
-        match input {
-            AddInput::Magnet(uri) => {
-                let params = AddTorrentParams::from_magnet_uri(uri).map_err(map_engine_error)?;
-                key_from_params(&params)
-            }
-            AddInput::TorrentFile(path) => {
-                let params = AddTorrentParams::from_torrent_file(path.as_path())
-                    .map_err(map_engine_error)?;
-                key_from_params(&params)
-            }
-        }
+        let params = params_from_input(input)?;
+        key_from_params(&params)
+    }
+
+    fn trackers(&self, input: &AddInput) -> Result<Vec<Tracker>, EngineError> {
+        let params = params_from_input(input)?;
+        Ok(params
+            .trackers()
+            .map(|(url, tier)| {
+                Tracker::new(url.into_owned(), tier.clamp(0, i32::from(u8::MAX)) as u8)
+            })
+            .collect())
     }
 
     fn add(&self, task_id: TaskId, request: BackendAddRequest) -> EngineFuture<'_, ()> {
@@ -220,6 +231,19 @@ impl Backend for LibtorrentBackend {
         Box::pin(self.roundtrip(move |reply| Command::SetTorrentLimits {
             task_id,
             limits,
+            reply,
+        }))
+    }
+
+    fn set_trackers<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        trackers: Vec<Tracker>,
+    ) -> EngineFuture<'a, ()> {
+        let task_id = task_id.clone();
+        Box::pin(self.roundtrip(move |reply| Command::SetTrackers {
+            task_id,
+            trackers,
             reply,
         }))
     }

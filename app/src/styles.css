@@ -965,6 +965,41 @@ button.danger:hover:not(:disabled) {
 }
 
 .advanced .check + .check {
+  margin-top: 4px;
+}
+
+.tracker-list {
+  max-height: 92px;
+  margin: 4px 0 6px;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.tracker-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.tracker-url {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tracker-add {
+  display: flex;
+  gap: 6px;
+}
+
+.tracker-add input {
+  flex: 1;
+}
+
+.advanced .check + .check {
   margin-top: 2px;
 }
 

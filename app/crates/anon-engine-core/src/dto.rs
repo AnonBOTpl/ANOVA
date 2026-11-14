@@ -33,6 +33,45 @@ pub struct AdvancedOptions {
     pub disable_dht: bool,
 }
 
+/// One announce URL and its libtorrent tier. The tier is preserved because a
+/// `.torrent` may deliberately put fallback trackers in a later tier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tracker {
+    pub url: String,
+    pub tier: u8,
+}
+
+impl Tracker {
+    pub fn new(url: impl Into<String>, tier: u8) -> Tracker {
+        Tracker {
+            url: url.into(),
+            tier,
+        }
+    }
+}
+
+/// Rejects an empty URL and duplicate announce URLs. The engine accepts a
+/// tracker list as a set; keeping duplicates would make removal ambiguous.
+pub fn validate_trackers(trackers: &[Tracker]) -> Result<(), EngineError> {
+    let mut seen = HashSet::new();
+    for tracker in trackers {
+        if tracker.url.trim().is_empty() {
+            return Err(EngineError::invalid_input(
+                "trackers",
+                "a tracker URL must not be empty",
+            ));
+        }
+        if !seen.insert(tracker.url.trim()) {
+            return Err(EngineError::invalid_input(
+                "trackers",
+                format!("tracker {} is listed twice", tracker.url.trim()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Per-add settings: the destination, the files the dialog chose, whether
 /// the torrent should start paused and the per-torrent advanced switches.
 /// All of them are durable before the engine sees the torrent.
@@ -79,6 +118,9 @@ pub struct PreviewSnapshot {
     pub state: TorrentState,
     pub save_path: String,
     pub files: Vec<FileEntry>,
+    /// Trackers found in the source; the add dialog edits this list before
+    /// committing it to the durable task.
+    pub trackers: Vec<Tracker>,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
 }
@@ -92,6 +134,9 @@ pub struct CommitOptions {
     pub paused: bool,
     /// Applied to the preview handle before it becomes a task.
     pub advanced: AdvancedOptions,
+    /// Full tracker list, including removals. `None` keeps the preview's
+    /// source list; `Some([])` explicitly removes every tracker.
+    pub trackers: Option<Vec<Tracker>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +197,9 @@ pub struct TorrentSnapshot {
     pub upload_rate: u32,
     /// Per-torrent caps; zero means the global session limit is the only cap.
     pub limits: TorrentLimits,
+    /// Trackers attached to this task; empty when the source had none and
+    /// the user did not add any.
+    pub trackers: Vec<Tracker>,
     /// Peers connected to this torrent right now.
     pub peers: u32,
     /// Seeds the swarm reports for this torrent.
@@ -226,6 +274,10 @@ pub enum EngineEventKind {
         task_id: TaskId,
         limits: TorrentLimits,
     },
+    TrackersChanged {
+        task_id: TaskId,
+        trackers: Vec<Tracker>,
+    },
     TaskRemoved {
         task_id: TaskId,
     },
@@ -249,6 +301,7 @@ mod tests {
             download_rate: 0,
             upload_rate: 0,
             limits: TorrentLimits::default(),
+            trackers: Vec::new(),
             peers: 0,
             seeds: 0,
             leechers: 0,

@@ -212,6 +212,7 @@ async fn preview_commit_downloads_and_writes_resume_only_for_the_task() {
                 selected: vec![0],
                 paused: false,
                 advanced: AdvancedOptions::default(),
+                trackers: None,
             },
         )
         .await

@@ -18,7 +18,8 @@ use tokio::sync::mpsc;
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEventKind, FileEntry,
-    FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot,
+    FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot, Tracker,
+    validate_trackers,
 };
 use crate::events::{EventBus, EventStream};
 use crate::store::{TaskRecord, TorrentSource};
@@ -79,6 +80,12 @@ pub trait TorrentEngine {
         limits: TorrentLimits,
     ) -> EngineFuture<'a, ()>;
 
+    fn set_trackers<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        trackers: Vec<Tracker>,
+    ) -> EngineFuture<'a, ()>;
+
     fn set_file_priorities<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -108,6 +115,7 @@ struct PreviewEntry {
     key: TorrentKey,
     source: TorrentSource,
     save_path: String,
+    trackers: Vec<Tracker>,
 }
 
 impl<B: Backend> EngineService<B> {
@@ -227,6 +235,7 @@ impl<B: Backend> EngineService<B> {
             paused: options.paused,
             advanced: options.advanced,
             limits: TorrentLimits::default(),
+            trackers: None,
         };
         match self.backend.add(task_id.clone(), request).await {
             Ok(()) => match self.registry.commit_add(&task_id) {
@@ -316,6 +325,7 @@ impl<B: Backend> EngineService<B> {
                 paused: record.paused,
                 advanced: record.advanced,
                 limits: record.limits,
+                trackers: record.trackers.clone(),
             };
             if let Err(error) = self.backend.add(record.task_id.clone(), request).await {
                 failures.push((record.task_id.clone(), error.clone()));
@@ -350,6 +360,7 @@ impl<B: Backend> EngineService<B> {
             return Err(EngineError::invalid_input("magnet", "must not be empty"));
         }
         let key = self.backend.identify(&input)?;
+        let trackers = self.backend.trackers(&input)?;
         if let Some(existing) = self.registry.find_by_key(&key)? {
             return Ok(PreviewStart::AlreadyAdded(existing));
         }
@@ -376,6 +387,7 @@ impl<B: Backend> EngineService<B> {
             paused: false,
             advanced: AdvancedOptions::default(),
             limits: TorrentLimits::default(),
+            trackers: None,
         };
         if let Err(error) = self.backend.add(preview_id.clone(), request).await {
             let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
@@ -394,6 +406,7 @@ impl<B: Backend> EngineService<B> {
                     key,
                     source,
                     save_path,
+                    trackers,
                 },
             );
         Ok(PreviewStart::Started(preview_id))
@@ -428,6 +441,7 @@ impl<B: Backend> EngineService<B> {
             state: TorrentState::from_engine(status.state, status.paused, status.error.as_deref()),
             save_path: entry.save_path,
             files,
+            trackers: entry.trackers,
             downloaded_bytes: status.downloaded_bytes,
             total_bytes: status.total_bytes,
         })
@@ -472,6 +486,11 @@ impl<B: Backend> EngineService<B> {
                 })?
         };
         let key = entry.key;
+        let trackers = options
+            .trackers
+            .clone()
+            .unwrap_or_else(|| entry.trackers.clone());
+        validate_trackers(&trackers)?;
         let files = self.backend.files(preview_id).await?;
         let selection = FileSelection {
             selected: options.selected.clone(),
@@ -500,11 +519,15 @@ impl<B: Backend> EngineService<B> {
         );
         record.selected_files = options.selected.clone();
         record.advanced = options.advanced;
+        record.trackers = Some(trackers.clone());
         self.registry.insert_existing(&key, record)?;
 
         // The record exists before the engine is changed: a crash from here on
         // restores the choice. A refusal rolls both sides back.
         let applied = async {
+            self.backend
+                .set_trackers(preview_id, trackers.clone())
+                .await?;
             self.backend
                 .set_advanced(preview_id, options.advanced)
                 .await?;
@@ -726,6 +749,24 @@ impl<B: Backend> EngineService<B> {
         Ok(())
     }
 
+    async fn set_trackers_impl(
+        &self,
+        task_id: &TaskId,
+        trackers: Vec<Tracker>,
+    ) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        validate_trackers(&trackers)?;
+        self.backend.set_trackers(task_id, trackers.clone()).await?;
+        self.registry
+            .set_trackers(task_id, Some(trackers.clone()))?;
+        self.publish(EngineEventKind::TrackersChanged {
+            task_id: task_id.clone(),
+            trackers,
+        });
+        Ok(())
+    }
+
     async fn set_session_limits_impl(&self, limits: SessionLimits) -> Result<(), EngineError> {
         self.ensure_running()?;
         self.backend.set_session_limits(limits).await?;
@@ -759,6 +800,7 @@ impl<B: Backend> EngineService<B> {
                     download_rate: status.download_rate,
                     upload_rate: status.upload_rate,
                     limits: record.limits,
+                    trackers: record.trackers.clone().unwrap_or_default(),
                     peers: status.peers,
                     seeds: status.seeds,
                     leechers: status.leechers,
@@ -779,6 +821,7 @@ impl<B: Backend> EngineService<B> {
                     download_rate: 0,
                     upload_rate: 0,
                     limits: record.limits,
+                    trackers: record.trackers.clone().unwrap_or_default(),
                     peers: 0,
                     seeds: 0,
                     leechers: 0,
@@ -970,6 +1013,14 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
         Box::pin(self.set_torrent_limits_impl(task_id, limits))
     }
 
+    fn set_trackers<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        trackers: Vec<Tracker>,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(self.set_trackers_impl(task_id, trackers))
+    }
+
     fn set_file_priorities<'a>(
         &'a self,
         _task_id: &'a TaskId,
@@ -1110,6 +1161,7 @@ mod tests {
                     selected: vec![1],
                     paused: true,
                     advanced,
+                    trackers: None,
                 },
             )
             .await
@@ -1343,6 +1395,83 @@ mod tests {
                 .limits,
             limits
         );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn preview_trackers_can_be_edited_and_survive_restore() {
+        let dir = temp_dir("engine-trackers");
+        let source = vec![
+            Tracker::new("udp://source.example:6969/announce", 0),
+            Tracker::new("https://fallback.example/announce", 2),
+        ];
+        let edited = vec![Tracker::new("udp://edited.example:6969/announce", 0)];
+        let task_id = {
+            let backend = FakeBackend::new(key(38));
+            backend.set_source_trackers(source.clone());
+            backend.set_files(vec![file(0, "a.bin", 10)]);
+            backend.set_status(Some(awaiting_selection(10)));
+            let engine = service(&dir, backend).await;
+            let PreviewStart::Started(preview_id) = engine
+                .start_preview(magnet(), dir.join("downloads"))
+                .await
+                .expect("preview")
+            else {
+                panic!("expected a new preview");
+            };
+            assert_eq!(
+                engine
+                    .preview_status(&preview_id)
+                    .await
+                    .expect("preview status")
+                    .trackers,
+                source,
+                "the dialog must see the source trackers before editing"
+            );
+            let outcome = engine
+                .commit_preview(
+                    &preview_id,
+                    CommitOptions {
+                        save_path: None,
+                        selected: vec![0],
+                        paused: false,
+                        advanced: AdvancedOptions::default(),
+                        trackers: Some(edited.clone()),
+                    },
+                )
+                .await
+                .expect("commit");
+            assert_eq!(engine.backend().trackers(), edited);
+            assert_eq!(
+                engine
+                    .registry
+                    .record(&outcome.task_id)
+                    .expect("record")
+                    .trackers,
+                Some(edited.clone())
+            );
+            engine.shutdown().await.expect("shutdown");
+            outcome.task_id
+        };
+
+        let backend = FakeBackend::new(key(38));
+        let engine = service(&dir, backend).await;
+        assert!(engine.restore().await.is_empty());
+        let request = engine
+            .backend()
+            .last_add_request()
+            .expect("restore request");
+        assert_eq!(request.trackers, Some(edited.clone()));
+        let task = engine
+            .snapshot()
+            .await
+            .expect("snapshot")
+            .tasks
+            .into_iter()
+            .find(|task| task.task_id == task_id)
+            .expect("restored task");
+        assert_eq!(task.trackers, edited);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }

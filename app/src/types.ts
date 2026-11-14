@@ -38,6 +38,8 @@ export interface TaskDto {
   uploadRate: number;
   /** Per-torrent caps; zero means the session limit is the only cap. */
   limits: LimitsDto;
+  /** Complete tracker list for this task. */
+  trackers: TrackerDto[];
   /** Peers connected right now. */
   peers: number;
   /** Seeds the swarm reports. */
@@ -54,6 +56,11 @@ export interface TaskDto {
 export interface LimitsDto {
   downloadBps: number;
   uploadBps: number;
+}
+
+export interface TrackerDto {
+  url: string;
+  tier: number;
 }
 
 export interface SnapshotDto {
@@ -101,6 +108,7 @@ export interface PreviewDto {
   state: TorrentState;
   savePath: string;
   files: FileDto[];
+  trackers: TrackerDto[];
   downloadedBytes: number;
   totalBytes: number;
 }
@@ -123,6 +131,7 @@ export type EventKind =
   | { type: "taskError"; taskId: string; message: string }
   | { type: "limitsChanged"; limits: LimitsDto }
   | { type: "torrentLimitsChanged"; taskId: string; limits: LimitsDto }
+  | { type: "trackersChanged"; taskId: string; trackers: TrackerDto[] }
   | { type: "taskRemoved"; taskId: string }
   | { type: "shutdown" }
   | { type: "unknown" };

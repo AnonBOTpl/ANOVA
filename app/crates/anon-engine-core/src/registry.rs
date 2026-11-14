@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::store::{TaskRecord, TaskStore, TorrentSource, find_overlapping};
-use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey, TorrentLimits};
+use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey, TorrentLimits, Tracker};
 
 /// Outcome of asking the registry to add a torrent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +223,30 @@ impl TaskRegistry {
             return Ok(());
         }
         record.selected_files = selected;
+        state.store.update(record)
+    }
+
+    /// Persists the full tracker list. `None` means the source list was never
+    /// captured; `Some([])` means the user removed every tracker.
+    pub fn set_trackers(
+        &self,
+        task_id: &TaskId,
+        trackers: Option<Vec<Tracker>>,
+    ) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.trackers == trackers {
+            return Ok(());
+        }
+        record.trackers = trackers;
         state.store.update(record)
     }
 
