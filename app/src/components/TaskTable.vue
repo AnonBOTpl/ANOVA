@@ -25,12 +25,24 @@ import {
   type ColumnState,
 } from "../task-columns";
 import { sortTasks, type SortDirection, type TaskSortKey } from "../task-filter";
+import {
+  idsInMarquee,
+  type ClickModifiers,
+  type Rect,
+  type SelectionState,
+} from "../task-selection";
 import type { TaskDto } from "../types";
 
-const props = defineProps<{ tasks: TaskDto[]; total: number; selected: string | null }>();
+const props = defineProps<{
+  tasks: TaskDto[];
+  total: number;
+  selectedIds: string[];
+  activeId: string | null;
+}>();
 
 const emit = defineEmits<{
-  (event: "select", taskId: string): void;
+  (event: "rowClick", taskId: string, orderedIds: string[], modifiers: ClickModifiers): void;
+  (event: "marquee", hitIds: string[], base: SelectionState, additive: boolean): void;
   (event: "menu", taskId: string, x: number, y: number): void;
 }>();
 
@@ -233,12 +245,138 @@ function resetColumns(): void {
   closeMenu();
 }
 
+const scrollEl = ref<HTMLElement | null>(null);
+const marquee = ref<Rect | null>(null);
+let suppressRowClick = false;
+
+function onRowClick(taskId: string, event: MouseEvent): void {
+  if (suppressRowClick) {
+    suppressRowClick = false;
+    return;
+  }
+  emit(
+    "rowClick",
+    taskId,
+    sortedTasks.value.map((task) => task.taskId),
+    { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey },
+  );
+}
+
+function onRowKey(taskId: string): void {
+  emit(
+    "rowClick",
+    taskId,
+    sortedTasks.value.map((task) => task.taskId),
+    { ctrl: false, shift: false },
+  );
+}
+
+/**
+ * Dragging over the list draws a selection frame. Coordinates live in the
+ * scroll container's content space, so the frame and the hit test stay
+ * correct while the list scrolls (including the edge auto-scroll).
+ */
+function startMarquee(event: PointerEvent): void {
+  const container = scrollEl.value;
+  if (!container || event.button !== 0) return;
+  const target = event.target as HTMLElement;
+  if (target.closest(".row.head") || target.closest("button, input, select, textarea")) {
+    return;
+  }
+  const additive = event.ctrlKey || event.metaKey;
+  const base: SelectionState = {
+    ids: [...props.selectedIds],
+    active: props.activeId,
+    anchor: props.activeId,
+  };
+  const start = toContent(container, event.clientX, event.clientY);
+  let dragging = false;
+  let lastX = event.clientX;
+  let lastY = event.clientY;
+  let scrollTimer: number | undefined;
+
+  const update = (): void => {
+    const current = toContent(container, lastX, lastY);
+    const frame: Rect = {
+      left: Math.min(start.x, current.x),
+      right: Math.max(start.x, current.x),
+      top: Math.min(start.y, current.y),
+      bottom: Math.max(start.y, current.y),
+    };
+    marquee.value = frame;
+    const rows = [...container.querySelectorAll<HTMLElement>(".row.task")].map((row) => {
+      const rect = row.getBoundingClientRect();
+      const topLeft = toContent(container, rect.left, rect.top);
+      return {
+        id: row.dataset.taskId ?? "",
+        left: topLeft.x,
+        top: topLeft.y,
+        right: topLeft.x + rect.width,
+        bottom: topLeft.y + rect.height,
+      };
+    });
+    emit("marquee", idsInMarquee(rows, frame), base, additive);
+  };
+
+  const edgeScroll = (): void => {
+    const rect = container.getBoundingClientRect();
+    const edge = 28;
+    if (lastY < rect.top + edge) container.scrollTop -= 18;
+    else if (lastY > rect.bottom - edge) container.scrollTop += 18;
+    else return;
+    update();
+  };
+
+  const move = (moveEvent: PointerEvent): void => {
+    lastX = moveEvent.clientX;
+    lastY = moveEvent.clientY;
+    if (!dragging) {
+      if (Math.hypot(lastX - event.clientX, lastY - event.clientY) < 5) return;
+      dragging = true;
+      document.body.classList.add("marquee-select");
+      scrollTimer = window.setInterval(edgeScroll, 50);
+    }
+    update();
+  };
+  const finish = (): void => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", finish);
+    window.removeEventListener("pointercancel", finish);
+    if (scrollTimer !== undefined) window.clearInterval(scrollTimer);
+    document.body.classList.remove("marquee-select");
+    marquee.value = null;
+    if (dragging) {
+      // The click that ends the drag must not collapse the selection.
+      suppressRowClick = true;
+      window.setTimeout(() => {
+        suppressRowClick = false;
+      }, 0);
+    }
+  };
+
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", finish);
+}
+
+function toContent(
+  container: HTMLElement,
+  clientX: number,
+  clientY: number,
+): { x: number; y: number } {
+  const rect = container.getBoundingClientRect();
+  return {
+    x: clientX - rect.left + container.scrollLeft,
+    y: clientY - rect.top + container.scrollTop,
+  };
+}
+
 onBeforeUnmount(closeMenu);
 </script>
 
 <template>
   <section class="tasks" aria-label="Zadania">
-    <div class="table-scroll">
+    <div ref="scrollEl" class="table-scroll" @pointerdown="startMarquee">
     <div
       class="row head"
       role="row"
@@ -283,14 +421,19 @@ onBeforeUnmount(closeMenu);
       <div
         v-for="task in sortedTasks"
         :key="task.taskId"
-        :class="['row', 'task', { selected: task.taskId === selected }]"
+        :data-task-id="task.taskId"
+        :class="[
+          'row',
+          'task',
+          { selected: selectedIds.includes(task.taskId), active: task.taskId === activeId },
+        ]"
         :style="{ gridTemplateColumns: gridTemplate }"
         role="row"
         tabindex="0"
-        :aria-selected="task.taskId === selected"
-        @click="$emit('select', task.taskId)"
-        @keydown.enter="$emit('select', task.taskId)"
-        @keydown.space.prevent="$emit('select', task.taskId)"
+        :aria-selected="selectedIds.includes(task.taskId)"
+        @click="onRowClick(task.taskId, $event)"
+        @keydown.enter="onRowKey(task.taskId)"
+        @keydown.space.prevent="onRowKey(task.taskId)"
         @contextmenu.prevent="emit('menu', task.taskId, $event.clientX, $event.clientY)"
       >
         <template v-for="def in visible" :key="def.key">
@@ -361,6 +504,17 @@ onBeforeUnmount(closeMenu);
         </p>
       </div>
     </div>
+    <div
+      v-if="marquee"
+      class="marquee task-marquee"
+      :style="{
+        left: `${marquee.left}px`,
+        top: `${marquee.top}px`,
+        width: `${marquee.right - marquee.left}px`,
+        height: `${marquee.bottom - marquee.top}px`,
+      }"
+      aria-hidden="true"
+    ></div>
     </div>
 
     <div

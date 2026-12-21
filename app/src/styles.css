@@ -110,6 +110,23 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   height: 100%;
+  /* A manager, not a document: text selection only where copying helps. */
+  user-select: none;
+}
+
+input,
+textarea,
+select,
+.tracker-url,
+.tracker-message,
+.log,
+.notice,
+.pick-error,
+.footer-summary,
+.summary-grid b,
+.dialog .hint,
+.confirm-text {
+  user-select: text;
 }
 
 /* ---------- title bar (the window is frameless) ---------- */
@@ -500,9 +517,14 @@ body.column-drag {
 }
 
 .table-scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+.task-marquee {
+  z-index: 5;
 }
 
 .row.head {
@@ -603,6 +625,10 @@ body.column-drag {
 .task.selected {
   background: var(--sel);
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.task.selected.active {
+  background: color-mix(in srgb, var(--sel) 82%, var(--accent) 18%);
 }
 
 .task:focus-visible {

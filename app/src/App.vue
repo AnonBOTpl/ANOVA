@@ -17,6 +17,15 @@ import {
 } from "./task-filter";
 import { currentWindow, hasTauri, invoke, isMockPreview, snapshot, subscribe, type ResizeDirection } from "./ipc";
 import { SelectionSync, withTaskSelection } from "./selection-sync";
+import {
+  clickSelection,
+  emptySelection,
+  marqueeSelection,
+  pruneSelection,
+  selectOnly,
+  taskCountLabel,
+  type SelectionState,
+} from "./task-selection";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
   AddOutcomeDto,
@@ -37,7 +46,7 @@ const sequence = ref(0);
 const limits = ref<LimitsDto>({ downloadBps: 0, uploadBps: 0 });
 const settings = ref<SettingsDto | null>(null);
 const theme = ref<ThemeId>(DEFAULT_THEME);
-const selectedTaskId = ref<string | null>(null);
+const selection = ref<SelectionState>(emptySelection());
 const addMode = ref<"magnet" | "torrent" | null>(null);
 const torrentFileInput = ref<HTMLInputElement | null>(null);
 const initialTorrentFile = ref<{ name: string; bytes: number[] } | null>(null);
@@ -56,7 +65,7 @@ const events = ref<LogEntry[]>([]);
 const busy = ref(false);
 const removeOpen = ref(false);
 const removeDeleteData = ref(false);
-const removeTarget = ref<TaskDto | null>(null);
+const removeTargets = ref<TaskDto[]>([]);
 const trackerTask = ref<TaskDto | null>(null);
 const contextMenu = ref<{ taskId: string; x: number; y: number } | null>(null);
 
@@ -92,7 +101,10 @@ let refreshing = false;
 let disposers: Array<() => void> = [];
 
 const selectedTask = computed(
-  () => tasks.value.find((task) => task.taskId === selectedTaskId.value) ?? null,
+  () => tasks.value.find((task) => task.taskId === selection.value.active) ?? null,
+);
+const selectedTasks = computed(() =>
+  tasks.value.filter((task) => selection.value.ids.includes(task.taskId)),
 );
 
 const activeCount = computed(() => tasks.value.filter(isActiveTask).length);
@@ -114,12 +126,15 @@ const metadataMissing = computed(
  * One button for pause and resume: it always names the action it will take, so
  * neither state leaves a dead button that looks usable.
  */
-const canResume = computed(() => selectedTask.value?.paused === true);
-const canPause = computed(() => {
-  const task = selectedTask.value;
-  if (!task || task.paused) return false;
-  return !["notRunning", "error", "unknown"].includes(task.state.type);
-});
+const canResume = computed(
+  () => selectedTasks.value.length > 0 && selectedTasks.value.every((task) => task.paused),
+);
+const canPause = computed(() =>
+  selectedTasks.value.some(
+    (task) =>
+      !task.paused && !["notRunning", "error", "unknown"].includes(task.state.type),
+  ),
+);
 const toggleEnabled = computed(() => canPause.value || canResume.value);
 const toggleLabel = computed(() => (canResume.value ? "Wznów" : "Wstrzymaj"));
 const canRecheck = computed(() => {
@@ -210,22 +225,28 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
 function onAdded(outcome: AddOutcomeDto): void {
   addMode.value = null;
   pushLog(`dodano ${outcome.taskId.slice(0, 12)}${outcome.isDuplicate ? " (duplikat)" : ""}`);
-  selectedTaskId.value = outcome.taskId;
+  selection.value = selectOnly(outcome.taskId);
   scheduleRefresh();
 }
 
 function onAlreadyAdded(taskId: string): void {
   addMode.value = null;
   pushLog(`już dodane ${taskId.slice(0, 12)}`);
-  selectedTaskId.value = taskId;
+  selection.value = selectOnly(taskId);
   scheduleRefresh();
 }
 
 async function runTaskAction(action: "pause" | "resume"): Promise<void> {
-  const task = selectedTask.value;
-  if (!task) return;
+  const targets = selectedTasks.value.filter((task) =>
+    action === "resume"
+      ? task.paused
+      : !task.paused && !["notRunning", "error", "unknown"].includes(task.state.type),
+  );
+  if (targets.length === 0) return;
   await run(action, async () => {
-    await invoke(action, { taskId: task.taskId });
+    for (const task of targets) {
+      await invoke(action, { taskId: task.taskId });
+    }
     await refresh();
   });
 }
@@ -240,27 +261,41 @@ async function cancelSelected(): Promise<void> {
 }
 
 function requestRemove(): void {
-  const task = selectedTask.value;
-  if (!task) return;
-  removeTarget.value = task;
+  if (selectedTasks.value.length === 0) return;
+  removeTargets.value = [...selectedTasks.value];
   removeDeleteData.value = false;
   removeOpen.value = true;
 }
 
 function closeRemove(): void {
   removeOpen.value = false;
-  removeTarget.value = null;
+  removeTargets.value = [];
 }
 
 async function confirmRemove(): Promise<void> {
-  const task = removeTarget.value;
-  if (!task) return;
+  const targets = removeTargets.value;
+  if (targets.length === 0) return;
   const deleteData = removeDeleteData.value;
   closeRemove();
   await run("remove", async () => {
-    await invoke("remove", { taskId: task.taskId, deleteData });
+    for (const task of targets) {
+      await invoke("remove", { taskId: task.taskId, deleteData });
+    }
+    selection.value = emptySelection();
     await refresh();
   });
+}
+
+function onRowClick(
+  taskId: string,
+  orderedIds: string[],
+  modifiers: { ctrl: boolean; shift: boolean },
+): void {
+  selection.value = clickSelection(selection.value, orderedIds, taskId, modifiers);
+}
+
+function onMarquee(hitIds: string[], base: SelectionState, additive: boolean): void {
+  selection.value = marqueeSelection(base, hitIds, additive);
 }
 
 function applySelection(selected: number[]): void {
@@ -406,6 +441,21 @@ function onEngineEvent(envelope: EventEnvelope): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.key === "Delete") {
+    const target = event.target as HTMLElement | null;
+    const editing =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      target?.isContentEditable === true;
+    const dialogOpen =
+      removeOpen.value || addMode.value !== null || settingsOpen.value || trackerTask.value !== null;
+    if (!editing && !dialogOpen && !contextMenu.value && !addMenuOpen.value && !busy.value) {
+      event.preventDefault();
+      requestRemove();
+    }
+    return;
+  }
   if (event.key !== "Escape") return;
   if (contextMenu.value) closeContextMenu();
   else if (removeOpen.value) closeRemove();
@@ -415,7 +465,12 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function openTaskMenu(taskId: string, x: number, y: number): void {
-  selectedTaskId.value = taskId;
+  // Right-clicking inside the selection keeps it; outside, it selects first.
+  if (!selection.value.ids.includes(taskId)) {
+    selection.value = selectOnly(taskId);
+  } else {
+    selection.value = { ...selection.value, active: taskId };
+  }
   contextMenu.value = {
     taskId,
     x: Math.max(4, Math.min(x, window.innerWidth - 240)),
@@ -507,9 +562,19 @@ async function saveTaskTrackers(trackers: TrackerDto[]): Promise<void> {
   });
 }
 
+watch(tasks, (value) => {
+  selection.value = pruneSelection(
+    selection.value,
+    value.map((task) => task.taskId),
+  );
+});
+
 watch(visibleTasks, (value) => {
-  if (selectedTaskId.value && value.some((task) => task.taskId === selectedTaskId.value)) return;
-  selectedTaskId.value = value[0]?.taskId ?? null;
+  if (selection.value.active && value.some((task) => task.taskId === selection.value.active)) {
+    return;
+  }
+  const first = value[0]?.taskId;
+  selection.value = first ? selectOnly(first) : emptySelection();
 });
 
 onMounted(async () => {
@@ -582,7 +647,10 @@ onUnmounted(() => {
         <button
           type="button"
           :disabled="!toggleEnabled || busy"
-          :title="canResume ? 'Wznów zaznaczone zadanie' : 'Wstrzymaj zaznaczone zadanie'"
+          :title="
+            (canResume ? 'Wznów zaznaczone' : 'Wstrzymaj zaznaczone') +
+            (selection.ids.length > 1 ? ` (${selection.ids.length})` : '')
+          "
           @click="toggleTask"
         >
           <svg v-if="canResume" viewBox="0 0 16 16" aria-hidden="true">
@@ -604,8 +672,10 @@ onUnmounted(() => {
         <span class="sep" aria-hidden="true"></span>
         <button
           type="button"
-          :disabled="!selectedTask || busy"
-          title="Usuń zaznaczone zadanie"
+          :disabled="selection.ids.length === 0 || busy"
+          :title="
+            'Usuń zaznaczone' + (selection.ids.length > 1 ? ` (${selection.ids.length})` : '')
+          "
           @click="requestRemove"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -659,8 +729,10 @@ onUnmounted(() => {
       v-else
       :tasks="visibleTasks"
       :total="tasks.length"
-      :selected="selectedTaskId"
-      @select="selectedTaskId = $event"
+      :selected-ids="selection.ids"
+      :active-id="selection.active"
+      @row-click="onRowClick"
+      @marquee="onMarquee"
       @menu="openTaskMenu"
     />
 
@@ -690,6 +762,9 @@ onUnmounted(() => {
           · widoczne: {{ visibleTasks.length }}
         </template>
         · aktywne: {{ activeCount }}
+        <template v-if="selection.ids.length > 1">
+          · zaznaczone: {{ selection.ids.length }}
+        </template>
       </span>
       <span class="status-rates">
         <span :class="['rate-down', { active: totalDownRate > 0 }]">
@@ -822,21 +897,28 @@ onUnmounted(() => {
       @save="saveTaskTrackers"
     />
 
-    <div v-if="removeTarget" class="overlay" @click.self="closeRemove">
+    <div v-if="removeOpen && removeTargets.length > 0" class="overlay" @click.self="closeRemove">
       <div
         class="dialog confirm"
         role="dialog"
         aria-modal="true"
         aria-labelledby="remove-title"
       >
-        <h2 id="remove-title">Usuń zadanie</h2>
+        <h2 id="remove-title">
+          {{ removeTargets.length === 1 ? "Usuń zadanie" : "Usuń zadania" }}
+        </h2>
         <div class="form">
           <p class="confirm-text">
-            Usunąć <strong>{{ taskTitle(removeTarget) }}</strong> z listy?
+            <template v-if="removeTargets.length === 1">
+              Usunąć <strong>{{ taskTitle(removeTargets[0]) }}</strong> z listy?
+            </template>
+            <template v-else>
+              Usunąć <strong>{{ taskCountLabel(removeTargets.length) }}</strong> z listy?
+            </template>
           </p>
           <label class="check">
             <input v-model="removeDeleteData" type="checkbox" :disabled="busy" />
-            Usuń również pobrane dane
+            Usuń też pobrane pliki
           </label>
           <p class="hint">
             Bez tej opcji pliki zostaną na dysku. Usunięcia zadania nie można cofnąć.
