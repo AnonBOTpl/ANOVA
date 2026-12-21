@@ -47,7 +47,30 @@ exit /b %RUN_RC%
 :run
 set "TEMP=%PROJECT_ROOT%\poc\libtorrent\deps\tmp"
 set "TMP=%TEMP%"
-call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+rem Locate Visual Studio (any edition/version) instead of assuming one
+rem machine's install path: vswhere first, then a scan of the standard
+rem install roots.
+set "VS_INSTALL="
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%VSWHERE%" (
+    for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2^>nul`) do set "VS_INSTALL=%%I"
+)
+if not defined VS_INSTALL (
+    for %%R in ("%ProgramFiles(x86)%" "%ProgramFiles%") do (
+        for /d %%V in ("%%~R\Microsoft Visual Studio\*") do (
+            for /d %%E in ("%%V\*") do (
+                if exist "%%E\Common7\Tools\VsDevCmd.bat" set "VS_INSTALL=%%E"
+            )
+        )
+    )
+)
+if not defined VS_INSTALL (
+    echo Visual Studio with the C++ workload was not found.
+    echo Install Visual Studio 2022 or newer ^(Build Tools or Community^) with the Desktop development with C++ workload, then retry.
+    exit /b 1
+)
+echo VS_INSTALL: %VS_INSTALL%
+call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
 if errorlevel 1 exit /b 1
 echo VSCMD_ARG_TGT_ARCH=!VSCMD_ARG_TGT_ARCH!
 if /I not "!VSCMD_ARG_TGT_ARCH!"=="x64" exit /b 1

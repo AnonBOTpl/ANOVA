@@ -12,8 +12,46 @@ $vcpkg = Join-Path $deps 'vcpkg'
 $prefix = Join-Path $vcpkg 'installed\x64-windows-static-md'
 $libclang = Join-Path $deps 'libclang-18.1.1\libclang-18.1.1.data\platlib\clang\native'
 $tmp = Join-Path $deps 'tmp'
-$cmakeDir = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
-$ninjaDir = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
+# Locate Visual Studio (any edition/version) instead of assuming one
+# machine's install path: vswhere first, then a scan of the standard
+# install roots. The bundled CMake/Ninja come from that installation;
+# tools already on PATH are the last resort.
+function Get-VsInstallPath {
+    $pf86 = ${env:ProgramFiles(x86)}
+    if ($pf86) {
+        $vswhere = Join-Path $pf86 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+            $found = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1
+            if ($found -and (Test-Path -LiteralPath $found -PathType Container)) { return $found }
+        }
+    }
+    foreach ($root in @($pf86, $env:ProgramFiles)) {
+        if (-not $root) { continue }
+        $vsRoot = Join-Path $root 'Microsoft Visual Studio'
+        if (-not (Test-Path -LiteralPath $vsRoot -PathType Container)) { continue }
+        $candidates = Get-ChildItem -LiteralPath $vsRoot -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue } |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Common7\Tools\VsDevCmd.bat') -PathType Leaf } |
+            Sort-Object FullName -Descending
+        if ($candidates) { return ($candidates | Select-Object -First 1).FullName }
+    }
+    return $null
+}
+$vsInstall = Get-VsInstallPath
+if (-not $vsInstall) {
+    throw 'Visual Studio with the C++ workload was not found. Install Visual Studio 2022 or newer (Build Tools or Community) with the Desktop development with C++ workload, then retry.'
+}
+$cmakeDir = Join-Path $vsInstall 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+$ninjaDir = Join-Path $vsInstall 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
+if (-not (Test-Path -LiteralPath (Join-Path $cmakeDir 'cmake.exe') -PathType Leaf)) {
+    $cmakeOnPath = Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmakeOnPath) { $cmakeDir = Split-Path -Parent $cmakeOnPath.Source }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ninjaDir 'ninja.exe') -PathType Leaf)) {
+    $ninjaOnPath = Get-Command ninja.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ninjaOnPath) { $ninjaDir = Split-Path -Parent $ninjaOnPath.Source }
+}
+Write-Output ('VS_INSTALL: {0}' -f $vsInstall)
 $toolchain = Join-Path $ProjectRoot 'poc\libtorrent\scripts\msvc-static-md.cmake'
 $coreCrate = Join-Path $AppRoot 'crates\anon-engine-core'
 $adapterCrate = Join-Path $AppRoot 'crates\anon-engine-libtorrent'

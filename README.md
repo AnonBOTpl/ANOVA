@@ -53,7 +53,10 @@ ANOVA currently builds on **Windows only**. You need:
 
 - Rust (stable, MSVC toolchain)
 - Node.js and npm
-- Visual Studio Build Tools with the C++ workload (MSVC, CMake, Ninja)
+- Visual Studio 2022 or newer (Build Tools or Community) with the
+  Desktop development with C++ workload (MSVC, CMake, Ninja). The build
+  scripts locate the installation automatically via `vswhere`, so the
+  edition, version and install drive do not matter.
 
 ### The engine dependencies are not in this repository
 
