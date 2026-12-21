@@ -6,6 +6,8 @@
 import type {
   DiagnosticsDto,
   LimitsDto,
+  PreviewDto,
+  PreviewStartDto,
   SettingsDto,
   SnapshotDto,
   TaskDto,
@@ -147,6 +149,27 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "set_download_dir":
       settings = { ...settings, downloadDir: String(args?.path ?? settings.downloadDir) };
       return structuredClone(settings) as T;
+    case "start_preview":
+      return { status: "started", previewId: "mock-preview" } as PreviewStartDto as T;
+    case "preview_status":
+      return {
+        previewId: "mock-preview",
+        state: { type: "downloading" },
+        savePath: "C:\\Users\\Admin\\Downloads",
+        files: [
+          { index: 0, path: "przykladowy-pakiet/film.mkv", size: 734003200, selected: true },
+          { index: 1, path: "przykladowy-pakiet/napisy.pl.srt", size: 92160, selected: true },
+          { index: 2, path: "przykladowy-pakiet/napisy.en.srt", size: 87040, selected: true },
+          { index: 3, path: "przykladowy-pakiet/extras/zwiastun.mp4", size: 52428800, selected: true },
+          { index: 4, path: "przykladowy-pakiet/extras/okladka.jpg", size: 1048576, selected: true },
+        ],
+        trackers: [{ url: "udp://tracker.example:1337/announce", tier: 0 }],
+        downloadedBytes: 0,
+        totalBytes: 787660800,
+      } as PreviewDto as T;
+    case "commit_preview":
+    case "cancel_preview":
+      return undefined as T;
     case "set_session_limits": {
       const next = args as unknown as LimitsDto;
       settings = {

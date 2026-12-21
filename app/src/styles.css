@@ -1353,6 +1353,88 @@ button.danger:hover:not(:disabled) {
   color: var(--dim);
 }
 
+.option-section {
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-m);
+  background: var(--menu);
+  overflow: hidden;
+}
+
+.option-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.option-head:hover:not(:disabled) {
+  background: var(--sel);
+}
+
+.option-name {
+  font-weight: 600;
+}
+
+.option-value {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.option-chevron {
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--line2);
+}
+
+.dialog-actions button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.dialog-actions button.primary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  filter: brightness(1.07);
+}
+
+.dialog-footer {
+  align-items: center;
+}
+
+.footer-summary {
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footer-summary b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
 .advanced {
   margin: 2px 0 0;
   padding: 10px 12px;

@@ -58,6 +58,7 @@ const limitUp = ref("0");
 const trackers = ref<TrackerDto[]>([]);
 const trackersReady = ref(false);
 const trackerEditorOpen = ref(false);
+const openSection = ref<"advanced" | "trackers" | "limits" | null>(null);
 const error = ref("");
 const busy = ref(false);
 
@@ -86,6 +87,22 @@ const files = computed(() => preview.value?.files ?? []);
 const tree = computed(() => buildFileTree(files.value, treeSort.value));
 const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value));
 const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
+const advancedSummary = computed(() => {
+  const count = [advanced.value.superSeeding, advanced.value.disablePex, advanced.value.disableDht].filter(Boolean).length;
+  return count === 0 ? "domyślne" : `${count} ${count === 1 ? "opcja włączona" : "opcje włączone"}`;
+});
+const trackersSummary = computed(() =>
+  trackers.value.length === 0 ? "brak w źródle" : `${trackers.value.length} ${trackers.value.length === 1 ? "tracker" : "trackerów"}`,
+);
+const limitsSummary = computed(() => {
+  const down = Number(limitDown.value) || 0;
+  const up = Number(limitUp.value) || 0;
+  if (down === 0 && up === 0) return "bez limitów zadania";
+  return `↓ ${down === 0 ? "∞" : down} · ↑ ${up === 0 ? "∞" : up} KiB/s`;
+});
+function toggleSection(section: "advanced" | "trackers" | "limits"): void {
+  openSection.value = openSection.value === section ? null : section;
+}
 const dialogTitle = computed(() =>
   phase.value === "preview"
     ? "Wybierz pliki do pobrania"
@@ -465,7 +482,7 @@ function selectAll(): void {
       <p v-if="error" class="pick-error">{{ error }}</p>
       <div class="dialog-actions">
         <button type="button" @click="close">Anuluj</button>
-        <button type="submit" :disabled="busy || !sourceArgs()">
+        <button type="submit" class="primary" :disabled="busy || !sourceArgs()">
           {{ busy ? "Pobieranie metadanych…" : "Dalej" }}
         </button>
       </div>
@@ -478,15 +495,6 @@ function selectAll(): void {
       </p>
 
       <template v-if="tree.length > 0">
-        <div class="preview-summary">
-          <span>
-            Wybrane pliki: <b>{{ selected.length }} z {{ files.length }}</b>
-          </span>
-          <span>
-            Pozostało do pobrania: <b>{{ formatBytes(chosenBytes) }}</b>
-          </span>
-        </div>
-
         <div
           ref="treeList"
           class="file-tree"
@@ -561,8 +569,13 @@ function selectAll(): void {
           <span class="hint">wiersze: {{ highlighted.size }} · przeciągnij lub Ctrl+klik</span>
         </div>
 
-        <fieldset class="advanced">
-          <legend>Zaawansowane</legend>
+        <div class="option-section">
+          <button type="button" class="option-head" :aria-expanded="openSection === 'advanced'" @click="toggleSection('advanced')">
+            <span class="option-name">Zaawansowane</span>
+            <span class="option-value">{{ advancedSummary }}</span>
+            <span class="option-chevron" aria-hidden="true">{{ openSection === "advanced" ? "▾" : "▸" }}</span>
+          </button>
+          <div v-if="openSection === 'advanced'" class="option-body">
           <label class="check">
             <input v-model="advanced.superSeeding" type="checkbox" :disabled="busy" />
             Seedowanie początkowe (initial seeding)
@@ -575,9 +588,15 @@ function selectAll(): void {
             <input v-model="advanced.disableDht" type="checkbox" :disabled="busy" />
             Wyłącz DHT dla tego torrenta
           </label>
-        </fieldset>
-        <fieldset class="advanced">
-          <legend>Trackery</legend>
+          </div>
+        </div>
+        <div class="option-section">
+          <button type="button" class="option-head" :aria-expanded="openSection === 'trackers'" @click="toggleSection('trackers')">
+            <span class="option-name">Trackery</span>
+            <span class="option-value">{{ trackersSummary }}</span>
+            <span class="option-chevron" aria-hidden="true">{{ openSection === "trackers" ? "▾" : "▸" }}</span>
+          </button>
+          <div v-if="openSection === 'trackers'" class="option-body">
           <p v-if="trackers.length === 0" class="hint">
             Brak trackerów w źródle. Możesz dodać własny announce URL.
           </p>
@@ -596,10 +615,16 @@ function selectAll(): void {
             Edytuj trackery…
           </button>
           <p class="hint">Otwiera osobną listę; można wkleić całą zawartość naraz.</p>
-        </fieldset>
+          </div>
+        </div>
 
-        <fieldset class="advanced">
-          <legend>Limity zadania</legend>
+        <div class="option-section">
+          <button type="button" class="option-head" :aria-expanded="openSection === 'limits'" @click="toggleSection('limits')">
+            <span class="option-name">Limity zadania</span>
+            <span class="option-value">{{ limitsSummary }}</span>
+            <span class="option-chevron" aria-hidden="true">{{ openSection === "limits" ? "▾" : "▸" }}</span>
+          </button>
+          <div v-if="openSection === 'limits'" class="option-body">
           <div class="add-limits">
             <label>
               ↓ Pobieranie
@@ -627,17 +652,21 @@ function selectAll(): void {
             </label>
             <span class="hint">0 = tylko limit sesji</span>
           </div>
-        </fieldset>
+          </div>
+        </div>
 
         <label class="check">
           <input v-model="paused" type="checkbox" />
           Dodaj wstrzymane
         </label>
-        <p class="hint">Katalog pobierania: {{ preview?.savePath || downloadDir || "—" }}</p>
         <p v-if="error" class="pick-error">{{ error }}</p>
-        <div class="dialog-actions">
+        <div class="dialog-actions dialog-footer">
+          <span class="footer-summary" :title="preview?.savePath || downloadDir || ''">
+            Wybrane <b>{{ selected.length }} z {{ files.length }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
+            · {{ preview?.savePath || downloadDir || "—" }}
+          </span>
           <button type="button" :disabled="busy" @click="close">Anuluj</button>
-          <button type="button" :disabled="busy || selected.length === 0" @click="add">
+          <button type="button" class="primary" :disabled="busy || selected.length === 0" @click="add">
             {{ busy ? "Dodawanie…" : "Dodaj do pobrania" }}
           </button>
         </div>
