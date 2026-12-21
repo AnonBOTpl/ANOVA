@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use anon_engine_core::{
     AddInput, AddOptions, AdvancedOptions, CommitOptions, EngineError, EngineService,
-    FileSelection, PreviewStart, SessionLimits, TorrentEngine, TorrentState,
+    FileSelection, PreviewStart, SessionLimits, TorrentEngine, TorrentLimits, TorrentState,
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 
@@ -213,6 +213,9 @@ async fn preview_commit_downloads_and_writes_resume_only_for_the_task() {
                 paused: false,
                 advanced: AdvancedOptions::default(),
                 trackers: None,
+                // High enough not to slow the loopback transfer, low enough
+                // to prove the dialog caps reached the real handle.
+                limits: TorrentLimits::new(8 * 1024 * 1024, 1024 * 1024).expect("limits"),
             },
         )
         .await
@@ -230,6 +233,11 @@ async fn preview_commit_downloads_and_writes_resume_only_for_the_task() {
         );
         let task = &snapshot.tasks[0];
         assert_eq!(task.task_id, task_id);
+        assert_eq!(
+            task.limits,
+            TorrentLimits::new(8 * 1024 * 1024, 1024 * 1024).expect("limits"),
+            "limits chosen at commit must stay on the task"
+        );
         if task.wanted_bytes > 0 && task.wanted_done_bytes == task.wanted_bytes {
             assert_eq!(
                 task.wanted_bytes, 4_194_304,

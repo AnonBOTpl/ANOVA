@@ -1174,6 +1174,23 @@ button.danger:hover:not(:disabled) {
   margin-top: 4px;
 }
 
+.add-limits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.add-limits label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.add-limits input {
+  width: 72px;
+}
+
 .tracker-list {
   max-height: 92px;
   margin: 4px 0 6px;

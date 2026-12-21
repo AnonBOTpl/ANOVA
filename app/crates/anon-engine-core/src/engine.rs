@@ -526,6 +526,7 @@ impl<B: Backend> EngineService<B> {
         record.selected_files = options.selected.clone();
         record.advanced = options.advanced;
         record.trackers = Some(trackers.clone());
+        record.limits = options.limits;
         self.registry.insert_existing(&key, record)?;
 
         // The record exists before the engine is changed: a crash from here on
@@ -536,6 +537,11 @@ impl<B: Backend> EngineService<B> {
                 .await?;
             self.backend
                 .set_advanced(preview_id, options.advanced)
+                .await?;
+            // Caps go on before the selection: selecting files is what lets
+            // the first payload move, and it must already be capped.
+            self.backend
+                .set_torrent_limits(preview_id, options.limits)
                 .await?;
             if !options.selected.is_empty() {
                 self.backend
@@ -571,6 +577,12 @@ impl<B: Backend> EngineService<B> {
             self.publish(EngineEventKind::SelectionChanged {
                 task_id: preview_id.clone(),
                 selected: options.selected,
+            });
+        }
+        if options.limits != TorrentLimits::default() {
+            self.publish(EngineEventKind::TorrentLimitsChanged {
+                task_id: preview_id.clone(),
+                limits: options.limits,
             });
         }
         if options.paused {
@@ -1187,6 +1199,7 @@ mod tests {
             disable_pex: true,
             disable_dht: true,
         };
+        let limits = TorrentLimits::new(256 * 1024, 64 * 1024).expect("limits");
 
         let outcome = engine
             .commit_preview(
@@ -1197,6 +1210,7 @@ mod tests {
                     paused: true,
                     advanced,
                     trackers: None,
+                    limits,
                 },
             )
             .await
@@ -1209,6 +1223,11 @@ mod tests {
         );
         assert_eq!(engine.backend().selection(), vec![1]);
         assert_eq!(engine.backend().advanced(), advanced);
+        assert_eq!(
+            engine.backend().torrent_limits(),
+            limits,
+            "dialog limits must reach the handle at commit"
+        );
         assert_eq!(engine.backend().count_calls("pause"), 1);
 
         let records = engine.registry.records();
@@ -1216,6 +1235,7 @@ mod tests {
         assert_eq!(records[0].task_id, preview_id);
         assert_eq!(records[0].selected_files, vec![1]);
         assert_eq!(records[0].advanced, advanced);
+        assert_eq!(records[0].limits, limits);
         assert!(records[0].paused);
         assert_eq!(
             records[0].save_path,
@@ -1226,6 +1246,7 @@ mod tests {
         assert_eq!(snapshot.tasks.len(), 1);
         assert_eq!(snapshot.tasks[0].task_id, preview_id);
         assert!(snapshot.tasks[0].paused);
+        assert_eq!(snapshot.tasks[0].limits, limits);
         assert!(
             engine.preview_status(&preview_id).await.is_err(),
             "a committed preview is no longer a preview"
@@ -1473,6 +1494,7 @@ mod tests {
                         paused: false,
                         advanced: AdvancedOptions::default(),
                         trackers: Some(edited.clone()),
+                        limits: TorrentLimits::default(),
                     },
                 )
                 .await

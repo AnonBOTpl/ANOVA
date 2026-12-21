@@ -96,6 +96,17 @@ export interface AdvancedOptionsDto {
   disableDht: boolean;
 }
 
+/** Everything the add dialog decided, sent as one `request` object. */
+export interface CommitPreviewDto {
+  previewId: string;
+  selected: number[];
+  savePath?: string;
+  paused: boolean;
+  advanced: AdvancedOptionsDto;
+  trackers: TrackerDto[];
+  limits: LimitsDto;
+}
+
 /** A transient handle from `start_preview`; it is never a task. */
 export type PreviewStartDto =
   | { status: "started"; previewId: string }

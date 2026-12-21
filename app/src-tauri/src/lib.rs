@@ -26,8 +26,8 @@ use anon_engine_core::{
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use ipc::{
-    AddOutcomeDto, EventEnvelope, FileDto, IpcError, LimitsDto, PreviewDto, PreviewStartDto,
-    SnapshotDto,
+    AddOutcomeDto, CommitPreviewDto, EventEnvelope, FileDto, IpcError, LimitsDto, PreviewDto,
+    PreviewStartDto, SnapshotDto,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -668,18 +668,17 @@ async fn cancel_preview(
 
 async fn commit_preview_to(
     state: &AppState,
-    preview_id: &str,
-    selected: Vec<u32>,
-    save_path: Option<String>,
-    paused: bool,
-    advanced: AdvancedOptions,
-    trackers: Option<Vec<Tracker>>,
+    request: CommitPreviewDto,
 ) -> Result<AddOutcomeDto, IpcError> {
-    let preview_id = parse_task_id(preview_id)?;
+    let preview_id = parse_task_id(&request.preview_id)?;
     // A blank path is rejected before the engine sees the preview.
-    let save_path = match save_path {
+    let save_path = match request.save_path {
         Some(path) => Some(prepare_save_path(state, Some(path))?),
         None => None,
+    };
+    let limits = match request.limits {
+        Some(dto) => TorrentLimits::try_from(dto).map_err(IpcError::from)?,
+        None => TorrentLimits::default(),
     };
     state
         .engine
@@ -687,10 +686,11 @@ async fn commit_preview_to(
             &preview_id,
             CommitOptions {
                 save_path,
-                selected,
-                paused,
-                advanced,
-                trackers,
+                selected: request.selected,
+                paused: request.paused,
+                advanced: request.advanced.unwrap_or_default(),
+                trackers: request.trackers,
+                limits,
             },
         )
         .await
@@ -701,23 +701,9 @@ async fn commit_preview_to(
 #[tauri::command]
 async fn commit_preview(
     state: tauri::State<'_, AppState>,
-    preview_id: String,
-    selected: Vec<u32>,
-    save_path: Option<String>,
-    paused: bool,
-    advanced: Option<AdvancedOptions>,
-    trackers: Option<Vec<Tracker>>,
+    request: CommitPreviewDto,
 ) -> Result<AddOutcomeDto, IpcError> {
-    commit_preview_to(
-        state.inner(),
-        &preview_id,
-        selected,
-        save_path,
-        paused,
-        advanced.unwrap_or_default(),
-        trackers,
-    )
-    .await
+    commit_preview_to(state.inner(), request).await
 }
 
 #[tauri::command]
@@ -1250,12 +1236,15 @@ mod tests {
         let preview_id = TaskId::generate().expect("preview id");
         let blank = tauri::async_runtime::block_on(commit_preview_to(
             &state,
-            &preview_id.to_string(),
-            Vec::new(),
-            Some(String::new()),
-            false,
-            AdvancedOptions::default(),
-            None,
+            CommitPreviewDto {
+                preview_id: preview_id.to_string(),
+                selected: Vec::new(),
+                save_path: Some(String::new()),
+                paused: false,
+                advanced: None,
+                trackers: None,
+                limits: None,
+            },
         ))
         .expect_err("an empty commit path must be rejected before the engine");
         assert_eq!(blank.code, "invalid_input");

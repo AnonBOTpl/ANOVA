@@ -137,6 +137,10 @@ pub struct CommitOptions {
     /// Full tracker list, including removals. `None` keeps the preview's
     /// source list; `Some([])` explicitly removes every tracker.
     pub trackers: Option<Vec<Tracker>>,
+    /// Per-torrent caps chosen in the dialog. Zero in a direction means no
+    /// extra cap beyond the session limit; applied before the selection so
+    /// the first payload already runs under the chosen caps.
+    pub limits: TorrentLimits,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

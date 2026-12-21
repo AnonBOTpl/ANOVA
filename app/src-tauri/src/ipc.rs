@@ -6,10 +6,11 @@
 //! recognisable instead of guessed.
 
 use anon_engine_core::{
-    AddOutcome, EngineError, EngineEvent, EngineEventKind, FileEntry, PreviewSnapshot,
-    PreviewStart, SessionLimits, Snapshot, TorrentLimits, TorrentSnapshot, TorrentState, Tracker,
+    AddOutcome, AdvancedOptions, EngineError, EngineEvent, EngineEventKind, FileEntry,
+    PreviewSnapshot, PreviewStart, SessionLimits, Snapshot, TorrentLimits, TorrentSnapshot,
+    TorrentState, Tracker,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Version of the event envelope; bumped only when its shape breaks.
 pub const EVENT_VERSION: u8 = 1;
@@ -121,7 +122,9 @@ impl From<TorrentState> for StateDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Caps in both directions. Serialized into snapshots and events, and
+/// deserialized from the add dialog, which sends the same shape back.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LimitsDto {
     pub download_bps: u32,
@@ -146,6 +149,16 @@ impl From<TorrentLimits> for LimitsDto {
     }
 }
 
+impl TryFrom<LimitsDto> for TorrentLimits {
+    type Error = EngineError;
+
+    /// The dialog sends raw numbers; the engine maximum is enforced here so
+    /// an out-of-range cap is rejected before the preview is committed.
+    fn try_from(dto: LimitsDto) -> Result<TorrentLimits, EngineError> {
+        TorrentLimits::new(i64::from(dto.download_bps), i64::from(dto.upload_bps))
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackerDto {
@@ -160,6 +173,20 @@ impl From<Tracker> for TrackerDto {
             tier: tracker.tier,
         }
     }
+}
+
+/// Everything the add dialog decided, sent as one object so the command
+/// signature stays readable as the dialog grows options.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitPreviewDto {
+    pub preview_id: String,
+    pub selected: Vec<u32>,
+    pub save_path: Option<String>,
+    pub paused: bool,
+    pub advanced: Option<AdvancedOptions>,
+    pub trackers: Option<Vec<Tracker>>,
+    pub limits: Option<LimitsDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -449,6 +476,24 @@ mod tests {
         assert!(partial.super_seeding);
         assert!(!partial.disable_pex, "missing switches default to off");
         assert!(!partial.disable_dht, "missing switches default to off");
+    }
+
+    #[test]
+    fn commit_request_carries_the_dialog_limits() {
+        let request: CommitPreviewDto = serde_json::from_value(serde_json::json!({
+            "previewId": "preview-1",
+            "selected": [0, 2],
+            "paused": true,
+            "advanced": { "superSeeding": false, "disablePex": true, "disableDht": false },
+            "trackers": [{ "url": "udp://tracker.example:80/announce", "tier": 0 }],
+            "limits": { "downloadBps": 262144, "uploadBps": 65536 }
+        }))
+        .expect("commit request");
+        assert_eq!(request.selected, vec![0, 2]);
+        assert!(request.paused);
+        let limits = TorrentLimits::try_from(request.limits.expect("limits")).expect("valid");
+        assert_eq!(limits.download_bytes_per_sec(), 262144);
+        assert_eq!(limits.upload_bytes_per_sec(), 65536);
     }
 
     #[test]

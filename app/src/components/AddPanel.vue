@@ -15,9 +15,12 @@ import {
 } from "../file-tree";
 import { describeError, formatBytes, stateLabel } from "../format";
 import { invoke } from "../ipc";
+import { kibInputToBps } from "../task-filter";
 import type {
   AddOutcomeDto,
   AdvancedOptionsDto,
+  CommitPreviewDto,
+  LimitsDto,
   PreviewDto,
   PreviewStartDto,
   TrackerDto,
@@ -50,6 +53,8 @@ const advanced = ref<AdvancedOptionsDto>({
   disablePex: false,
   disableDht: false,
 });
+const limitDown = ref("0");
+const limitUp = ref("0");
 const trackers = ref<TrackerDto[]>([]);
 const trackersReady = ref(false);
 const trackerEditorOpen = ref(false);
@@ -131,6 +136,8 @@ function resetPreviewState(): void {
   collapsed.value = new Set();
   treeSort.value = { key: "name", direction: "asc" };
   advanced.value = { superSeeding: false, disablePex: false, disableDht: false };
+  limitDown.value = "0";
+  limitUp.value = "0";
   trackers.value = [];
   trackersReady.value = false;
   marquee.value = null;
@@ -253,13 +260,19 @@ async function add(): Promise<void> {
   // Keep the handle safe while the commit runs; a failed commit puts it back.
   settled = true;
   try {
-    const outcome = await invoke<AddOutcomeDto>("commit_preview", {
+    const limits: LimitsDto = {
+      downloadBps: kibInputToBps(limitDown.value),
+      uploadBps: kibInputToBps(limitUp.value),
+    };
+    const request: CommitPreviewDto = {
       previewId: id,
       selected: selected.value,
       paused: paused.value,
       advanced: advanced.value,
       trackers: trackers.value,
-    });
+      limits,
+    };
+    const outcome = await invoke<AddOutcomeDto>("commit_preview", { request });
     settled = true;
     stopPolling();
     emit("added", outcome);
@@ -582,6 +595,37 @@ function selectAll(): void {
             Edytuj trackery…
           </button>
           <p class="hint">Otwiera osobną listę; można wkleić całą zawartość naraz.</p>
+        </fieldset>
+
+        <fieldset class="advanced">
+          <legend>Limity zadania</legend>
+          <div class="add-limits">
+            <label>
+              ↓ Pobieranie
+              <input
+                v-model="limitDown"
+                type="number"
+                min="0"
+                step="16"
+                :disabled="busy"
+                aria-label="Limit pobierania zadania w KiB/s"
+              />
+              KiB/s
+            </label>
+            <label>
+              ↑ Wysyłanie
+              <input
+                v-model="limitUp"
+                type="number"
+                min="0"
+                step="16"
+                :disabled="busy"
+                aria-label="Limit wysyłania zadania w KiB/s"
+              />
+              KiB/s
+            </label>
+            <span class="hint">0 = tylko limit sesji</span>
+          </div>
         </fieldset>
 
         <label class="check">
