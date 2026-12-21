@@ -9,15 +9,13 @@ poc/libtorrent/fixtures/**
 !**/*.fastresume
 
 # Dokumentacja wewnętrzna — zostaje na dysku, poza repozytorium
-/AGENTS.md
+/AGENTS.md.old
 /PLAN.md
-/tasks.md
 /REPORT.md
 /poc/libtorrent/BUILD.md
 /poc/libtorrent/POC-REPORT.md
 /poc/libtorrent/logs/*.md
 /devlog.md
-/audit.md
 
 # Wyniki kompilacji i zależności frontendu
 target/
@@ -41,6 +39,5 @@ desktop.ini
 /app/src-tauri/icons/android/
 /app/src-tauri/icons/ios/
 
-# Local working documents and the sample torrent used for manual tests
-/app/rozbudowa/
+# Sample torrent used for manual tests
 /app/0d689a13294472b753f4857e2529c0358a16ddd7.torrent

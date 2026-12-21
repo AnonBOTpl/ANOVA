@@ -5,6 +5,11 @@
 // Tokens are applied as CSS custom properties on <html>. The values in
 // `styles.css` are only the Grafit fallback for the moment before the first
 // script run.
+//
+// Colour roles (design plan, app/design/PLAN-WDROZENIA.md): `accent` is the
+// single primary-action/selection colour, `down` and `up` belong to the two
+// transfer directions, `ok`/`warn`/`bad` to task state. Colour carries
+// meaning, not decoration, so every palette fills the same roles.
 
 export interface ThemeTokens {
   bg: string;
@@ -17,9 +22,13 @@ export interface ThemeTokens {
   text: string;
   dim: string;
   accent: string;
+  /** Text/icon colour on a filled `accent` surface. */
+  onAccent: string;
   sel: string;
   track: string;
   tline: string;
+  down: string;
+  up: string;
   ok: string;
   warn: string;
   bad: string;
@@ -28,25 +37,28 @@ export interface ThemeTokens {
 const PALETTES = [
   {
     id: "grafit",
-    label: "Grafit",
-    note: "Neutralny grafit ze stalowym błękitem. Bez ciepłych domieszek, więc nie żółknie na słabszych matrycach.",
+    label: "Grafit bursztynowy",
+    note: "Domyślny wygląd ANOVA: ciepły grafit, bursztynowy akcent supernowej, cyjan pobierania i fiolet wysyłania.",
     tokens: {
-      bg: "#202020",
-      menu: "#262626",
-      tool: "#2a2a2a",
-      panel: "#1b1b1b",
-      head: "#2d2d2d",
-      line: "#3a3a3a",
-      line2: "#2c2c2c",
-      text: "#d9d9d9",
-      dim: "#999999",
-      accent: "#5b95d0",
-      sel: "#2b4560",
-      track: "#2a2a2a",
-      tline: "#3d3d3d",
-      ok: "#78a87f",
-      warn: "#c9a24a",
-      bad: "#cf6f66",
+      bg: "#191a1f",
+      menu: "#202128",
+      tool: "#24262e",
+      panel: "#1d1f25",
+      head: "#22242c",
+      line: "#343842",
+      line2: "#282a32",
+      text: "#e8e6e1",
+      dim: "#9a9da6",
+      accent: "#f0a848",
+      onAccent: "#221806",
+      sel: "#33302a",
+      track: "#2c2f37",
+      tline: "#343842",
+      down: "#4cc3d9",
+      up: "#a78bfa",
+      ok: "#7fb069",
+      warn: "#d9b45b",
+      bad: "#e07a6b",
     },
   },
   {
@@ -64,9 +76,12 @@ const PALETTES = [
       text: "#cdd5e0",
       dim: "#8a94a3",
       accent: "#5f93bd",
+      onAccent: "#0e1620",
       sel: "#263f57",
       track: "#242a33",
       tline: "#39424f",
+      down: "#56b6c9",
+      up: "#9a8fd0",
       ok: "#6f9f83",
       warn: "#c4a05a",
       bad: "#c8766e",
@@ -87,9 +102,12 @@ const PALETTES = [
       text: "#ded5ca",
       dim: "#9c9186",
       accent: "#c08a55",
+      onAccent: "#241407",
       sel: "#4a3728",
       track: "#2a2420",
       tline: "#40372f",
+      down: "#5fb3b8",
+      up: "#b08fc7",
       ok: "#8fa06a",
       warn: "#dcb85a",
       bad: "#c86f62",
@@ -110,9 +128,12 @@ const PALETTES = [
       text: "#d6d9cd",
       dim: "#979c8d",
       accent: "#95a862",
+      onAccent: "#171c0c",
       sel: "#3a4530",
       track: "#262a22",
       tline: "#3b4136",
+      down: "#5db3b0",
+      up: "#a795c9",
       ok: "#79c47f",
       warn: "#c7a154",
       bad: "#c47063",
@@ -133,9 +154,12 @@ const PALETTES = [
       text: "#dcdcdc",
       dim: "#8f8f8f",
       accent: "#b8b8b8",
+      onAccent: "#161616",
       sel: "#3a3a3a",
       track: "#282828",
       tline: "#3a3a3a",
+      down: "#c8c8c8",
+      up: "#909090",
       ok: "#a8b0a8",
       warn: "#c2b48c",
       bad: "#cf6f66",
@@ -144,47 +168,53 @@ const PALETTES = [
   {
     id: "jasny",
     label: "Jasny",
-    note: "Klasyczny jasny menedżer. Jedyny wariant, w którym systemowe kontrolki przełączają się na tryb jasny.",
+    note: "Klasyczny jasny menedżer z bursztynowym akcentem. Jedyny wariant, w którym systemowe kontrolki przełączają się na tryb jasny.",
     tokens: {
-      bg: "#f0f0f0",
-      menu: "#ececec",
-      tool: "#f4f4f4",
+      bg: "#f2f0ec",
+      menu: "#ebe8e2",
+      tool: "#f7f5f1",
       panel: "#ffffff",
-      head: "#ededed",
-      line: "#c9c9c9",
-      line2: "#e6e6e6",
-      text: "#1d1d1d",
-      dim: "#5a5a5a",
-      accent: "#3b74b0",
-      sel: "#cfe0f6",
-      track: "#dcdcdc",
-      tline: "#c4c4c4",
+      head: "#eeeae3",
+      line: "#cfc9bd",
+      line2: "#e6e1d6",
+      text: "#211d16",
+      dim: "#5f594e",
+      accent: "#b96f14",
+      onAccent: "#fff8ee",
+      sel: "#f3e2c7",
+      track: "#e3ded2",
+      tline: "#c9c2b2",
+      down: "#0e7c9c",
+      up: "#6d4fc2",
       ok: "#2f7a45",
-      warn: "#a8802a",
+      warn: "#96690f",
       bad: "#a61b1b",
     },
   },
   {
     id: "grafit-fiolet",
     label: "Grafit z fioletem",
-    note: "Dokładnie Grafit, zmienione dwa tokeny: akcent i tło zaznaczonego wiersza. Reszta bez zmian, więc widać wyłącznie wpływ fioletu.",
+    note: "Grafit z fioletem jako akcentem; pobieranie zostaje cyjanowe, żeby kierunki transferu nie myliły się z zaznaczeniem.",
     tokens: {
-      bg: "#202020",
-      menu: "#262626",
-      tool: "#2a2a2a",
-      panel: "#1b1b1b",
-      head: "#2d2d2d",
-      line: "#3a3a3a",
-      line2: "#2c2c2c",
-      text: "#d9d9d9",
-      dim: "#999999",
+      bg: "#1b1b20",
+      menu: "#22222a",
+      tool: "#26262f",
+      panel: "#1d1d24",
+      head: "#24242e",
+      line: "#373743",
+      line2: "#2a2a33",
+      text: "#e2e0ea",
+      dim: "#9c99a8",
       accent: "#bd93f9",
+      onAccent: "#221236",
       sel: "#342c4d",
-      track: "#2a2a2a",
-      tline: "#3d3d3d",
+      track: "#2c2c37",
+      tline: "#3d3d4a",
+      down: "#4cc3d9",
+      up: "#e08fd0",
       ok: "#78a87f",
-      warn: "#c9a24a",
-      bad: "#cf6f66",
+      warn: "#d9b45b",
+      bad: "#e07a6b",
     },
   },
   {
@@ -202,9 +232,12 @@ const PALETTES = [
       text: "#f8f8f2",
       dim: "#8b95ba",
       accent: "#bd93f9",
+      onAccent: "#282a36",
       sel: "#44475a",
       track: "#21222c",
       tline: "#44475a",
+      down: "#8be9fd",
+      up: "#ff79c6",
       ok: "#50fa7b",
       warn: "#ffb86c",
       bad: "#ff5555",
@@ -230,7 +263,9 @@ export function applyTheme(id: string): ThemeId {
   const theme = themeById(id);
   const root = document.documentElement;
   for (const [name, value] of Object.entries(theme.tokens)) {
-    root.style.setProperty(`--${name}`, value);
+    // Token keys are camelCase (`onAccent`); CSS variables stay kebab-case.
+    const variable = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+    root.style.setProperty(`--${variable}`, value);
   }
   root.dataset.theme = theme.id;
   root.style.colorScheme = theme.id === "jasny" ? "light" : "dark";
