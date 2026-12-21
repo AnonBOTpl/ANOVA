@@ -381,22 +381,31 @@ input[type="checkbox"] {
 .row {
   display: grid;
   grid-template-columns:
-    22px minmax(0, 1fr) 84px 130px 140px 88px 84px 84px 74px 74px 84px 64px;
+    minmax(0, 1fr) 92px 76px 132px 88px 84px 84px 74px 74px 84px 64px;
   align-items: center;
 }
 
 .row.head {
-  height: 23px;
-  border-bottom: 1px solid var(--line);
+  height: 28px;
+  border-bottom: 1px solid var(--line2);
   background: var(--head);
   color: var(--dim);
-  font-size: 11px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .row.head > div {
   position: relative;
-  padding: 0 7px;
-  border-right: 1px solid var(--line2);
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row.head > div.num {
+  text-align: right;
 }
 
 /* Drag handle for the column width; sits on the divider, not in the text. */
@@ -439,7 +448,8 @@ body.column-resize {
 }
 
 .task {
-  height: 42px;
+  min-height: 56px;
+  padding: 7px 0;
   border-bottom: 1px solid var(--line2);
 }
 
@@ -447,35 +457,50 @@ body.column-resize {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  line-height: 1.2;
+  gap: 3px;
+  line-height: 1.25;
 }
 
 .task-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .task-sub {
-  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   overflow: hidden;
   color: var(--dim);
-  font-size: 10px;
-  text-overflow: ellipsis;
+  font-size: 11.5px;
   white-space: nowrap;
+}
+
+.task-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task .track {
+  margin-top: 3px;
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   max-width: 100%;
+  padding: 3px 9px;
   overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--tool);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 .badge i {
@@ -508,15 +533,16 @@ body.column-resize {
 
 .task.selected {
   background: var(--sel);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .task:focus-visible {
-  outline: 1px dotted var(--text);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
 .cell {
-  padding: 0 7px;
+  padding: 0 10px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -528,10 +554,10 @@ body.column-resize {
 }
 
 .dot {
-  display: block;
+  display: inline-block;
   width: 7px;
   height: 7px;
-  margin: 0 auto;
+  flex: none;
   border-radius: 50%;
   background: var(--dim);
 }
@@ -572,15 +598,9 @@ body.column-resize {
   color: var(--dim);
 }
 
-.cell.progress {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .track {
-  flex: 1;
-  height: 5px;
+  display: block;
+  height: 4px;
   border-radius: var(--radius-pill);
   background: var(--track);
   overflow: hidden;
@@ -591,14 +611,50 @@ body.column-resize {
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--down);
+  transition: width 0.4s ease;
 }
 
-.cell.progress b {
-  width: 44px;
-  text-align: right;
-  font-size: 11px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+.track.done i {
+  background: var(--ok);
+}
+
+.track.warn i {
+  background: var(--warn);
+}
+
+.track.err i {
+  background: var(--bad);
+}
+
+.cell.num.size {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.cell.num.size small {
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.cell.progress-value {
+  font-weight: 600;
+}
+
+.cell.rate-down.active {
+  color: var(--down);
+}
+
+.cell.rate-up.active {
+  color: var(--up);
+}
+
+.empty {
+  margin: 0;
+  padding: 36px 16px;
+  color: var(--dim);
+  text-align: center;
 }
 
 /* ---------- bottom panel ---------- */

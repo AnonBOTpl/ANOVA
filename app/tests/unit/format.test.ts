@@ -10,6 +10,7 @@ import {
   progressLabel,
   progressWidth,
   stateLabel,
+  taskMeta,
   taskTitle,
 } from "../../src/format.ts";
 import type { TaskDto } from "../../src/types.ts";
@@ -75,6 +76,41 @@ test("task title falls back to the id before metadata arrives", () => {
   assert.equal(
     taskTitle(task({ files: [{ index: 0, path: "bundle\\file-a.bin", size: 1, selected: false }] })),
     "bundle",
+  );
+});
+
+test("task meta says the state in words and only meaningful numbers", () => {
+  assert.equal(
+    taskMeta(
+      task({
+        progress: 0.62,
+        downloadRate: 256 * 1024,
+        wantedBytes: 1024 * 1024,
+        wantedDoneBytes: 512 * 1024,
+        peers: 38,
+      }),
+    ),
+    "Pobieranie · 62,0 % · ETA 2 s · 38 peerów",
+  );
+  assert.equal(
+    taskMeta(
+      task({
+        state: { type: "seeding" },
+        progress: 1,
+        downloadedBytes: 1000,
+        uploadedBytes: 1840,
+        peers: 1,
+      }),
+    ),
+    "Seedowanie · ratio 1,84 · 1 peer",
+  );
+  assert.equal(
+    taskMeta(task({ state: { type: "paused" }, paused: true, progress: 0.18 })),
+    "Wstrzymane · 18,0 %",
+  );
+  assert.equal(
+    taskMeta(task({ state: { type: "fetchingMetadata" } })),
+    "Pobieranie metadanych",
   );
 });
 

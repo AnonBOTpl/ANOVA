@@ -61,6 +61,7 @@ export function stateTone(state: TorrentState | undefined): StateTone {
     case "seeding":
       return "done";
     case "awaitingSelection":
+    case "paused":
       return "warn";
     case "error":
       return "err";
@@ -105,6 +106,36 @@ export function etaLabel(task: TaskDto): string {
   const remaining = Math.max(0, task.wantedBytes - task.wantedDoneBytes);
   if (remaining === 0) return "—";
   return formatDuration(remaining / task.downloadRate);
+}
+
+function peerWord(peers: number): string {
+  if (peers === 1) return "peer";
+  const lastTwo = peers % 100;
+  const last = peers % 10;
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return "peery";
+  return "peerów";
+}
+
+/**
+ * The one-line summary under the task name: state in words first, then only
+ * the numbers that mean something right now (progress, ETA, ratio, peers).
+ * Anything unknown is left out rather than rendered as a placeholder.
+ */
+export function taskMeta(task: TaskDto): string {
+  const parts = [stateLabel(task.state)];
+  if (task.progress !== null && task.progress < 1) {
+    parts.push(progressLabel(task));
+  }
+  const eta = etaLabel(task);
+  if (eta !== "—") parts.push(`ETA ${eta}`);
+  if (
+    (task.state.type === "seeding" || task.state.type === "finished") &&
+    task.downloadedBytes > 0
+  ) {
+    parts.push(`ratio ${formatNumber(task.uploadedBytes / task.downloadedBytes, 2)}`);
+  }
+  if (task.peers > 0) parts.push(`${task.peers} ${peerWord(task.peers)}`);
+  return parts.join(" · ");
 }
 
 /**

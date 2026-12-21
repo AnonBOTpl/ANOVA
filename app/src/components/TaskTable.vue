@@ -8,6 +8,7 @@ import {
   progressWidth,
   stateLabel,
   stateTone,
+  taskMeta,
   taskTitle,
 } from "../format";
 import { sortTasks, type SortDirection, type TaskSortKey } from "../task-filter";
@@ -23,9 +24,9 @@ const emit = defineEmits<{
 /** Widths the user can drag. The name column keeps the remaining space. */
 /** Defaults are wide enough for the longest honest label ("Pobieranie metadanych"). */
 const COLUMNS = {
-  size: 84,
-  progress: 130,
-  state: 140,
+  size: 92,
+  progress: 76,
+  state: 132,
   eta: 88,
   downloaded: 84,
   uploaded: 84,
@@ -48,7 +49,7 @@ interface Header {
 const HEADERS: Header[] = [
   { key: "name", label: "Nazwa" },
   { key: "size", label: "Rozmiar", width: "size", numeric: true },
-  { key: "progress", label: "Postęp", width: "progress" },
+  { key: "progress", label: "Postęp", width: "progress", numeric: true },
   { key: "state", label: "Stan", width: "state" },
   {
     key: "eta",
@@ -91,7 +92,8 @@ const HEADERS: Header[] = [
 
 const MIN_WIDTH = 64;
 const MAX_WIDTH = 320;
-const STORAGE_KEY = "anova.task-columns";
+// v2: the progress bar moved under the name, so old stored widths no longer fit.
+const STORAGE_KEY = "anova.task-columns-v2";
 
 const widths = ref<Record<ColumnKey, number>>({ ...COLUMNS });
 const sortKey = ref<TaskSortKey | null>(null);
@@ -99,7 +101,7 @@ const sortDirection = ref<SortDirection>("asc");
 
 const gridTemplate = computed(
   () =>
-    `22px minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.eta}px ${widths.value.downloaded}px ${widths.value.uploaded}px ${widths.value.downRate}px ${widths.value.upRate}px ${widths.value.peers}px ${widths.value.leech}px`,
+    `minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.eta}px ${widths.value.downloaded}px ${widths.value.uploaded}px ${widths.value.downRate}px ${widths.value.upRate}px ${widths.value.peers}px ${widths.value.leech}px`,
 );
 
 const sortedTasks = computed(() =>
@@ -181,7 +183,6 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
 <template>
   <section class="tasks" aria-label="Zadania">
     <div class="row head" role="row" :style="{ gridTemplateColumns: gridTemplate }">
-      <div></div>
       <div
         v-for="header in HEADERS"
         :key="header.key"
@@ -221,26 +222,40 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
         @keydown.space.prevent="$emit('select', task.taskId)"
         @contextmenu.prevent="emit('menu', task.taskId, $event.clientX, $event.clientY)"
       >
-        <div class="cell">
-          <span :class="['dot', stateTone(task.state)]" aria-hidden="true"></span>
-        </div>
-        <div class="cell name" :title="taskTitle(task)">
+        <div class="cell name" :title="`${taskTitle(task)}\n${task.savePath}`">
           <span class="task-name">{{ taskTitle(task) }}</span>
-          <span class="task-sub" :title="task.savePath">{{ task.savePath }}</span>
+          <span class="task-sub">
+            <span :class="['dot', stateTone(task.state)]" aria-hidden="true"></span>
+            <span class="task-meta">{{ taskMeta(task) }}</span>
+          </span>
+          <span
+            :class="['track', stateTone(task.state)]"
+            role="progressbar"
+            :aria-valuenow="task.progress === null ? undefined : Math.round(task.progress * 100)"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-label="`Postęp: ${progressLabel(task)}`"
+          ><i :style="{ width: progressWidth(task) }"></i></span>
         </div>
-        <div class="cell num">{{ task.totalBytes ? formatBytes(task.totalBytes) : "—" }}</div>
-        <div class="cell progress">
-          <span class="track" aria-hidden="true"><i :style="{ width: progressWidth(task) }"></i></span>
-          <b>{{ progressLabel(task) }}</b>
+        <div class="cell num size">
+          <span>{{ task.totalBytes ? formatBytes(task.totalBytes) : "—" }}</span>
+          <small v-if="task.wantedBytes && task.wantedBytes !== task.totalBytes">
+            wybrane {{ formatBytes(task.wantedBytes) }}
+          </small>
         </div>
+        <div class="cell num progress-value">{{ progressLabel(task) }}</div>
         <div class="cell state">
           <span :class="['badge', stateTone(task.state)]"><i></i>{{ stateLabel(task.state) }}</span>
         </div>
         <div class="cell num">{{ etaLabel(task) }}</div>
         <div class="cell num">{{ formatBytes(task.downloadedBytes) }}</div>
         <div class="cell num">{{ formatBytes(task.uploadedBytes) }}</div>
-        <div class="cell num">{{ formatSpeed(task.downloadRate) }}</div>
-        <div class="cell num">{{ formatSpeed(task.uploadRate) }}</div>
+        <div :class="['cell', 'num', 'rate-down', { active: task.downloadRate > 0 }]">
+          {{ formatSpeed(task.downloadRate) }}
+        </div>
+        <div :class="['cell', 'num', 'rate-up', { active: task.uploadRate > 0 }]">
+          {{ formatSpeed(task.uploadRate) }}
+        </div>
         <div class="cell num">{{ task.seeds }} / {{ task.peers }}</div>
         <div class="cell num">{{ task.leechers }}</div>
       </div>
