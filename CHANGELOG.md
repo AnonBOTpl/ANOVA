@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to ANOVA are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and ANOVA follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Versions before 1.0.0 are pre-release: behaviour may still change between
+minor versions. Version 1.0.0 will be the first installable release.
+
+## [Unreleased]
+
+## [0.9.0] - 2026-12-22
+
+The first versioned release. ANOVA was developed without public releases
+before this point, so this entry also summarizes what the app already did.
+
+### Added
+
+- Live tracker status: every tracker shows whether it works, warns or
+  fails, how many peers it returned, and seed/leecher counts when available.
+  Trackers are sorted by state and can be removed in bulk with Ctrl/Shift
+  selection, right-click or Delete.
+- Multi-select for tasks: Ctrl/Shift click and drag a frame to select many
+  tasks at once, then pause, resume or remove them together.
+- Customisable task columns: drag headers to reorder, right-click to choose
+  which columns are visible, drag edges to resize. The layout is remembered.
+- Per-torrent download and upload limits, set right in the add dialog.
+- The app version is shown in Settings.
+
+### Changed
+
+- A new look: warm graphite with an amber accent, calmer rows with the
+  progress bar under the task name, status in words, session limits in the
+  status bar and dialogs that fit their content. All colour themes were
+  reworked around the same roles, including a readable light theme.
+- Adding a torrent is shorter: choosing a `.torrent` file goes straight to
+  file selection, and the magnet dialog no longer leaves empty space.
+- Public tracker lists work as expected: ANOVA announces to every tracker
+  tier, so a pasted list of trackers all contribute peers instead of only
+  the first one.
+
+### Fixed
+
+- Tasks added from a `.torrent` file no longer lose their name and fail to
+  start after restarting the app.
+- Tracker statuses no longer flip to a false error a minute after starting
+  a task.
+- The activity log is no longer flooded with tracker status entries.
+- Editing session or task limits is no longer overwritten while typing.
+
+### Before 0.9.0
+
+Developed without public releases; summarized here for completeness:
+
+- Add torrents from magnet links and `.torrent` files, with a preview of
+  the contents and per-file selection before downloading.
+- Pause and resume, global and per-torrent speed limits, tracker editing.
+- Tasks survive restarts, including resume data, so downloads continue
+  where they left off.
+- Colour themes, a classic table layout and a context menu with recheck
+  and reannounce.
+
+<!-- When the project gets a public repository, add compare links here, e.g.
+[Unreleased]: https://example.com/anova/compare/v0.9.0...HEAD
+[0.9.0]: https://example.com/anova/releases/tag/v0.9.0
+-->

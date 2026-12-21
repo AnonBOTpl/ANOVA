@@ -3,6 +3,9 @@ import { computed, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
 import { THEMES, themeById, type ThemeId } from "../theme";
 import type { SettingsDto } from "../types";
+// Single source of truth for the version: bumped by scripts/set-version.ps1
+// together with tauri.conf.json and Cargo.toml.
+import { version } from "../../package.json";
 
 const props = defineProps<{ settings: SettingsDto; theme: ThemeId }>();
 
@@ -101,6 +104,7 @@ function saveDownloadDir(): void {
       </div>
 
       <div class="dialog-actions">
+        <span class="version-note">ANOVA {{ version }}</span>
         <button type="button" @click="emit('close')">Zamknij</button>
       </div>
     </div>

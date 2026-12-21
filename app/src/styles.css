@@ -1361,6 +1361,13 @@ body.column-drag {
   min-width: 96px;
 }
 
+.version-note {
+  margin-right: auto;
+  align-self: center;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .dialog.confirm {
   width: 420px;
 }
