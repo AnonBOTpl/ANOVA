@@ -39,6 +39,18 @@ const settings = ref<SettingsDto | null>(null);
 const theme = ref<ThemeId>(DEFAULT_THEME);
 const selectedTaskId = ref<string | null>(null);
 const addMode = ref<"magnet" | "torrent" | null>(null);
+const torrentFileInput = ref<HTMLInputElement | null>(null);
+const initialTorrentFile = ref<{ name: string; bytes: number[] } | null>(null);
+
+async function onTorrentFilePicked(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  initialTorrentFile.value = { name: file.name, bytes: Array.from(bytes) };
+  addMode.value = "torrent";
+}
 const settingsOpen = ref(false);
 const events = ref<LogEntry[]>([]);
 const busy = ref(false);
@@ -559,7 +571,7 @@ onUnmounted(() => {
               role="menuitem"
               @click="
                 addMenuOpen = false;
-                addMode = 'torrent';
+                torrentFileInput?.click();
               "
             >
               Plik .torrent…
@@ -728,11 +740,22 @@ onUnmounted(() => {
     <div class="resize sw" @mousedown.prevent="startResize('SouthWest')"></div>
     <div class="resize se" @mousedown.prevent="startResize('SouthEast')"></div>
 
+    <input
+      ref="torrentFileInput"
+      type="file"
+      accept=".torrent,application/x-bittorrent"
+      class="file-input"
+      @change="onTorrentFilePicked"
+    />
     <AddPanel
       v-if="addMode"
       :mode="addMode ?? 'magnet'"
       :download-dir="settings?.downloadDir ?? ''"
-      @close="addMode = null"
+      :initial-file="initialTorrentFile"
+      @close="
+        addMode = null;
+        initialTorrentFile = null;
+      "
       @added="onAdded"
       @already-added="onAlreadyAdded"
     />

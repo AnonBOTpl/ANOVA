@@ -26,7 +26,11 @@ import type {
   TrackerDto,
 } from "../types";
 
-const props = defineProps<{ mode: "magnet" | "torrent"; downloadDir: string }>();
+const props = defineProps<{
+  mode: "magnet" | "torrent";
+  downloadDir: string;
+  initialFile?: { name: string; bytes: number[] } | null;
+}>();
 
 const emit = defineEmits<{
   (event: "close"): void;
@@ -111,7 +115,15 @@ const dialogTitle = computed(() =>
       : "Dodaj plik .torrent",
 );
 
-onMounted(() => input.value?.focus());
+onMounted(() => {
+  if (props.initialFile) {
+    pickedName.value = props.initialFile.name;
+    pickedBytes.value = props.initialFile.bytes;
+    void start();
+    return;
+  }
+  input.value?.focus();
+});
 onUnmounted(() => {
   unmounted = true;
   document.body.classList.remove("marquee-select");
@@ -444,9 +456,9 @@ function selectAll(): void {
   <DialogFrame
     :title="dialogTitle"
     :width="720"
-    :height="phase === 'input' ? 320 : 620"
+    :height="phase === 'input' ? 240 : 620"
     :min-width="520"
-    :min-height="280"
+    :min-height="200"
     auto-height
     @close="close"
   >
