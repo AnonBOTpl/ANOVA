@@ -50,7 +50,7 @@ const contextMenu = ref<{ taskId: string; x: number; y: number } | null>(null);
 
 const BOTTOM_HEIGHT_KEY = "anova.bottom-height";
 const MIN_BOTTOM_HEIGHT = 120;
-const bottomHeight = ref(216);
+const bottomHeight = ref(264);
 try {
   const stored = Number(window.localStorage.getItem(BOTTOM_HEIGHT_KEY));
   if (Number.isFinite(stored) && stored >= MIN_BOTTOM_HEIGHT) bottomHeight.value = stored;

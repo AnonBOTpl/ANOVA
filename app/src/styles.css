@@ -733,40 +733,52 @@ body.column-drag {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--line);
-  background: var(--tool);
+  border-top: 1px solid var(--line2);
+  background: var(--panel);
 }
 
 .tabs {
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  min-height: 34px;
-  padding: 6px 8px 0;
-  border-bottom: 1px solid var(--line);
-  background: var(--menu);
+  align-items: stretch;
+  gap: 2px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--panel);
 }
 
 .tabs button {
-  min-height: 27px;
+  min-height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--line);
-  border-bottom: none;
-  border-radius: var(--radius-s) var(--radius-s) 0 0;
-  background: var(--tool);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
   color: var(--dim);
+  font-size: 12.5px;
+}
+
+.tabs button:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
 }
 
 .tabs button[aria-selected="true"] {
-  margin-bottom: -1px;
-  padding-bottom: 4px;
-  background: var(--panel);
+  border-bottom-color: var(--accent);
+  background: transparent;
   color: var(--text);
+  font-weight: 600;
 }
 
 .count {
   margin-left: 5px;
-  font-size: 10px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--tool);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .panel-scroll {
@@ -845,56 +857,45 @@ body.column-drag {
   white-space: nowrap;
 }
 
-.detail-head {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  min-height: 29px;
-  padding: 5px 9px;
-  border-bottom: 1px solid var(--line);
-  background: var(--menu);
-  overflow: hidden;
-}
-
-.detail-head b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-.detail-head span {
-  flex: none;
-  color: var(--dim);
-  font-size: 10.5px;
-}
-
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 7px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px;
 }
 
 .summary-item {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 7px 9px;
-  border: 1px solid var(--line2);
-  background: #ffffff03;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-m);
+  background: var(--menu);
 }
 
-.summary-item span {
+.summary-item > span {
   color: var(--dim);
   font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .summary-item b {
   overflow: hidden;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.summary-item .rate-down.active {
+  color: var(--down);
+}
+
+.summary-item .rate-up.active {
+  color: var(--up);
 }
 
 .summary-item.wide {
@@ -902,7 +903,7 @@ body.column-drag {
 }
 
 .tracker-pane {
-  padding: 9px 10px;
+  padding: 12px;
 }
 
 .tracker-head {
@@ -923,9 +924,14 @@ body.column-drag {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 25px;
-  padding: 2px 0;
+  min-height: 30px;
+  padding: 2px 8px;
   border-bottom: 1px solid var(--line2);
+  border-radius: var(--radius-s);
+}
+
+.tracker-detail-list li:hover {
+  background: var(--menu);
 }
 
 .tracker-detail-list .tracker-url {
@@ -997,15 +1003,19 @@ body.column-drag {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px;
-  border-top: 1px solid var(--line);
+  min-height: 36px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--line2);
   background: var(--tool);
   color: var(--dim);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .task-limits .label {
-  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .task-limits label {
@@ -1016,6 +1026,21 @@ body.column-drag {
 
 .task-limits input {
   width: 62px;
+  height: 24px;
+}
+
+.task-limits button {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.task-limits .rate-down {
+  color: var(--down);
+}
+
+.task-limits .rate-up {
+  color: var(--up);
 }
 
 .panel-foot {

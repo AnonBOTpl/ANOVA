@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import FileSelectionTree from "./FileSelectionTree.vue";
-import { etaLabel, formatBytes, formatSpeed, progressLabel, stateLabel, taskTitle } from "../format";
+import { etaLabel, formatBytes, formatSpeed, progressLabel, stateLabel } from "../format";
 import type { LimitsDto, LogEntry, TaskDto } from "../types";
 
 const props = defineProps<{
@@ -19,6 +19,9 @@ const tab = ref<"files" | "summary" | "trackers" | "activity">("files");
 const draft = ref<number[]>([]);
 const limitDown = ref("0");
 const limitUp = ref("0");
+// Snapshot updates must not overwrite a limit field being edited.
+const limitDownDirty = ref(false);
+const limitUpDirty = ref(false);
 
 watch(
   () => props.task?.files,
@@ -29,10 +32,19 @@ watch(
 );
 
 watch(
-  () => props.task?.limits,
-  (limits) => {
-    limitDown.value = String(Math.round((limits?.downloadBps ?? 0) / 1024));
-    limitUp.value = String(Math.round((limits?.uploadBps ?? 0) / 1024));
+  () => [props.task?.taskId, props.task?.limits] as const,
+  ([, limits], previous) => {
+    const taskChanged = previous === undefined || previous[0] !== props.task?.taskId;
+    if (taskChanged || !limitDownDirty.value) {
+      limitDown.value = String(Math.round((limits?.downloadBps ?? 0) / 1024));
+    }
+    if (taskChanged || !limitUpDirty.value) {
+      limitUp.value = String(Math.round((limits?.uploadBps ?? 0) / 1024));
+    }
+    if (taskChanged) {
+      limitDownDirty.value = false;
+      limitUpDirty.value = false;
+    }
   },
   { immediate: true, deep: true },
 );
@@ -46,6 +58,8 @@ function commit(next: number[]): void {
 }
 
 function applyLimits(): void {
+  limitDownDirty.value = false;
+  limitUpDirty.value = false;
   emit("limits", {
     downloadBps: Math.max(0, Math.round(Number(limitDown.value) * 1024)) || 0,
     uploadBps: Math.max(0, Math.round(Number(limitUp.value) * 1024)) || 0,
@@ -55,11 +69,6 @@ function applyLimits(): void {
 
 <template>
   <section class="bottom">
-    <div v-if="task" class="detail-head">
-      <b>{{ taskTitle(task) }}</b>
-      <span>{{ stateLabel(task.state) }} · {{ formatBytes(task.totalBytes) }}</span>
-    </div>
-
     <div class="tabs" role="tablist">
       <button type="button" role="tab" :aria-selected="tab === 'files'" @click="tab = 'files'">
         Pliki
@@ -119,11 +128,37 @@ function applyLimits(): void {
           <span>Wysłano</span><b>{{ formatBytes(task.uploadedBytes) }}</b>
         </div>
         <div class="summary-item">
-          <span>Prędkości</span
-          ><b>↓ {{ formatSpeed(task.downloadRate) }} · ↑ {{ formatSpeed(task.uploadRate) }}</b>
+          <span>Prędkości</span>
+          <b>
+            <span :class="['rate-down', { active: task.downloadRate > 0 }]">
+              ↓ {{ formatSpeed(task.downloadRate) }}
+            </span>
+            ·
+            <span :class="['rate-up', { active: task.uploadRate > 0 }]">
+              ↑ {{ formatSpeed(task.uploadRate) }}
+            </span>
+          </b>
         </div>
         <div class="summary-item">
-          <span>Seedy / peery</span><b>{{ task.seeds }} / {{ task.peers }}</b>
+          <span>Seed / peery / leech</span>
+          <b>{{ task.seeds }} / {{ task.peers }} / {{ task.leechers }}</b>
+        </div>
+        <div class="summary-item">
+          <span>Ratio</span>
+          <b>
+            {{
+              task.downloadedBytes > 0
+                ? (task.uploadedBytes / task.downloadedBytes).toLocaleString("pl-PL", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })
+                : "—"
+            }}
+          </b>
+        </div>
+        <div class="summary-item">
+          <span>Wybrane</span>
+          <b>{{ formatBytes(task.wantedDoneBytes) }} z {{ formatBytes(task.wantedBytes) }}</b>
         </div>
         <div class="summary-item wide">
           <span>Katalog</span><b :title="task.savePath">{{ task.savePath }}</b>
@@ -161,10 +196,11 @@ function applyLimits(): void {
     <div v-if="task" class="task-limits">
       <span class="label">Limity zadania</span>
       <label>
-        ↓
+        <span class="rate-down">↓</span>
         <input
           v-model="limitDown"
           type="number"
+          @input="limitDownDirty = true"
           min="0"
           step="16"
           aria-label="Limit pobierania zadania w KiB/s"
@@ -172,10 +208,11 @@ function applyLimits(): void {
         KiB/s
       </label>
       <label>
-        ↑
+        <span class="rate-up">↑</span>
         <input
           v-model="limitUp"
           type="number"
+          @input="limitUpDirty = true"
           min="0"
           step="16"
           aria-label="Limit wysyłania zadania w KiB/s"

@@ -155,6 +155,31 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       };
       return next as T;
     }
+    case "set_torrent_limits": {
+      const found = tasks.find((item) => item.taskId === args?.taskId);
+      if (found) {
+        found.limits = {
+          downloadBps: Number(args?.downloadBps ?? 0),
+          uploadBps: Number(args?.uploadBps ?? 0),
+        };
+      }
+      return undefined as T;
+    }
+    case "set_selection": {
+      const found = tasks.find((item) => item.taskId === args?.taskId);
+      if (found && Array.isArray(args?.selected)) {
+        const selected = new Set(args.selected as number[]);
+        for (const file of found.files) file.selected = selected.has(file.index);
+      }
+      return undefined as T;
+    }
+    case "set_trackers": {
+      const found = tasks.find((item) => item.taskId === args?.taskId);
+      if (found && Array.isArray(args?.trackers)) {
+        found.trackers = args.trackers as TaskDto["trackers"];
+      }
+      return undefined as T;
+    }
     case "pause":
     case "resume": {
       const found = tasks.find((item) => item.taskId === args?.taskId);
