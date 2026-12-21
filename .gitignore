@@ -2,11 +2,11 @@
 # Odtworzenie opisuje poc/libtorrent/BUILD.md.
 poc/libtorrent/deps/
 
-# Artefakty testów PoC: duże pliki binarne, odtwarzalne przez poc.bat.
-# Wyjątkiem są małe checkpointy resume z T0.8 — unikalny dowód, dokumentacja się do nich odwołuje.
-poc/libtorrent/fixtures/**
-!poc/libtorrent/fixtures/**/
-!**/*.fastresume
+# Artefakty testów PoC: logi (zawierają lokalne ścieżki systemowe),
+# checkpointy resume i locki — odtwarzalne przez poc.bat, zostają na dysku.
+poc/libtorrent/logs/
+poc/libtorrent/fixtures/
+poc/libtorrent/locks/
 
 # Dokumentacja wewnętrzna — zostaje na dysku, poza repozytorium
 /AGENTS.md.old
