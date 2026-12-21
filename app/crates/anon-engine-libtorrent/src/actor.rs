@@ -286,6 +286,24 @@ fn relay_alerts(
     }
 }
 
+/// The fullest tracker-error text the alert carries. `failure_reason` is
+/// the tracker's own words (or a short libtorrent summary like
+/// "unreachable"); the error code message says why the announce failed
+/// (timeout, DNS, refused), which is what tells a dead tracker from a
+/// blocked socket. Both are kept when they differ.
+fn tracker_error_message(reason: &str, code_message: Option<&str>, raw: &str) -> String {
+    let reason = reason.trim();
+    let code = code_message.map(str::trim).filter(|text| !text.is_empty());
+    match (reason.is_empty(), code) {
+        (false, Some(code)) if !reason.eq_ignore_ascii_case(code) => {
+            format!("{reason} ({code})")
+        }
+        (false, _) => reason.to_owned(),
+        (true, Some(code)) => code.to_owned(),
+        (true, None) => raw.trim().to_owned(),
+    }
+}
+
 /// One tracker alert as a domain update; `None` without a tracker URL,
 /// because a status that cannot be attributed is useless in the UI.
 fn tracker_update(alert: &Alert<'_>, raw: &rbtorrent::RawAlert<'_>) -> Option<TrackerStatusUpdate> {
@@ -300,16 +318,13 @@ fn tracker_update(alert: &Alert<'_>, raw: &rbtorrent::RawAlert<'_>) -> Option<Tr
         Alert::TrackerWarning(warning) => TrackerUpdateKind::Warning {
             message: warning.warning_message().into_owned(),
         },
-        Alert::TrackerError(error) => {
-            let reason = error.failure_reason().into_owned();
-            TrackerUpdateKind::Error {
-                message: if reason.trim().is_empty() {
-                    raw.message()
-                } else {
-                    reason
-                },
-            }
-        }
+        Alert::TrackerError(error) => TrackerUpdateKind::Error {
+            message: tracker_error_message(
+                &error.failure_reason(),
+                error.error().as_ref().map(|err| err.message()),
+                &raw.message(),
+            ),
+        },
         Alert::ScrapeReply(scrape) => TrackerUpdateKind::Scrape {
             seeds: scrape.complete().max(0) as u32,
             leechers: scrape.incomplete().max(0) as u32,

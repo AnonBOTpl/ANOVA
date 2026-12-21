@@ -11,7 +11,15 @@ import {
   trackerStateLabel,
   trackerStateTone,
 } from "../format";
-import type { LimitsDto, LogEntry, TaskDto, TrackerStatusDto } from "../types";
+import {
+  clickSelection,
+  emptySelection,
+  pruneSelection,
+  selectOnly,
+  type SelectionState,
+} from "../task-selection";
+import { sortTrackerRows, trackerCountLabel, type TrackerRow } from "../tracker-rows";
+import type { LimitsDto, LogEntry, TaskDto } from "../types";
 
 const props = defineProps<{
   task: TaskDto | null;
@@ -22,6 +30,7 @@ const emit = defineEmits<{
   (event: "selection", selected: number[]): void;
   (event: "limits", limits: LimitsDto): void;
   (event: "edit-trackers"): void;
+  (event: "remove-trackers", urls: string[]): void;
 }>();
 
 const tab = ref<"files" | "summary" | "trackers" | "activity">("files");
@@ -60,12 +69,6 @@ watch(
 
 const editable = computed(() => (props.task?.files.length ?? 0) > 0);
 
-interface TrackerRow {
-  url: string;
-  tier: number | null;
-  status: TrackerStatusDto | null;
-}
-
 /** Tracker list joined with alert statuses by URL; a status whose tracker
  * is not in the list (source trackers before an edit) still gets a row. */
 const trackerRows = computed<TrackerRow[]>(() => {
@@ -82,8 +85,85 @@ const trackerRows = computed<TrackerRow[]>(() => {
       rows.push({ url: status.url, tier: null, status });
     }
   }
-  return rows;
+  return sortTrackerRows(rows);
 });
+
+// Tracker multi-selection, reusing the task-list model with URLs as ids.
+const trackerSelection = ref<SelectionState>(emptySelection());
+const trackerMenu = ref<{ x: number; y: number } | null>(null);
+const trackerPane = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.task?.taskId,
+  () => {
+    trackerSelection.value = emptySelection();
+    trackerMenu.value = null;
+  },
+);
+
+watch(trackerRows, (rows) => {
+  trackerSelection.value = pruneSelection(
+    trackerSelection.value,
+    rows.map((row) => row.url),
+  );
+});
+
+function onTrackerClick(event: MouseEvent, url: string): void {
+  trackerMenu.value = null;
+  trackerSelection.value = clickSelection(
+    trackerSelection.value,
+    trackerRows.value.map((row) => row.url),
+    url,
+    { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey },
+  );
+  // Focus the pane so Delete means trackers, not tasks.
+  trackerPane.value?.focus();
+}
+
+function onTrackerContextMenu(event: MouseEvent, url: string): void {
+  event.preventDefault();
+  if (!trackerSelection.value.ids.includes(url)) {
+    trackerSelection.value = selectOnly(url);
+  }
+  trackerPane.value?.focus();
+  trackerMenu.value = {
+    x: Math.max(4, Math.min(event.clientX, window.innerWidth - 250)),
+    y: Math.max(4, Math.min(event.clientY, window.innerHeight - 90)),
+  };
+}
+
+function removeSelectedTrackers(): void {
+  const urls = trackerSelection.value.ids;
+  trackerMenu.value = null;
+  if (urls.length === 0) return;
+  trackerSelection.value = emptySelection();
+  emit("remove-trackers", urls);
+}
+
+/**
+ * Delete inside the tracker pane removes trackers. stopPropagation keeps
+ * the window-level task Delete in App.vue from also firing; when focus is
+ * anywhere else, this handler never runs and Delete still means tasks.
+ */
+function onTrackerPaneKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    trackerMenu.value = null;
+    return;
+  }
+  if (event.key !== "Delete" || trackerSelection.value.ids.length === 0) return;
+  const target = event.target as HTMLElement | null;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target?.isContentEditable === true
+  ) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  removeSelectedTrackers();
+}
 
 const nowSeconds = computed(() => Math.floor(Date.now() / 1000));
 
@@ -204,9 +284,22 @@ function applyLimits(): void {
 
     <div v-else-if="tab === 'trackers'" class="panel-scroll">
       <p v-if="!task" class="empty">Wybierz zadanie w tabeli.</p>
-      <div v-else class="tracker-pane">
+      <div
+        v-else
+        ref="trackerPane"
+        class="tracker-pane"
+        tabindex="0"
+        @keydown="onTrackerPaneKeydown"
+        @click="trackerMenu = null"
+      >
         <div class="tracker-head">
-          <span class="hint">{{ task.trackers.length }} trackerów dla tego zadania</span>
+          <span class="hint">
+            {{ task.trackers.length }} trackerów dla tego zadania{{
+              trackerSelection.ids.length > 1
+                ? ` · zaznaczone: ${trackerSelection.ids.length}`
+                : ""
+            }}
+          </span>
           <button type="button" @click="emit('edit-trackers')">Edytuj trackery…</button>
         </div>
         <p v-if="trackerRows.length === 0" class="empty">
@@ -214,7 +307,19 @@ function applyLimits(): void {
           magnet.
         </p>
         <ul v-else class="tracker-detail-list">
-          <li v-for="row in trackerRows" :key="row.url" class="tracker-row">
+          <li
+            v-for="row in trackerRows"
+            :key="row.url"
+            :class="[
+              'tracker-row',
+              {
+                selected: trackerSelection.ids.includes(row.url),
+                active: trackerSelection.active === row.url,
+              },
+            ]"
+            @click.stop="onTrackerClick($event, row.url)"
+            @contextmenu="onTrackerContextMenu($event, row.url)"
+          >
             <span
               :class="['dot', trackerStateTone(row.status?.state)]"
               aria-hidden="true"
@@ -240,6 +345,17 @@ function applyLimits(): void {
             <span class="hint">{{ row.tier === null ? "" : `tier ${row.tier}` }}</span>
           </li>
         </ul>
+        <div
+          v-if="trackerMenu"
+          class="context-menu"
+          role="menu"
+          :style="{ left: `${trackerMenu.x}px`, top: `${trackerMenu.y}px` }"
+          @click.stop
+        >
+          <button type="button" role="menuitem" class="danger" @click="removeSelectedTrackers">
+            Usuń {{ trackerCountLabel(trackerSelection.ids.length) }}
+          </button>
+        </div>
       </div>
     </div>
 

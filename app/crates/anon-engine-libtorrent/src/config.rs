@@ -33,7 +33,9 @@ impl SessionConfig {
     /// NAT-PMP and uTP.
     pub fn standard() -> SessionConfig {
         SessionConfig {
-            listen: vec![("0.0.0.0".to_owned(), 0)],
+            // Both families: a tracker or peer reachable only over IPv6
+            // must not fail just because the session listens on IPv4 only.
+            listen: vec![("0.0.0.0".to_owned(), 0), ("[::]".to_owned(), 0)],
             outgoing_interfaces: Vec::new(),
             enable_dht: true,
             enable_lsd: true,
@@ -101,7 +103,13 @@ pub(crate) fn new_session(config: &SessionConfig) -> Result<Session, EngineError
         .enable_incoming_utp(config.enable_utp)
         .enable_outgoing_utp(config.enable_utp)
         .enable_incoming_tcp(true)
-        .enable_outgoing_tcp(true);
+        .enable_outgoing_tcp(true)
+        // Announce to one tracker of every tier, like qBittorrent. Without
+        // this, a pasted list whose blank lines put every tracker in its
+        // own tier (the ngosang trackers_all.txt format) only ever
+        // announces to tier 0 and the rest look dead. Within a tier still
+        // only one tracker is announced, so this is not announce-to-all.
+        .announce_to_all_tiers(true);
     // Metadata and errors arrive as alerts; without STATUS a metadata event
     // would never leave the engine (found in the T0.4 PoC run). TRACKER
     // carries announce replies, errors, warnings and scrapes for the

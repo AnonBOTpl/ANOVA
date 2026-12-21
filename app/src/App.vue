@@ -552,6 +552,19 @@ async function copyNameFromMenu(): Promise<void> {
   }
 }
 
+/** Removes trackers picked in the details panel; no confirmation, the
+ * editor can add them back. Statuses of removed URLs prune in the core. */
+async function removeTrackers(urls: string[]): Promise<void> {
+  const task = selectedTask.value;
+  if (!task || urls.length === 0) return;
+  const removed = new Set(urls);
+  const trackers = task.trackers.filter((tracker) => !removed.has(tracker.url));
+  await run("set_trackers", async () => {
+    await invoke("set_trackers", { taskId: task.taskId, trackers });
+    await refresh();
+  });
+}
+
 async function saveTaskTrackers(trackers: TrackerDto[]): Promise<void> {
   const task = trackerTask.value;
   if (!task) return;
@@ -753,6 +766,7 @@ onUnmounted(() => {
       @selection="applySelection"
       @limits="applyTaskLimits"
       @edit-trackers="openTrackerEditor(selectedTask)"
+      @remove-trackers="removeTrackers"
     />
 
     <footer class="statusbar">

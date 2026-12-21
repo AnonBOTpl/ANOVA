@@ -65,6 +65,51 @@ const tasks: TaskDto[] = [
     seeds: 12,
     leechers: 50,
     progress: 0.62,
+    trackers: [
+      { url: "udp://martwy.example:6969/announce", tier: 0 },
+      { url: "udp://tracker.example:1337/announce", tier: 0 },
+      { url: "https://ostrzega.example/announce", tier: 1 },
+      { url: "udp://nowy.example:6969/announce", tier: 1 },
+      { url: "udp://drugi.example:1337/announce", tier: 0 },
+    ],
+    trackerStatuses: [
+      {
+        url: "udp://martwy.example:6969/announce",
+        state: "error",
+        peers: null,
+        seeds: null,
+        leechers: null,
+        message: "unreachable",
+        updatedAt: Math.floor(Date.now() / 1000) - 300,
+      },
+      {
+        url: "udp://tracker.example:1337/announce",
+        state: "working",
+        peers: 50,
+        seeds: 12,
+        leechers: 50,
+        message: null,
+        updatedAt: Math.floor(Date.now() / 1000) - 95,
+      },
+      {
+        url: "https://ostrzega.example/announce",
+        state: "warning",
+        peers: 7,
+        seeds: null,
+        leechers: null,
+        message: "tracker prosi o rzadsze announce",
+        updatedAt: Math.floor(Date.now() / 1000) - 40,
+      },
+      {
+        url: "udp://drugi.example:1337/announce",
+        state: "working",
+        peers: 21,
+        seeds: 5,
+        leechers: 16,
+        message: null,
+        updatedAt: Math.floor(Date.now() / 1000) - 120,
+      },
+    ],
   }),
   task({
     taskId: "mock-seeding",
@@ -233,7 +278,11 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "set_trackers": {
       const found = tasks.find((item) => item.taskId === args?.taskId);
       if (found && Array.isArray(args?.trackers)) {
-        found.trackers = args.trackers as TaskDto["trackers"];
+        // Args arrive as Vue reactive proxies; structuredClone in the
+        // snapshot would choke on them, so store a plain copy.
+        found.trackers = JSON.parse(JSON.stringify(args.trackers)) as TaskDto["trackers"];
+        const kept = new Set(found.trackers.map((tracker) => tracker.url));
+        found.trackerStatuses = found.trackerStatuses.filter((status) => kept.has(status.url));
       }
       return undefined as T;
     }
