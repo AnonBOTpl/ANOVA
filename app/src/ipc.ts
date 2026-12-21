@@ -1,6 +1,7 @@
 // Typed access to the Tauri bridge. `withGlobalTauri` is on, so the window
 // talks to Rust through `window.__TAURI__` without an npm package.
 
+import { mockInvoke, mockSnapshot, mockTick } from "./mock-ipc";
 import type { EventEnvelope, SnapshotDto } from "./types";
 
 export type ResizeDirection =
@@ -52,6 +53,15 @@ export function hasTauri(): boolean {
   return Boolean(window.__TAURI__);
 }
 
+/**
+ * Browser preview (`vite dev` + `?mock=1`): sample data instead of the
+ * engine, so the UI can be exercised in Chrome. Never true in the real
+ * window, where the Tauri bridge always exists.
+ */
+export function isMockPreview(): boolean {
+  return !hasTauri() && new URLSearchParams(window.location.search).has("mock");
+}
+
 function bridge(): TauriBridge {
   const api = window.__TAURI__;
   if (!api) {
@@ -61,6 +71,7 @@ function bridge(): TauriBridge {
 }
 
 export function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (isMockPreview()) return mockInvoke<T>(command, args);
   return bridge().core.invoke<T>(command, args);
 }
 
@@ -82,6 +93,14 @@ export async function subscribe(
   onSnapshot: (snapshot: SnapshotDto) => void,
   onEvent: (event: EventEnvelope) => void,
 ): Promise<Array<() => void>> {
+  if (isMockPreview()) {
+    onSnapshot(mockSnapshot());
+    const timer = window.setInterval(() => {
+      mockTick();
+      onSnapshot(mockSnapshot());
+    }, 1000);
+    return [() => window.clearInterval(timer)];
+  }
   const offSnapshot = await listen<SnapshotDto>(SNAPSHOT_EVENT, onSnapshot);
   const offEvent = await listen<EventEnvelope>(EVENT_CHANNEL, onEvent);
   return [offSnapshot, offEvent];

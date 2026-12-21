@@ -1,0 +1,175 @@
+// Browser preview data, used only when the page runs outside the Tauri
+// window with `?mock=1` (vite dev server + Chrome). It lets the UI be
+// clicked, dragged and screenshotted without the engine; nothing here ships
+// in the real window, where `window.__TAURI__` always exists.
+
+import type {
+  DiagnosticsDto,
+  LimitsDto,
+  SettingsDto,
+  SnapshotDto,
+  TaskDto,
+} from "./types";
+
+const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+
+function task(partial: Partial<TaskDto> & Pick<TaskDto, "taskId" | "state">): TaskDto {
+  return {
+    savePath: "C:\\Users\\Admin\\Downloads",
+    paused: false,
+    files: [],
+    downloadedBytes: 0,
+    uploadedBytes: 0,
+    downloadRate: 0,
+    uploadRate: 0,
+    limits: { downloadBps: 0, uploadBps: 0 },
+    trackers: [{ url: "udp://tracker.example:1337/announce", tier: 0 }],
+    peers: 0,
+    seeds: 0,
+    leechers: 0,
+    totalBytes: 0,
+    wantedBytes: 0,
+    wantedDoneBytes: 0,
+    progress: null,
+    ...partial,
+  };
+}
+
+const tasks: TaskDto[] = [
+  task({
+    taskId: "mock-downloading",
+    state: { type: "downloading" },
+    files: [{ index: 0, path: "debian-13.2.0-amd64-netinst.iso", size: 700 * MiB, selected: true }],
+    totalBytes: 700 * MiB,
+    wantedBytes: 700 * MiB,
+    wantedDoneBytes: 434 * MiB,
+    downloadedBytes: 434 * MiB,
+    uploadedBytes: 96 * MiB,
+    downloadRate: 8.4 * MiB,
+    uploadRate: 1.2 * MiB,
+    peers: 38,
+    seeds: 12,
+    leechers: 50,
+    progress: 0.62,
+  }),
+  task({
+    taskId: "mock-seeding",
+    state: { type: "seeding" },
+    files: [{ index: 0, path: "ubuntu-24.04.3-desktop-amd64.iso", size: 6 * GiB, selected: true }],
+    totalBytes: 6 * GiB,
+    wantedBytes: 6 * GiB,
+    wantedDoneBytes: 6 * GiB,
+    downloadedBytes: 6 * GiB,
+    uploadedBytes: 11 * GiB,
+    uploadRate: 2.1 * MiB,
+    peers: 9,
+    seeds: 210,
+    leechers: 34,
+    progress: 1,
+  }),
+  task({
+    taskId: "mock-paused",
+    state: { type: "paused" },
+    paused: true,
+    files: [
+      { index: 0, path: "archiwum-zdjec/rodzina-2024.zip", size: 2 * GiB, selected: true },
+      { index: 1, path: "archiwum-zdjec/filmy.zip", size: 4 * GiB, selected: false },
+    ],
+    totalBytes: 6 * GiB,
+    wantedBytes: 2 * GiB,
+    wantedDoneBytes: 368 * MiB,
+    downloadedBytes: 368 * MiB,
+    progress: 0.18,
+  }),
+  task({
+    taskId: "mock-metadata",
+    state: { type: "fetchingMetadata" },
+    peers: 4,
+    seeds: 2,
+    leechers: 7,
+  }),
+  task({
+    taskId: "mock-error",
+    state: { type: "error", message: "tracker odrzucił połączenie" },
+    files: [{ index: 0, path: "stary-backup.tar.gz", size: 900 * MiB, selected: true }],
+    totalBytes: 900 * MiB,
+    wantedBytes: 900 * MiB,
+    wantedDoneBytes: 120 * MiB,
+    downloadedBytes: 120 * MiB,
+    progress: 0.13,
+  }),
+];
+
+let settings: SettingsDto = {
+  limits: { downloadBytesPerSec: 0, uploadBytesPerSec: 0 },
+  downloadDir: "C:\\Users\\Admin\\Downloads",
+  theme: "grafit",
+};
+
+let sequence = 0;
+
+export function mockSnapshot(): SnapshotDto {
+  sequence += 1;
+  return {
+    sequence,
+    limits: {
+      downloadBps: settings.limits.downloadBytesPerSec,
+      uploadBps: settings.limits.uploadBytesPerSec,
+    },
+    tasks: structuredClone(tasks),
+  };
+}
+
+/** Advances the downloading task a little so rates and bars feel alive. */
+export function mockTick(): void {
+  const active = tasks[0];
+  if (active.state.type !== "downloading") return;
+  const step = 2 * MiB;
+  active.wantedDoneBytes = Math.min(active.wantedBytes, active.wantedDoneBytes + step);
+  active.downloadedBytes += step;
+  active.uploadedBytes += step / 7;
+  active.progress = active.wantedDoneBytes / active.wantedBytes;
+  active.downloadRate = (7.5 + Math.random() * 2) * MiB;
+}
+
+export async function mockInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  switch (command) {
+    case "snapshot":
+      return mockSnapshot() as T;
+    case "settings":
+      return structuredClone(settings) as T;
+    case "diagnostics":
+      return { warnings: [] } satisfies DiagnosticsDto as T;
+    case "set_theme":
+      settings = { ...settings, theme: String(args?.theme ?? settings.theme) };
+      return structuredClone(settings) as T;
+    case "set_download_dir":
+      settings = { ...settings, downloadDir: String(args?.path ?? settings.downloadDir) };
+      return structuredClone(settings) as T;
+    case "set_session_limits": {
+      const next = args as unknown as LimitsDto;
+      settings = {
+        ...settings,
+        limits: { downloadBytesPerSec: next.downloadBps, uploadBytesPerSec: next.uploadBps },
+      };
+      return next as T;
+    }
+    case "pause":
+    case "resume": {
+      const found = tasks.find((item) => item.taskId === args?.taskId);
+      if (found) {
+        found.paused = command === "pause";
+        found.state = { type: command === "pause" ? "paused" : "downloading" };
+      }
+      return undefined as T;
+    }
+    case "remove": {
+      const index = tasks.findIndex((item) => item.taskId === args?.taskId);
+      if (index >= 0) tasks.splice(index, 1);
+      return undefined as T;
+    }
+    default:
+      return undefined as T;
+  }
+}

@@ -15,7 +15,7 @@ import {
   totalRates,
   type TaskFilter,
 } from "./task-filter";
-import { currentWindow, hasTauri, invoke, snapshot, subscribe, type ResizeDirection } from "./ipc";
+import { currentWindow, hasTauri, invoke, isMockPreview, snapshot, subscribe, type ResizeDirection } from "./ipc";
 import { SelectionSync, withTaskSelection } from "./selection-sync";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
@@ -30,7 +30,7 @@ import type {
   TrackerDto,
 } from "./types";
 
-const available = hasTauri();
+const available = hasTauri() || isMockPreview();
 
 const tasks = ref<TaskDto[]>([]);
 const sequence = ref(0);
@@ -311,7 +311,7 @@ async function saveDownloadDir(path: string): Promise<void> {
 
 /** Starts a native resize from the edge of the frameless window. */
 function startResize(direction: ResizeDirection): void {
-  if (!available) return;
+  if (!hasTauri()) return;
   currentWindow()
     .startResizeDragging(direction)
     .catch((error: unknown) => pushLog(`okno: ${describeError(error)}`, true));

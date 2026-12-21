@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import {
   etaLabel,
   formatBytes,
@@ -11,6 +11,19 @@ import {
   taskMeta,
   taskTitle,
 } from "../format";
+import {
+  COLUMN_DEFS,
+  clampColumnWidth,
+  columnWidth,
+  defaultColumnState,
+  moveColumn,
+  sanitizeColumnState,
+  toggleColumn,
+  visibleColumns,
+  type ColumnDef,
+  type ColumnKey,
+  type ColumnState,
+} from "../task-columns";
 import { sortTasks, type SortDirection, type TaskSortKey } from "../task-filter";
 import type { TaskDto } from "../types";
 
@@ -21,122 +34,62 @@ const emit = defineEmits<{
   (event: "menu", taskId: string, x: number, y: number): void;
 }>();
 
-/** Widths the user can drag. The name column keeps the remaining space. */
-/** Defaults are wide enough for the longest honest label ("Pobieranie metadanych"). */
-const COLUMNS = {
-  size: 92,
-  progress: 76,
-  state: 132,
-  eta: 88,
-  downloaded: 84,
-  uploaded: 84,
-  downRate: 74,
-  upRate: 74,
-  peers: 84,
-  leech: 64,
-} as const;
-type ColumnKey = keyof typeof COLUMNS;
+// v3 stores order + visibility + widths; v2 stored widths only.
+const STORAGE_KEY = "anova.task-columns-v3";
+const LEGACY_WIDTHS_KEY = "anova.task-columns-v2";
 
-interface Header {
-  key: TaskSortKey;
-  label: string;
-  width?: ColumnKey;
-  numeric?: boolean;
-  title?: string;
-}
-
-/** One entry per grid column, in the same order as the row cells. */
-const HEADERS: Header[] = [
-  { key: "name", label: "Nazwa" },
-  { key: "size", label: "Rozmiar", width: "size", numeric: true },
-  { key: "progress", label: "Postęp", width: "progress", numeric: true },
-  { key: "state", label: "Stan", width: "state" },
-  {
-    key: "eta",
-    label: "Pozostało",
-    width: "eta",
-    numeric: true,
-    title: "Szacowany czas do końca wybranego podzbioru; kliknięcie sortuje po pozostałych bajtach",
-  },
-  { key: "downloaded", label: "Pobrane", width: "downloaded", numeric: true },
-  { key: "uploaded", label: "Wysłane", width: "uploaded", numeric: true },
-  {
-    key: "downRate",
-    label: "Pręd. ↓",
-    width: "downRate",
-    numeric: true,
-    title: "Prędkość pobierania",
-  },
-  {
-    key: "upRate",
-    label: "Pręd. ↑",
-    width: "upRate",
-    numeric: true,
-    title: "Prędkość wysyłania",
-  },
-  {
-    key: "peers",
-    label: "Seed / Peery",
-    width: "peers",
-    numeric: true,
-    title: "Seedy / połączone peery",
-  },
-  {
-    key: "leech",
-    label: "Leech",
-    width: "leech",
-    numeric: true,
-    title: "Leechowie w swarmie, którzy nie ukończyli pobierania",
-  },
-];
-
-const MIN_WIDTH = 64;
-const MAX_WIDTH = 320;
-// v2: the progress bar moved under the name, so old stored widths no longer fit.
-const STORAGE_KEY = "anova.task-columns-v2";
-
-const widths = ref<Record<ColumnKey, number>>({ ...COLUMNS });
+const columns = ref<ColumnState>(readStored());
 const sortKey = ref<TaskSortKey | null>(null);
 const sortDirection = ref<SortDirection>("asc");
+const menu = ref<{ x: number; y: number } | null>(null);
+const dragKey = ref<ColumnKey | null>(null);
+const dropIndex = ref<number | null>(null);
+let suppressClick = false;
+let resizing = false;
 
-const gridTemplate = computed(
-  () =>
-    `minmax(0, 1fr) ${widths.value.size}px ${widths.value.progress}px ${widths.value.state}px ${widths.value.eta}px ${widths.value.downloaded}px ${widths.value.uploaded}px ${widths.value.downRate}px ${widths.value.upRate}px ${widths.value.peers}px ${widths.value.leech}px`,
+const visible = computed(() => visibleColumns(columns.value));
+
+const gridTemplate = computed(() =>
+  visible.value
+    .map((def, index) => {
+      const width = columnWidth(columns.value, def);
+      // Only the last visible column stretches into leftover space; every
+      // other width is exact, so a resize drag moves the right edge with
+      // the mouse. Past the window width the table scrolls sideways.
+      return index === visible.value.length - 1 ? `minmax(${width}px, 240px)` : `${width}px`;
+    })
+    .join(" "),
 );
 
 const sortedTasks = computed(() =>
   sortKey.value ? sortTasks(props.tasks, sortKey.value, sortDirection.value) : props.tasks,
 );
 
-function clamp(value: number): number {
-  return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
-}
-
-function readStored(): void {
+function readStored(): ColumnState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Partial<Record<ColumnKey, number>>;
-    for (const key of Object.keys(COLUMNS) as ColumnKey[]) {
-      const value = parsed[key];
-      if (typeof value === "number" && Number.isFinite(value)) widths.value[key] = clamp(value);
-    }
+    if (raw) return sanitizeColumnState(JSON.parse(raw));
+    const legacy = window.localStorage.getItem(LEGACY_WIDTHS_KEY);
+    if (legacy) return sanitizeColumnState({ widths: JSON.parse(legacy) });
   } catch {
     // A broken cache falls back to the defaults; not worth a message.
   }
+  return defaultColumnState();
 }
 
 function store(): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(widths.value));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(columns.value));
   } catch {
-    // The widths still hold for this session.
+    // The layout still holds for this session.
   }
 }
 
-readStored();
-
 function toggleSort(key: TaskSortKey): void {
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
   if (sortKey.value === key) {
     sortDirection.value = sortDirection.value === "asc" ? "desc" : "asc";
   } else {
@@ -150,60 +103,178 @@ function ariaSort(key: TaskSortKey): "none" | "ascending" | "descending" {
   return sortDirection.value === "asc" ? "ascending" : "descending";
 }
 
-function startHeaderDrag(header: Header, event: PointerEvent): void {
-  if (header.width) startDrag(header.width, event);
-}
-
-function startDrag(key: ColumnKey, event: PointerEvent): void {
+/** Dragging the grip on a header's right edge resizes that column. */
+function startResize(def: ColumnDef, event: PointerEvent): void {
   if (event.button !== 0) return;
   event.preventDefault();
-  const handle = event.currentTarget as HTMLElement;
   const startX = event.clientX;
-  const startWidth = widths.value[key];
-  handle.setPointerCapture(event.pointerId);
+  const startWidth = columnWidth(columns.value, def) ?? def.defaultWidth;
+  resizing = true;
   document.body.classList.add("column-resize");
 
   const move = (moveEvent: PointerEvent): void => {
-    widths.value[key] = clamp(startWidth + moveEvent.clientX - startX);
+    columns.value = {
+      ...columns.value,
+      widths: {
+        ...columns.value.widths,
+        [def.key]: clampColumnWidth(startWidth + moveEvent.clientX - startX, def),
+      },
+    };
   };
   const finish = (): void => {
-    handle.removeEventListener("pointermove", move);
-    handle.removeEventListener("pointerup", finish);
-    handle.removeEventListener("pointercancel", finish);
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", finish);
+    window.removeEventListener("pointercancel", finish);
     document.body.classList.remove("column-resize");
+    // The release click lands on whatever header is under the pointer; it
+    // must not sort or start a reorder of that column.
+    suppressClick = true;
+    window.setTimeout(() => {
+      resizing = false;
+      suppressClick = false;
+    }, 0);
     store();
   };
 
-  handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", finish);
-  handle.addEventListener("pointercancel", finish);
+  // Window listeners, not pointer capture on the 6px grip: the drag keeps
+  // working wherever the pointer goes, synthetic or real.
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", finish);
 }
+
+/**
+ * Dragging a header sideways reorders columns. A plain click still sorts:
+ * the drag only starts after a few pixels of movement, and the click that
+ * ends a real drag is suppressed. The name column never moves.
+ */
+function startReorder(def: ColumnDef, event: PointerEvent): void {
+  if (event.button !== 0 || def.key === "name" || resizing) return;
+  const header = event.currentTarget as HTMLElement;
+  const row = header.parentElement;
+  if (!row) return;
+  const startX = event.clientX;
+  let dragging = false;
+
+  const insertionIndex = (clientX: number): number => {
+    const cells = [...row.children] as HTMLElement[];
+    for (let index = 1; index < cells.length; index += 1) {
+      const rect = cells[index].getBoundingClientRect();
+      if (clientX < rect.left + rect.width / 2) return index;
+    }
+    return cells.length;
+  };
+
+  const move = (moveEvent: PointerEvent): void => {
+    if (!dragging && Math.abs(moveEvent.clientX - startX) < 6) return;
+    if (!dragging) {
+      dragging = true;
+      dragKey.value = def.key;
+      header.setPointerCapture(event.pointerId);
+      document.body.classList.add("column-drag");
+    }
+    dropIndex.value = insertionIndex(moveEvent.clientX);
+  };
+  const finish = (finishEvent: PointerEvent): void => {
+    header.removeEventListener("pointermove", move);
+    header.removeEventListener("pointerup", finish);
+    header.removeEventListener("pointercancel", finish);
+    document.body.classList.remove("column-drag");
+    if (dragging) {
+      suppressClick = true;
+      const visibleIndex = insertionIndex(finishEvent.clientX);
+      const targetKey = visible.value[visibleIndex]?.key;
+      const orderIndex = targetKey
+        ? columns.value.order.indexOf(targetKey)
+        : columns.value.order.length;
+      columns.value = moveColumn(columns.value, def.key, orderIndex);
+      store();
+    }
+    dragKey.value = null;
+    dropIndex.value = null;
+  };
+
+  header.addEventListener("pointermove", move);
+  header.addEventListener("pointerup", finish);
+  header.addEventListener("pointercancel", finish);
+}
+
+function openMenu(event: MouseEvent): void {
+  menu.value = {
+    x: Math.min(event.clientX, window.innerWidth - 250),
+    y: Math.min(event.clientY, window.innerHeight - 380),
+  };
+  document.addEventListener("pointerdown", closeMenuOutside, true);
+  document.addEventListener("keydown", closeMenuEscape, true);
+}
+
+function closeMenu(): void {
+  menu.value = null;
+  document.removeEventListener("pointerdown", closeMenuOutside, true);
+  document.removeEventListener("keydown", closeMenuEscape, true);
+}
+
+function closeMenuOutside(event: PointerEvent): void {
+  if (!(event.target as HTMLElement).closest(".column-menu")) closeMenu();
+}
+
+function closeMenuEscape(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeMenu();
+}
+
+function toggle(def: ColumnDef): void {
+  columns.value = toggleColumn(columns.value, def.key);
+  store();
+}
+
+function resetColumns(): void {
+  columns.value = defaultColumnState();
+  store();
+  closeMenu();
+}
+
+onBeforeUnmount(closeMenu);
 </script>
 
 <template>
   <section class="tasks" aria-label="Zadania">
-    <div class="row head" role="row" :style="{ gridTemplateColumns: gridTemplate }">
+    <div class="table-scroll">
+    <div
+      class="row head"
+      role="row"
+      :style="{ gridTemplateColumns: gridTemplate }"
+      title="Kliknij, aby sortować · przeciągnij, aby zmienić kolejność · prawy klik: widoczne kolumny"
+      @contextmenu.prevent="openMenu"
+    >
       <div
-        v-for="header in HEADERS"
-        :key="header.key"
-        :class="['sortable', { num: header.numeric }]"
+        v-for="(def, index) in visible"
+        :key="def.key"
+        :class="[
+          'sortable',
+          {
+            num: def.numeric,
+            dragging: dragKey === def.key,
+            'drop-before': dropIndex === index && dragKey !== def.key,
+            'drop-after': dropIndex === visible.length && index === visible.length - 1 && dragKey !== def.key,
+          },
+        ]"
         role="columnheader"
-        :aria-sort="ariaSort(header.key)"
-        :title="header.title ?? `Sortuj według: ${header.label}`"
-        @click="toggleSort(header.key)"
+        :aria-sort="ariaSort(def.key)"
+        :title="def.title ?? `Sortuj według: ${def.label}`"
+        @click="toggleSort(def.key)"
+        @pointerdown="startReorder(def, $event)"
       >
-        {{ header.label }}<span
-          v-if="sortKey === header.key"
+        {{ def.label }}<span
+          v-if="sortKey === def.key"
           class="sort-arrow"
           aria-hidden="true"
         >{{ sortDirection === "asc" ? "▲" : "▼" }}</span>
         <span
-          v-if="header.width"
           class="grip"
           role="separator"
           aria-orientation="vertical"
           title="Przeciągnij, aby zmienić szerokość kolumny"
-          @pointerdown.stop="startHeaderDrag(header, $event)"
+          @pointerdown.stop="startResize(def, $event)"
           @click.stop
         ></span>
       </div>
@@ -222,46 +293,94 @@ function startDrag(key: ColumnKey, event: PointerEvent): void {
         @keydown.space.prevent="$emit('select', task.taskId)"
         @contextmenu.prevent="emit('menu', task.taskId, $event.clientX, $event.clientY)"
       >
-        <div class="cell name" :title="`${taskTitle(task)}\n${task.savePath}`">
-          <span class="task-name">{{ taskTitle(task) }}</span>
-          <span class="task-sub">
-            <span :class="['dot', stateTone(task.state)]" aria-hidden="true"></span>
-            <span class="task-meta">{{ taskMeta(task) }}</span>
-          </span>
-          <span
-            :class="['track', stateTone(task.state)]"
-            role="progressbar"
-            :aria-valuenow="task.progress === null ? undefined : Math.round(task.progress * 100)"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            :aria-label="`Postęp: ${progressLabel(task)}`"
-          ><i :style="{ width: progressWidth(task) }"></i></span>
-        </div>
-        <div class="cell num size">
-          <span>{{ task.totalBytes ? formatBytes(task.totalBytes) : "—" }}</span>
-          <small v-if="task.wantedBytes && task.wantedBytes !== task.totalBytes">
-            wybrane {{ formatBytes(task.wantedBytes) }}
-          </small>
-        </div>
-        <div class="cell num progress-value">{{ progressLabel(task) }}</div>
-        <div class="cell state">
-          <span :class="['badge', stateTone(task.state)]"><i></i>{{ stateLabel(task.state) }}</span>
-        </div>
-        <div class="cell num">{{ etaLabel(task) }}</div>
-        <div class="cell num">{{ formatBytes(task.downloadedBytes) }}</div>
-        <div class="cell num">{{ formatBytes(task.uploadedBytes) }}</div>
-        <div :class="['cell', 'num', 'rate-down', { active: task.downloadRate > 0 }]">
-          {{ formatSpeed(task.downloadRate) }}
-        </div>
-        <div :class="['cell', 'num', 'rate-up', { active: task.uploadRate > 0 }]">
-          {{ formatSpeed(task.uploadRate) }}
-        </div>
-        <div class="cell num">{{ task.seeds }} / {{ task.peers }}</div>
-        <div class="cell num">{{ task.leechers }}</div>
+        <template v-for="def in visible" :key="def.key">
+          <div
+            v-if="def.key === 'name'"
+            class="cell name"
+            :title="`${taskTitle(task)}\n${task.savePath}`"
+          >
+            <span class="task-name">{{ taskTitle(task) }}</span>
+            <span class="task-sub">
+              <span :class="['dot', stateTone(task.state)]" aria-hidden="true"></span>
+              <span class="task-meta">{{ taskMeta(task) }}</span>
+            </span>
+            <span
+              :class="['track', stateTone(task.state)]"
+              role="progressbar"
+              :aria-valuenow="task.progress === null ? undefined : Math.round(task.progress * 100)"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-label="`Postęp: ${progressLabel(task)}`"
+            ><i :style="{ width: progressWidth(task) }"></i></span>
+          </div>
+          <div v-else-if="def.key === 'size'" class="cell num size">
+            <span>{{ task.totalBytes ? formatBytes(task.totalBytes) : "—" }}</span>
+            <small v-if="task.wantedBytes && task.wantedBytes !== task.totalBytes">
+              wybrane {{ formatBytes(task.wantedBytes) }}
+            </small>
+          </div>
+          <div v-else-if="def.key === 'progress'" class="cell num progress-value">
+            {{ progressLabel(task) }}
+          </div>
+          <div v-else-if="def.key === 'state'" class="cell state">
+            <span :class="['badge', stateTone(task.state)]"><i></i>{{ stateLabel(task.state) }}</span>
+          </div>
+          <div v-else-if="def.key === 'eta'" class="cell num">{{ etaLabel(task) }}</div>
+          <div v-else-if="def.key === 'downloaded'" class="cell num">
+            {{ formatBytes(task.downloadedBytes) }}
+          </div>
+          <div v-else-if="def.key === 'uploaded'" class="cell num">
+            {{ formatBytes(task.uploadedBytes) }}
+          </div>
+          <div
+            v-else-if="def.key === 'downRate'"
+            :class="['cell', 'num', 'rate-down', { active: task.downloadRate > 0 }]"
+          >
+            {{ formatSpeed(task.downloadRate) }}
+          </div>
+          <div
+            v-else-if="def.key === 'upRate'"
+            :class="['cell', 'num', 'rate-up', { active: task.uploadRate > 0 }]"
+          >
+            {{ formatSpeed(task.uploadRate) }}
+          </div>
+          <div v-else-if="def.key === 'seeds'" class="cell num">{{ task.seeds }}</div>
+          <div v-else-if="def.key === 'peers'" class="cell num">{{ task.peers }}</div>
+          <div v-else-if="def.key === 'leech'" class="cell num">{{ task.leechers }}</div>
+        </template>
       </div>
       <p v-if="tasks.length === 0" class="empty">
         {{ total === 0 ? "Brak zadań. Dodaj magnet albo plik .torrent." : "Brak zadań dla tego filtra." }}
       </p>
+    </div>
+    </div>
+
+    <div
+      v-if="menu"
+      class="context-menu column-menu"
+      role="menu"
+      aria-label="Widoczne kolumny"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+    >
+      <button
+        v-for="def in COLUMN_DEFS"
+        :key="def.key"
+        type="button"
+        role="menuitemcheckbox"
+        :aria-checked="!columns.hidden.includes(def.key)"
+        :disabled="def.key === 'name'"
+        @click="toggle(def)"
+      >
+        <span class="menu-check" aria-hidden="true">
+          {{ columns.hidden.includes(def.key) ? "" : "✓" }}
+        </span>
+        {{ def.label }}
+      </button>
+      <div class="menu-sep"></div>
+      <button type="button" @click="resetColumns">
+        <span class="menu-check" aria-hidden="true"></span>
+        Przywróć domyślne
+      </button>
     </div>
   </section>
 </template>

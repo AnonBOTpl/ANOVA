@@ -71,6 +71,7 @@ export type TaskSortKey =
   | "uploaded"
   | "downRate"
   | "upRate"
+  | "seeds"
   | "peers"
   | "leech";
 
@@ -96,6 +97,8 @@ function sortValue(task: TaskDto, key: TaskSortKey): number | string {
       return task.downloadRate;
     case "upRate":
       return task.uploadRate;
+    case "seeds":
+      return task.seeds;
     case "peers":
       return task.peers;
     case "leech":
