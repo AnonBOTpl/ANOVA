@@ -349,9 +349,17 @@ onBeforeUnmount(closeMenu);
           <div v-else-if="def.key === 'leech'" class="cell num">{{ task.leechers }}</div>
         </template>
       </div>
-      <p v-if="tasks.length === 0" class="empty">
-        {{ total === 0 ? "Brak zadań. Dodaj magnet albo plik .torrent." : "Brak zadań dla tego filtra." }}
-      </p>
+      <div v-if="tasks.length === 0" class="empty">
+        <span class="empty-mark" aria-hidden="true">A</span>
+        <p class="empty-title">{{ total === 0 ? "Brak zadań" : "Nic tu nie ma" }}</p>
+        <p class="empty-hint">
+          {{
+            total === 0
+              ? "Dodaj magnet albo plik .torrent przyciskiem Dodaj u góry."
+              : "Żadne zadanie nie pasuje do tego filtra albo wyszukiwania."
+          }}
+        </p>
+      </div>
     </div>
     </div>
 

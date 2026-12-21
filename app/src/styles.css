@@ -720,6 +720,40 @@ body.column-drag {
 }
 
 .empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 56px 16px;
+  text-align: center;
+}
+
+.empty-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: var(--tool);
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.empty-hint {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+
+.empty-legacy {
   margin: 0;
   padding: 36px 16px;
   color: var(--dim);
@@ -1062,6 +1096,40 @@ body.column-drag {
 }
 
 .empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 56px 16px;
+  text-align: center;
+}
+
+.empty-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: var(--tool);
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.empty-hint {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+
+.empty-legacy {
   margin: 0;
   padding: 14px 12px;
   color: var(--dim);
