@@ -326,7 +326,10 @@ function applyLimits(): void {
             ></span>
             <span class="tracker-main">
               <span class="tracker-url" :title="row.url">{{ row.url }}</span>
-              <span v-if="row.status?.message" class="tracker-message">
+              <span
+                v-if="row.status?.message"
+                :class="['tracker-message', trackerStateTone(row.status?.state)]"
+              >
                 {{ row.status.message }}
               </span>
             </span>

@@ -33,9 +33,13 @@ impl SessionConfig {
     /// NAT-PMP and uTP.
     pub fn standard() -> SessionConfig {
         SessionConfig {
-            // Both families: a tracker or peer reachable only over IPv6
-            // must not fail just because the session listens on IPv4 only.
-            listen: vec![("0.0.0.0".to_owned(), 0), ("[::]".to_owned(), 0)],
+            // IPv4 only for now. Listening on [::] on a network without
+            // global IPv6 makes libtorrent resolve trackers to AAAA,
+            // mark the endpoints unreachable and report "skipping
+            // tracker announce (unreachable)" for every tracker about a
+            // minute in, even though IPv4 announces work. IPv6 returns
+            // when connectivity can be detected instead of assumed.
+            listen: vec![("0.0.0.0".to_owned(), 0)],
             outgoing_interfaces: Vec::new(),
             enable_dht: true,
             enable_lsd: true,

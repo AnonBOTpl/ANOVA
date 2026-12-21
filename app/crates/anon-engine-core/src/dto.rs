@@ -106,6 +106,13 @@ impl TrackerStatus {
     /// A scrape only fills the seed/leech counts: it must not downgrade a
     /// working tracker, and a failed scrape is not an announce failure, so
     /// it only leaves a message while nothing better is known.
+    ///
+    /// Errors have hysteresis so the status does not flap: a failure the
+    /// tracker itself answered ("unregistered torrent") is an error at
+    /// once, but a local failure — timeout, or libtorrent skipping the
+    /// announce as unreachable — only downgrades a working tracker from
+    /// the second failure in a row. The first one keeps the state and
+    /// counts, and leaves its message as a hint.
     pub fn apply(&mut self, update: &TrackerStatusUpdate) {
         self.updated_at = update.updated_at;
         match &update.kind {
@@ -115,11 +122,22 @@ impl TrackerStatus {
                 self.message = None;
             }
             TrackerUpdateKind::Warning { message } => {
-                self.state = TrackerState::Warning;
+                // Warnings often ride along with a successful reply; they
+                // must not downgrade a working tracker either.
+                if self.state != TrackerState::Working {
+                    self.state = TrackerState::Warning;
+                }
                 self.message = Some(message.clone());
             }
-            TrackerUpdateKind::Error { message } => {
-                self.state = TrackerState::Error;
+            TrackerUpdateKind::Error {
+                message,
+                times_in_row,
+                answered,
+            } => {
+                let proven = matches!(self.state, TrackerState::Working | TrackerState::Warning);
+                if *answered || !proven || *times_in_row >= 2 {
+                    self.state = TrackerState::Error;
+                }
                 self.message = Some(message.clone());
             }
             TrackerUpdateKind::Scrape { seeds, leechers } => {
@@ -147,11 +165,27 @@ pub struct TrackerStatusUpdate {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackerUpdateKind {
-    Reply { peers: u32 },
-    Warning { message: String },
-    Error { message: String },
-    Scrape { seeds: u32, leechers: u32 },
-    ScrapeFailed { message: String },
+    Reply {
+        peers: u32,
+    },
+    Warning {
+        message: String,
+    },
+    Error {
+        message: String,
+        /// Consecutive announce failures, as libtorrent counts them.
+        times_in_row: u32,
+        /// True when the tracker itself answered with a failure reason,
+        /// as opposed to a local failure (timeout, unreachable socket).
+        answered: bool,
+    },
+    Scrape {
+        seeds: u32,
+        leechers: u32,
+    },
+    ScrapeFailed {
+        message: String,
+    },
 }
 
 /// Rejects an empty URL and duplicate announce URLs. The engine accepts a
@@ -458,6 +492,8 @@ mod tests {
         status.apply(&update(
             TrackerUpdateKind::Error {
                 message: "timed out".to_owned(),
+                times_in_row: 1,
+                answered: false,
             },
             100,
         ));
@@ -508,11 +544,78 @@ mod tests {
         status.apply(&update(
             TrackerUpdateKind::Error {
                 message: "unregistered torrent".to_owned(),
+                times_in_row: 1,
+                answered: true,
             },
             200,
         ));
         assert_eq!(status.state, TrackerState::Error);
         assert_eq!(status.message.as_deref(), Some("unregistered torrent"));
+    }
+
+    #[test]
+    fn a_local_failure_does_not_flap_a_working_tracker() {
+        let mut status = TrackerStatus::new("udp://tracker.example:1337/announce");
+        status.apply(&update(TrackerUpdateKind::Reply { peers: 13 }, 100));
+        // libtorrent skipping the announce as unreachable is a local
+        // socket decision, not the tracker dying.
+        status.apply(&update(
+            TrackerUpdateKind::Error {
+                message: "skipping tracker announce (unreachable)".to_owned(),
+                times_in_row: 1,
+                answered: false,
+            },
+            160,
+        ));
+        assert_eq!(status.state, TrackerState::Working);
+        assert_eq!(status.peers, Some(13), "counts from the reply stay");
+        assert_eq!(
+            status.message.as_deref(),
+            Some("skipping tracker announce (unreachable)")
+        );
+        // A second local failure in a row is a real error.
+        status.apply(&update(
+            TrackerUpdateKind::Error {
+                message: "timed out".to_owned(),
+                times_in_row: 2,
+                answered: false,
+            },
+            220,
+        ));
+        assert_eq!(status.state, TrackerState::Error);
+        // And a reply resets everything.
+        status.apply(&update(TrackerUpdateKind::Reply { peers: 9 }, 300));
+        assert_eq!(status.state, TrackerState::Working);
+        assert_eq!(status.message, None);
+    }
+
+    #[test]
+    fn an_answered_failure_is_an_error_at_once_even_when_working() {
+        let mut status = TrackerStatus::new("udp://tracker.example:1337/announce");
+        status.apply(&update(TrackerUpdateKind::Reply { peers: 13 }, 100));
+        status.apply(&update(
+            TrackerUpdateKind::Error {
+                message: "unregistered torrent".to_owned(),
+                times_in_row: 1,
+                answered: true,
+            },
+            160,
+        ));
+        assert_eq!(status.state, TrackerState::Error);
+    }
+
+    #[test]
+    fn a_warning_does_not_downgrade_a_working_tracker() {
+        let mut status = TrackerStatus::new("udp://tracker.example:1337/announce");
+        status.apply(&update(TrackerUpdateKind::Reply { peers: 13 }, 100));
+        status.apply(&update(
+            TrackerUpdateKind::Warning {
+                message: "announce less often".to_owned(),
+            },
+            110,
+        ));
+        assert_eq!(status.state, TrackerState::Working);
+        assert_eq!(status.message.as_deref(), Some("announce less often"));
     }
 
     #[test]

@@ -1038,6 +1038,16 @@ body.column-drag {
   white-space: nowrap;
 }
 
+/* A hint left on a still-working tracker is not an error. */
+.tracker-message.done,
+.tracker-message.idle {
+  color: var(--dim);
+}
+
+.tracker-message.warn {
+  color: var(--warn);
+}
+
 .tracker-state {
   flex: none;
   min-width: 76px;

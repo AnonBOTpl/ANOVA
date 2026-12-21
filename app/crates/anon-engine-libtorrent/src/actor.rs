@@ -304,6 +304,21 @@ fn tracker_error_message(reason: &str, code_message: Option<&str>, raw: &str) ->
     }
 }
 
+/// True when the tracker itself answered with a failure reason, as
+/// opposed to a local failure: a timeout, or libtorrent skipping the
+/// announce because the endpoint is unreachable from the listen sockets
+/// ("skipping tracker announce (unreachable)"). Only an answered failure
+/// proves the tracker rejected this torrent.
+fn tracker_answered(failure_reason: &str, raw_message: &str) -> bool {
+    let reason = failure_reason.trim();
+    !reason.is_empty()
+        && !reason.eq_ignore_ascii_case("unreachable")
+        && !raw_message
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("skipping tracker announce")
+}
+
 /// One tracker alert as a domain update; `None` without a tracker URL,
 /// because a status that cannot be attributed is useless in the UI.
 fn tracker_update(alert: &Alert<'_>, raw: &rbtorrent::RawAlert<'_>) -> Option<TrackerStatusUpdate> {
@@ -324,6 +339,8 @@ fn tracker_update(alert: &Alert<'_>, raw: &rbtorrent::RawAlert<'_>) -> Option<Tr
                 error.error().as_ref().map(|err| err.message()),
                 &raw.message(),
             ),
+            times_in_row: error.times_in_row().max(0) as u32,
+            answered: tracker_answered(&error.failure_reason(), &raw.message()),
         },
         Alert::ScrapeReply(scrape) => TrackerUpdateKind::Scrape {
             seeds: scrape.complete().max(0) as u32,
@@ -1077,6 +1094,21 @@ mod tests {
             limits: TorrentLimits::default(),
             trackers: None,
         }
+    }
+
+    #[test]
+    fn only_a_trackers_own_failure_reason_counts_as_answered() {
+        assert!(tracker_answered("unregistered torrent", "tracker error"));
+        assert!(!tracker_answered("", "timed out"));
+        assert!(!tracker_answered("unreachable", "tracker error"));
+        assert!(!tracker_answered(
+            "unreachable",
+            "skipping tracker announce (unreachable)"
+        ));
+        assert!(!tracker_answered(
+            "some reason",
+            "skipping tracker announce (unreachable)"
+        ));
     }
 
     fn has(flags: TorrentFlags, flag: TorrentFlags) -> bool {
