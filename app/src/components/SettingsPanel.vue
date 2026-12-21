@@ -40,6 +40,7 @@ function saveDownloadDir(): void {
     :height="500"
     :min-width="420"
     :min-height="320"
+    auto-height
     @close="emit('close')"
   >
     <div class="form">

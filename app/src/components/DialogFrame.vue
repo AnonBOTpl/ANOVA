@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 
 const props = withDefaults(
   defineProps<{
@@ -8,8 +8,10 @@ const props = withDefaults(
     height?: number;
     minWidth?: number;
     minHeight?: number;
+    /** Fit the frame height to the content instead of scrolling it. */
+    autoHeight?: boolean;
   }>(),
-  { width: 520, height: 520, minWidth: 360, minHeight: 260 },
+  { width: 520, height: 520, minWidth: 360, minHeight: 260, autoHeight: false },
 );
 
 const emit = defineEmits<{ (event: "close"): void }>();
@@ -40,6 +42,57 @@ const frameStyle = computed(() => ({
 }));
 
 let suppressOverlayClickUntil = 0;
+// Once the user drags or resizes the frame by hand, auto-height stops
+// second-guessing them for the rest of this dialog's life.
+let manualGeometry = false;
+const frameEl = ref<HTMLElement | null>(null);
+const bodyEl = ref<HTMLElement | null>(null);
+let contentObserver: ResizeObserver | undefined;
+let mutationObserver: MutationObserver | undefined;
+let observedContent: Element | null = null;
+let fitQueued = false;
+
+function queueFit(): void {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => {
+    fitQueued = false;
+    fitHeight();
+  });
+}
+
+function fitHeight(): void {
+  if (!props.autoHeight || manualGeometry) return;
+  const frame = frameEl.value;
+  const body = bodyEl.value;
+  if (!frame || !body) return;
+  const title = frame.querySelector<HTMLElement>(".dialog-title");
+  const content = body.firstElementChild as HTMLElement | null;
+  // The slot root is replaced when the dialog changes step (input form ->
+  // file preview), so the observer must follow the current root, not the
+  // one that happened to be there at mount.
+  if (contentObserver && content && content !== observedContent) {
+    contentObserver.disconnect();
+    contentObserver.observe(content);
+    observedContent = content;
+  }
+  const contentHeight = content ? content.scrollHeight : body.scrollHeight;
+  const desired = (title?.offsetHeight ?? 0) + contentHeight + 2;
+  const fitted = clamp(
+    desired,
+    Math.min(props.minHeight, window.innerHeight - MARGIN * 2),
+    window.innerHeight - MARGIN * 2,
+  );
+  if (Math.abs(fitted - size.value.height) > 1) {
+    size.value.height = fitted;
+    // Stay centred while the dialog is still where we put it.
+    position.value.y = Math.max(
+      MARGIN,
+      Math.round((window.innerHeight - fitted) / 2),
+    );
+  }
+  keepInViewport();
+}
 
 function keepInViewport(): void {
   size.value.width = Math.min(size.value.width, window.innerWidth - MARGIN * 2);
@@ -66,11 +119,38 @@ watch(
       height: Math.max(220, Math.min(height, window.innerHeight - MARGIN * 2)),
     };
     keepInViewport();
+    void nextTick(fitHeight);
   },
 );
 
-onMounted(() => window.addEventListener("resize", keepInViewport));
+onMounted(() => {
+  window.addEventListener("resize", keepInViewport);
+  void nextTick(() => {
+    fitHeight();
+    const content = bodyEl.value?.firstElementChild;
+    if (props.autoHeight && bodyEl.value) {
+      // Content grows and shrinks with the step, expanded sections and the
+      // file tree; the frame follows instead of showing a scrollbar.
+      contentObserver = new ResizeObserver(() => queueFit());
+      if (content) {
+        contentObserver.observe(content);
+        observedContent = content;
+      }
+      // Rows arriving inside the tree do not resize the slot root while the
+      // frame clips it, so watch the subtree as well.
+      mutationObserver = new MutationObserver(() => queueFit());
+      mutationObserver.observe(bodyEl.value, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class", "style", "open"],
+      });
+    }
+  });
+});
 onUnmounted(() => {
+  contentObserver?.disconnect();
+  mutationObserver?.disconnect();
   window.removeEventListener("resize", keepInViewport);
   document.body.classList.remove("dialog-dragging", "dialog-resizing");
 });
@@ -112,7 +192,10 @@ function startMove(event: PointerEvent): void {
     handle.removeEventListener("pointerup", finish);
     handle.removeEventListener("pointercancel", finish);
     document.body.classList.remove("dialog-dragging");
-    if (moved) suppressOverlayClickUntil = performance.now() + 150;
+    if (moved) {
+      manualGeometry = true;
+      suppressOverlayClickUntil = performance.now() + 150;
+    }
   };
 
   handle.addEventListener("pointermove", move);
@@ -179,7 +262,10 @@ function startResize(direction: Direction, event: PointerEvent): void {
     handle.removeEventListener("pointerup", finish);
     handle.removeEventListener("pointercancel", finish);
     document.body.classList.remove("dialog-resizing");
-    if (moved) suppressOverlayClickUntil = performance.now() + 150;
+    if (moved) {
+      manualGeometry = true;
+      suppressOverlayClickUntil = performance.now() + 150;
+    }
   };
 
   handle.addEventListener("pointermove", move);
@@ -191,6 +277,7 @@ function startResize(direction: Direction, event: PointerEvent): void {
 <template>
   <div class="overlay" @click.self="onOverlayClick">
     <div
+      ref="frameEl"
       class="dialog framed"
       role="dialog"
       aria-modal="true"
@@ -199,7 +286,7 @@ function startResize(direction: Direction, event: PointerEvent): void {
       @keydown.esc="emit('close')"
     >
       <h2 class="dialog-title" @pointerdown="startMove">{{ title }}</h2>
-      <div class="dialog-body">
+      <div ref="bodyEl" class="dialog-body">
         <slot />
       </div>
       <span

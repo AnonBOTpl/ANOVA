@@ -430,6 +430,7 @@ function selectAll(): void {
     :height="phase === 'input' ? 320 : 620"
     :min-width="520"
     :min-height="280"
+    auto-height
     @close="close"
   >
     <form v-if="phase === 'input'" @submit.prevent="start">

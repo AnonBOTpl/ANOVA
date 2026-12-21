@@ -284,6 +284,21 @@ impl<B: Backend> EngineService<B> {
         task_id: &TaskId,
         source: &TorrentSource,
     ) -> Result<TorrentSource, EngineError> {
+        let stored = self.copy_torrent_into_state(task_id, source)?;
+        if stored != *source {
+            self.registry.set_source(task_id, stored.clone())?;
+        }
+        Ok(stored)
+    }
+
+    /// The copy itself, without touching the registry: committing a preview
+    /// copies first and only then creates the record, so the record never
+    /// points at the staged temp file the shell deletes after the add.
+    fn copy_torrent_into_state(
+        &self,
+        task_id: &TaskId,
+        source: &TorrentSource,
+    ) -> Result<TorrentSource, EngineError> {
         let TorrentSource::TorrentFile(original) = source else {
             return Ok(source.clone());
         };
@@ -292,6 +307,11 @@ impl<B: Backend> EngineService<B> {
             message: format!("could not create {}: {error}", dir.display()),
         })?;
         let target = dir.join(format!("{task_id}.torrent"));
+        if Path::new(original) == target {
+            // Already our state copy (a preview copied at start, committed
+            // under the same id); copying a file onto itself would fail.
+            return Ok(source.clone());
+        }
         std::fs::copy(original, &target).map_err(|error| EngineError::Storage {
             message: format!("could not copy {original} to {}: {error}", target.display()),
         })?;
@@ -301,9 +321,17 @@ impl<B: Backend> EngineService<B> {
                 EngineError::invalid_input("torrent", "the state path is not valid UTF-8")
             })?
             .to_owned();
-        let stored = TorrentSource::TorrentFile(stored);
-        self.registry.set_source(task_id, stored.clone())?;
-        Ok(stored)
+        Ok(TorrentSource::TorrentFile(stored))
+    }
+
+    /// Removes a state copy made for a commit that is being rolled back.
+    fn discard_source_copy(&self, source: &TorrentSource) {
+        let TorrentSource::TorrentFile(path) = source else {
+            return;
+        };
+        if Path::new(path).starts_with(self.state_dir.join("torrents")) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// Re-attaches every task stored on disk to this session.
@@ -322,8 +350,35 @@ impl<B: Backend> EngineService<B> {
             if let Ok(Some(_)) = self.backend.status(&record.task_id).await {
                 continue;
             }
+            // Self-heal records written before the preview commit kept its
+            // own `.torrent` copy: they point at a staged temp file that no
+            // longer exists. The info-hash still identifies the torrent, and
+            // the resume data carries the metadata, so re-attach by magnet
+            // and persist that source instead of leaving the task dead.
+            let source = match &record.source {
+                TorrentSource::TorrentFile(path) if !Path::new(path).exists() => {
+                    let key = record.torrent_key().ok();
+                    let magnet = key.as_ref().and_then(|key| {
+                        key.v1_hex()
+                            .map(|hash| format!("magnet:?xt=urn:btih:{hash}"))
+                            .or_else(|| {
+                                key.v2_hex()
+                                    .map(|hash| format!("magnet:?xt=urn:btmh:1220{hash}"))
+                            })
+                    });
+                    match magnet {
+                        Some(uri) => {
+                            let healed = TorrentSource::Magnet(uri);
+                            let _ = self.registry.set_source(&record.task_id, healed.clone());
+                            healed
+                        }
+                        None => record.source.clone(),
+                    }
+                }
+                _ => record.source.clone(),
+            };
             let request = BackendAddRequest {
-                source: record.source.clone(),
+                source,
                 save_path: record.save_path.clone(),
                 // The adapter applies this once metadata exists; for a magnet
                 // that is later than the add itself.
@@ -384,6 +439,10 @@ impl<B: Backend> EngineService<B> {
             .ok_or_else(|| EngineError::invalid_input("save_path", "the path is not valid UTF-8"))?
             .to_owned();
         let preview_id = TaskId::generate()?;
+        // Copy a picked `.torrent` now, not at commit: the shell stages it in
+        // a temp file and deletes that file as soon as the preview starts, so
+        // by commit time the original is gone.
+        let source = self.copy_torrent_into_state(&preview_id, &source)?;
         let request = BackendAddRequest {
             source: source.clone(),
             save_path: save_path.clone(),
@@ -396,6 +455,7 @@ impl<B: Backend> EngineService<B> {
             trackers: None,
         };
         if let Err(error) = self.backend.add(preview_id.clone(), request).await {
+            self.discard_source_copy(&source);
             let previews = self.previews.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some((existing, _)) = previews.iter().find(|(_, entry)| entry.key.overlaps(&key))
             {
@@ -455,16 +515,17 @@ impl<B: Backend> EngineService<B> {
 
     async fn cancel_preview_impl(&self, preview_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
-        let known = self
+        let entry = self
             .previews
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(preview_id);
-        if !known {
+            .get(preview_id)
+            .cloned();
+        let Some(entry) = entry else {
             return Err(EngineError::NotFound {
                 task_id: preview_id.clone(),
             });
-        }
+        };
         match self.backend.cancel_add(preview_id).await {
             Ok(()) | Err(EngineError::NotFound { .. }) => {}
             Err(error) => return Err(error),
@@ -473,6 +534,7 @@ impl<B: Backend> EngineService<B> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(preview_id);
+        self.discard_source_copy(&entry.source);
         Ok(())
     }
 
@@ -516,10 +578,14 @@ impl<B: Backend> EngineService<B> {
             .to_str()
             .ok_or_else(|| EngineError::invalid_input("save_path", "the path is not valid UTF-8"))?
             .to_owned();
+        // A picked `.torrent` arrives as a staged temp file that the shell
+        // deletes once the add finishes; the record must point at our own
+        // copy or the task cannot restore after a restart.
+        let source = self.copy_torrent_into_state(preview_id, &entry.source)?;
         let mut record = TaskRecord::new(
             preview_id.clone(),
             key,
-            entry.source,
+            source.clone(),
             save_path,
             options.paused,
         );
@@ -527,7 +593,10 @@ impl<B: Backend> EngineService<B> {
         record.advanced = options.advanced;
         record.trackers = Some(trackers.clone());
         record.limits = options.limits;
-        self.registry.insert_existing(&key, record)?;
+        if let Err(error) = self.registry.insert_existing(&key, record) {
+            self.discard_source_copy(&source);
+            return Err(error);
+        }
 
         // The record exists before the engine is changed: a crash from here on
         // restores the choice. A refusal rolls both sides back.
@@ -556,6 +625,7 @@ impl<B: Backend> EngineService<B> {
         .await;
         if let Err(error) = applied {
             let _ = self.registry.remove(preview_id);
+            self.discard_source_copy(&source);
             let _ = self.backend.cancel_add(preview_id).await;
             let _ = self
                 .previews
@@ -1250,6 +1320,100 @@ mod tests {
         assert!(
             engine.preview_status(&preview_id).await.is_err(),
             "a committed preview is no longer a preview"
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn committing_a_torrent_file_preview_keeps_its_own_copy() {
+        let dir = temp_dir("engine-preview-torrent-copy");
+        // The shell stages a picked `.torrent` in a temp file and deletes it
+        // after the add; the record must not point at that path.
+        let staged = dir.join("staged.torrent");
+        std::fs::write(&staged, b"fake torrent bytes").expect("staged torrent");
+        let backend = FakeBackend::new(key(38));
+        backend.set_files(vec![file(0, "a.bin", 10)]);
+        backend.set_status(Some(awaiting_selection(10)));
+        let engine = service(&dir, backend).await;
+        let PreviewStart::Started(preview_id) = engine
+            .start_preview(AddInput::TorrentFile(staged.clone()), dir.join("downloads"))
+            .await
+            .expect("preview")
+        else {
+            panic!("expected a new preview");
+        };
+        // The shell deletes the staged temp file once the preview starts.
+        std::fs::remove_file(&staged).expect("delete staged torrent");
+
+        engine
+            .commit_preview(
+                &preview_id,
+                CommitOptions {
+                    save_path: None,
+                    selected: vec![0],
+                    paused: false,
+                    advanced: AdvancedOptions::default(),
+                    trackers: None,
+                    limits: TorrentLimits::default(),
+                },
+            )
+            .await
+            .expect("commit");
+
+        let record = engine.registry.record(&preview_id).expect("record");
+        let TorrentSource::TorrentFile(stored) = &record.source else {
+            panic!("expected a torrent file source, got {:?}", record.source);
+        };
+        assert_ne!(
+            stored,
+            &staged.to_string_lossy().into_owned(),
+            "the record must not point at the staged temp file"
+        );
+        assert!(
+            std::path::Path::new(stored).exists(),
+            "the state copy must exist for the next restart"
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn restore_heals_a_record_whose_torrent_file_is_gone() {
+        let dir = temp_dir("engine-restore-heal");
+        let staged = dir.join("staged.torrent");
+        std::fs::write(&staged, b"fake torrent bytes").expect("staged torrent");
+        let task_id = {
+            let backend = FakeBackend::new(key(39));
+            let engine = service(&dir, backend).await;
+            let outcome = engine
+                .add(AddInput::TorrentFile(staged), options(&dir))
+                .await
+                .expect("add");
+            engine.shutdown().await.expect("shutdown");
+            outcome.task_id
+        };
+        // Simulate a record written before the preview commit kept its copy:
+        // the stored source file disappears before the next start.
+        let copy = dir.join("torrents").join(format!("{task_id}.torrent"));
+        std::fs::remove_file(&copy).expect("remove state copy");
+
+        let backend = FakeBackend::new(key(39));
+        let engine = service(&dir, backend).await;
+        assert!(engine.restore().await.is_empty(), "restore must heal");
+        let request = engine
+            .backend()
+            .last_add_request()
+            .expect("restore request");
+        assert!(
+            matches!(&request.source, TorrentSource::Magnet(uri) if uri.contains("btih:")),
+            "a missing torrent file must re-attach by magnet, got {:?}",
+            request.source
+        );
+        let record = engine.registry.record(&task_id).expect("record");
+        assert!(
+            matches!(record.source, TorrentSource::Magnet(_)),
+            "the healed source must be persisted"
         );
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
