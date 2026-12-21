@@ -10,7 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::store::TorrentSource;
 use crate::{
     AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits,
-    TaskId, TorrentKey, TorrentLimits, Tracker,
+    TaskId, TorrentKey, TorrentLimits, Tracker, TrackerStatusUpdate,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +73,11 @@ pub enum BackendEvent {
     },
     /// The engine reported an error for a torrent.
     TorrentError { task_id: TaskId, message: String },
+    /// A tracker answered, warned, failed or was scraped.
+    TrackerStatus {
+        task_id: TaskId,
+        update: TrackerStatusUpdate,
+    },
 }
 
 pub trait Backend: Send + Sync + 'static {

@@ -103,12 +103,15 @@ pub(crate) fn new_session(config: &SessionConfig) -> Result<Session, EngineError
         .enable_incoming_tcp(true)
         .enable_outgoing_tcp(true);
     // Metadata and errors arrive as alerts; without STATUS a metadata event
-    // would never leave the engine (found in the T0.4 PoC run).
+    // would never leave the engine (found in the T0.4 PoC run). TRACKER
+    // carries announce replies, errors, warnings and scrapes for the
+    // tracker status shown in the details panel.
     let categories = AlertCategory::ERROR
         | AlertCategory::STATUS
         | AlertCategory::CONNECT
         | AlertCategory::PEER
-        | AlertCategory::STORAGE;
+        | AlertCategory::STORAGE
+        | AlertCategory::TRACKER;
     settings.alert_mask(categories.bits_i32());
 
     let session = Session::new(

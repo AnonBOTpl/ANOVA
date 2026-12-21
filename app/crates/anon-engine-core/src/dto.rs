@@ -51,6 +51,109 @@ impl Tracker {
     }
 }
 
+/// How the last contact with one tracker went, as the UI words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerState {
+    /// No announce has answered yet this session.
+    #[default]
+    Unknown,
+    /// The last announce succeeded.
+    Working,
+    /// The tracker answered but sent a warning.
+    Warning,
+    /// The last announce failed.
+    Error,
+}
+
+/// The last known status of one tracker of one task.
+///
+/// Built by merging [`TrackerStatusUpdate`]s: an announce reply, an error, a
+/// warning and a scrape each fill different fields, so no single alert
+/// carries the whole picture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackerStatus {
+    pub url: String,
+    pub state: TrackerState,
+    /// Peers the last successful announce returned.
+    pub peers: Option<u32>,
+    /// Seeds the last scrape reported (`complete`).
+    pub seeds: Option<u32>,
+    /// Leechers the last scrape reported (`incomplete`).
+    pub leechers: Option<u32>,
+    /// The tracker's own words: a failure reason or a warning.
+    pub message: Option<String>,
+    /// Unix seconds of the last update merged into this status.
+    pub updated_at: u64,
+}
+
+impl TrackerStatus {
+    pub fn new(url: impl Into<String>) -> TrackerStatus {
+        TrackerStatus {
+            url: url.into(),
+            state: TrackerState::Unknown,
+            peers: None,
+            seeds: None,
+            leechers: None,
+            message: None,
+            updated_at: 0,
+        }
+    }
+
+    /// Folds one alert's worth of news into the status.
+    ///
+    /// A scrape only fills the seed/leech counts: it must not downgrade a
+    /// working tracker, and a failed scrape is not an announce failure, so
+    /// it only leaves a message while nothing better is known.
+    pub fn apply(&mut self, update: &TrackerStatusUpdate) {
+        self.updated_at = update.updated_at;
+        match &update.kind {
+            TrackerUpdateKind::Reply { peers } => {
+                self.state = TrackerState::Working;
+                self.peers = Some(*peers);
+                self.message = None;
+            }
+            TrackerUpdateKind::Warning { message } => {
+                self.state = TrackerState::Warning;
+                self.message = Some(message.clone());
+            }
+            TrackerUpdateKind::Error { message } => {
+                self.state = TrackerState::Error;
+                self.message = Some(message.clone());
+            }
+            TrackerUpdateKind::Scrape { seeds, leechers } => {
+                self.seeds = Some(*seeds);
+                self.leechers = Some(*leechers);
+            }
+            TrackerUpdateKind::ScrapeFailed { message } => {
+                if self.state == TrackerState::Unknown {
+                    self.message = Some(message.clone());
+                }
+            }
+        }
+    }
+}
+
+/// One tracker alert, translated by the adapter before it leaves the
+/// session thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerStatusUpdate {
+    pub url: String,
+    pub kind: TrackerUpdateKind,
+    /// Unix seconds when the alert arrived.
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackerUpdateKind {
+    Reply { peers: u32 },
+    Warning { message: String },
+    Error { message: String },
+    Scrape { seeds: u32, leechers: u32 },
+    ScrapeFailed { message: String },
+}
+
 /// Rejects an empty URL and duplicate announce URLs. The engine accepts a
 /// tracker list as a set; keeping duplicates would make removal ambiguous.
 pub fn validate_trackers(trackers: &[Tracker]) -> Result<(), EngineError> {
@@ -204,6 +307,9 @@ pub struct TorrentSnapshot {
     /// Trackers attached to this task; empty when the source had none and
     /// the user did not add any.
     pub trackers: Vec<Tracker>,
+    /// Last known status per tracker URL, merged from tracker alerts.
+    /// A tracker with no entry has not answered yet this session.
+    pub tracker_statuses: Vec<TrackerStatus>,
     /// Peers connected to this torrent right now.
     pub peers: u32,
     /// Seeds the swarm reports for this torrent.
@@ -282,6 +388,11 @@ pub enum EngineEventKind {
         task_id: TaskId,
         trackers: Vec<Tracker>,
     },
+    /// A tracker alert merged into a new status for one tracker.
+    TrackerStatusChanged {
+        task_id: TaskId,
+        status: TrackerStatus,
+    },
     TaskRemoved {
         task_id: TaskId,
     },
@@ -306,6 +417,7 @@ mod tests {
             upload_rate: 0,
             limits: TorrentLimits::default(),
             trackers: Vec::new(),
+            tracker_statuses: Vec::new(),
             peers: 0,
             seeds: 0,
             leechers: 0,
@@ -330,6 +442,77 @@ mod tests {
         assert_eq!(snapshot(4_194_304, 0).progress(), Some(0.0));
         assert_eq!(snapshot(4_194_304, 2_097_152).progress(), Some(0.5));
         assert_eq!(snapshot(4_194_304, 4_194_304).progress(), Some(1.0));
+    }
+
+    fn update(kind: TrackerUpdateKind, updated_at: u64) -> TrackerStatusUpdate {
+        TrackerStatusUpdate {
+            url: "udp://tracker.example:1337/announce".to_owned(),
+            kind,
+            updated_at,
+        }
+    }
+
+    #[test]
+    fn a_reply_marks_the_tracker_working_and_clears_the_message() {
+        let mut status = TrackerStatus::new("udp://tracker.example:1337/announce");
+        status.apply(&update(
+            TrackerUpdateKind::Error {
+                message: "timed out".to_owned(),
+            },
+            100,
+        ));
+        assert_eq!(status.state, TrackerState::Error);
+        status.apply(&update(TrackerUpdateKind::Reply { peers: 42 }, 200));
+        assert_eq!(status.state, TrackerState::Working);
+        assert_eq!(status.peers, Some(42));
+        assert_eq!(status.message, None);
+        assert_eq!(status.updated_at, 200);
+    }
+
+    #[test]
+    fn a_scrape_fills_counts_without_downgrading_a_working_tracker() {
+        let mut status = TrackerStatus::new("udp://tracker.example:1337/announce");
+        status.apply(&update(TrackerUpdateKind::Reply { peers: 42 }, 100));
+        status.apply(&update(
+            TrackerUpdateKind::Scrape {
+                seeds: 12,
+                leechers: 50,
+            },
+            110,
+        ));
+        assert_eq!(status.state, TrackerState::Working);
+        assert_eq!(status.peers, Some(42));
+        assert_eq!(status.seeds, Some(12));
+        assert_eq!(status.leechers, Some(50));
+        status.apply(&update(
+            TrackerUpdateKind::ScrapeFailed {
+                message: "scrape refused".to_owned(),
+            },
+            120,
+        ));
+        assert_eq!(status.state, TrackerState::Working);
+        assert_eq!(status.message, None, "a failed scrape is not an error");
+    }
+
+    #[test]
+    fn warning_and_error_keep_the_trackers_words() {
+        let mut status = TrackerStatus::new("udp://tracker.example:1337/announce");
+        status.apply(&update(
+            TrackerUpdateKind::Warning {
+                message: "announce less often".to_owned(),
+            },
+            100,
+        ));
+        assert_eq!(status.state, TrackerState::Warning);
+        assert_eq!(status.message.as_deref(), Some("announce less often"));
+        status.apply(&update(
+            TrackerUpdateKind::Error {
+                message: "unregistered torrent".to_owned(),
+            },
+            200,
+        ));
+        assert_eq!(status.state, TrackerState::Error);
+        assert_eq!(status.message.as_deref(), Some("unregistered torrent"));
     }
 
     #[test]

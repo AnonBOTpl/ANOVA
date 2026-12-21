@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import FileSelectionTree from "./FileSelectionTree.vue";
-import { etaLabel, formatBytes, formatSpeed, progressLabel, stateLabel } from "../format";
-import type { LimitsDto, LogEntry, TaskDto } from "../types";
+import {
+  agoLabel,
+  etaLabel,
+  formatBytes,
+  formatSpeed,
+  progressLabel,
+  stateLabel,
+  trackerStateLabel,
+  trackerStateTone,
+} from "../format";
+import type { LimitsDto, LogEntry, TaskDto, TrackerStatusDto } from "../types";
 
 const props = defineProps<{
   task: TaskDto | null;
@@ -50,6 +59,33 @@ watch(
 );
 
 const editable = computed(() => (props.task?.files.length ?? 0) > 0);
+
+interface TrackerRow {
+  url: string;
+  tier: number | null;
+  status: TrackerStatusDto | null;
+}
+
+/** Tracker list joined with alert statuses by URL; a status whose tracker
+ * is not in the list (source trackers before an edit) still gets a row. */
+const trackerRows = computed<TrackerRow[]>(() => {
+  const task = props.task;
+  if (!task) return [];
+  const statuses = new Map((task.trackerStatuses ?? []).map((status) => [status.url, status]));
+  const rows: TrackerRow[] = task.trackers.map((tracker) => ({
+    url: tracker.url,
+    tier: tracker.tier,
+    status: statuses.get(tracker.url) ?? null,
+  }));
+  for (const status of task.trackerStatuses ?? []) {
+    if (!rows.some((row) => row.url === status.url)) {
+      rows.push({ url: status.url, tier: null, status });
+    }
+  }
+  return rows;
+});
+
+const nowSeconds = computed(() => Math.floor(Date.now() / 1000));
 
 function commit(next: number[]): void {
   if (!editable.value) return;
@@ -173,14 +209,35 @@ function applyLimits(): void {
           <span class="hint">{{ task.trackers.length }} trackerów dla tego zadania</span>
           <button type="button" @click="emit('edit-trackers')">Edytuj trackery…</button>
         </div>
-        <p v-if="task.trackers.length === 0" class="empty">
+        <p v-if="trackerRows.length === 0" class="empty">
           Brak trackerów. To zadanie korzysta tylko z DHT, PEX lub peerów przekazanych przez
           magnet.
         </p>
         <ul v-else class="tracker-detail-list">
-          <li v-for="tracker in task.trackers" :key="tracker.url">
-            <span class="tracker-url" :title="tracker.url">{{ tracker.url }}</span>
-            <span class="hint">tier {{ tracker.tier }}</span>
+          <li v-for="row in trackerRows" :key="row.url" class="tracker-row">
+            <span
+              :class="['dot', trackerStateTone(row.status?.state)]"
+              aria-hidden="true"
+            ></span>
+            <span class="tracker-main">
+              <span class="tracker-url" :title="row.url">{{ row.url }}</span>
+              <span v-if="row.status?.message" class="tracker-message">
+                {{ row.status.message }}
+              </span>
+            </span>
+            <span :class="['tracker-state', trackerStateTone(row.status?.state)]">
+              {{ trackerStateLabel(row.status?.state) }}
+            </span>
+            <span class="tracker-num" title="Peerzy z ostatniego announce">
+              {{ row.status?.peers ?? "—" }} <small>peer</small>
+            </span>
+            <span class="tracker-num" title="Seed / leech ze scrape">
+              {{ row.status?.seeds ?? "—" }} / {{ row.status?.leechers ?? "—" }} <small>s/l</small>
+            </span>
+            <span class="tracker-num dim" title="Ostatnia aktualizacja">
+              {{ row.status ? agoLabel(row.status.updatedAt, nowSeconds) : "—" }}
+            </span>
+            <span class="hint">{{ row.tier === null ? "" : `tier ${row.tier}` }}</span>
           </li>
         </ul>
       </div>

@@ -40,6 +40,8 @@ export interface TaskDto {
   limits: LimitsDto;
   /** Complete tracker list for this task. */
   trackers: TrackerDto[];
+  /** Last known status per tracker URL; joined with `trackers` by URL. */
+  trackerStatuses: TrackerStatusDto[];
   /** Peers connected right now. */
   peers: number;
   /** Seeds the swarm reports. */
@@ -61,6 +63,24 @@ export interface LimitsDto {
 export interface TrackerDto {
   url: string;
   tier: number;
+}
+
+export type TrackerState = "unknown" | "working" | "warning" | "error";
+
+/** Merged tracker-alert status; `null` counts mean "not reported yet". */
+export interface TrackerStatusDto {
+  url: string;
+  state: TrackerState;
+  /** Peers the last successful announce returned. */
+  peers: number | null;
+  /** Seeds from the last scrape. */
+  seeds: number | null;
+  /** Leechers from the last scrape. */
+  leechers: number | null;
+  /** The tracker's own failure reason or warning. */
+  message: string | null;
+  /** Unix seconds of the last merged update. */
+  updatedAt: number;
 }
 
 export interface SnapshotDto {
@@ -143,6 +163,7 @@ export type EventKind =
   | { type: "limitsChanged"; limits: LimitsDto }
   | { type: "torrentLimitsChanged"; taskId: string; limits: LimitsDto }
   | { type: "trackersChanged"; taskId: string; trackers: TrackerDto[] }
+  | { type: "trackerStatusChanged"; taskId: string; status: TrackerStatusDto }
   | { type: "taskRemoved"; taskId: string }
   | { type: "shutdown" }
   | { type: "unknown" };

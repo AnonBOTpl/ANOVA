@@ -28,7 +28,7 @@ pub use backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 pub use dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEvent, EngineEventKind,
     FileEntry, FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot, Tracker,
-    validate_trackers,
+    TrackerState, TrackerStatus, TrackerStatusUpdate, TrackerUpdateKind, validate_trackers,
 };
 pub use engine::{EngineService, TorrentEngine};
 pub use error::EngineError;

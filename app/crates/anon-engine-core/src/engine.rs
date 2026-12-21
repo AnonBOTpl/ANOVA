@@ -19,7 +19,7 @@ use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEventKind, FileEntry,
     FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot, Tracker,
-    validate_trackers,
+    TrackerStatus, validate_trackers,
 };
 use crate::events::{EventBus, EventStream};
 use crate::store::{TaskRecord, TorrentSource};
@@ -99,6 +99,10 @@ pub trait TorrentEngine {
     ) -> EngineFuture<'a, ()>;
 }
 
+/// Last tracker status per task per announce URL, merged from alerts.
+/// Session-only: a restart starts from "not answered yet" again.
+type TrackerStatuses = Arc<Mutex<HashMap<TaskId, HashMap<String, TrackerStatus>>>>;
+
 pub struct EngineService<B: Backend> {
     backend: B,
     registry: TaskRegistry,
@@ -112,6 +116,8 @@ pub struct EngineService<B: Backend> {
     /// Preview handles: known to the session, never to the task store. Shared
     /// with the event pump so preview alerts never look like task alerts.
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
+    /// Shared with the event pump, which merges tracker alerts into it.
+    tracker_statuses: TrackerStatuses,
     closed: AtomicBool,
 }
 
@@ -136,11 +142,13 @@ impl<B: Backend> EngineService<B> {
         backend.set_session_limits(limits).await?;
         let bus = Arc::new(EventBus::new());
         let previews = Arc::new(Mutex::new(HashMap::new()));
+        let tracker_statuses: TrackerStatuses = Arc::new(Mutex::new(HashMap::new()));
         let (sink, receiver) = mpsc::unbounded_channel();
         backend.set_event_sink(sink);
         let pump = tokio::spawn(forward_backend_events(
             Arc::clone(&bus),
             Arc::clone(&previews),
+            Arc::clone(&tracker_statuses),
             receiver,
         ));
         Ok(EngineService {
@@ -151,6 +159,7 @@ impl<B: Backend> EngineService<B> {
             pump: Mutex::new(Some(pump)),
             limits: Mutex::new(limits),
             previews,
+            tracker_statuses,
             closed: AtomicBool::new(false),
         })
     }
@@ -175,6 +184,19 @@ impl<B: Backend> EngineService<B> {
     #[cfg(test)]
     pub(crate) fn registry_is_adding(&self, task_id: &TaskId) -> bool {
         self.registry.is_adding(task_id)
+    }
+
+    fn tracker_statuses_for(&self, task_id: &TaskId) -> Vec<TrackerStatus> {
+        let statuses = self
+            .tracker_statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut list: Vec<TrackerStatus> = statuses
+            .get(task_id)
+            .map(|per_url| per_url.values().cloned().collect())
+            .unwrap_or_default();
+        list.sort_by(|a, b| a.url.cmp(&b.url));
+        list
     }
 
     fn current_limits(&self) -> SessionLimits {
@@ -804,6 +826,10 @@ impl<B: Backend> EngineService<B> {
             Err(error) => return Err(error),
         }
         let record = self.registry.remove(task_id)?;
+        self.tracker_statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(task_id);
         self.discard_torrent_copy(&record);
         self.publish(EngineEventKind::TaskRemoved {
             task_id: task_id.clone(),
@@ -869,6 +895,15 @@ impl<B: Backend> EngineService<B> {
         self.backend.set_trackers(task_id, trackers.clone()).await?;
         self.registry
             .set_trackers(task_id, Some(trackers.clone()))?;
+        // Statuses of trackers the user just removed must not linger.
+        if let Some(per_url) = self
+            .tracker_statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(task_id)
+        {
+            per_url.retain(|url, _| trackers.iter().any(|tracker| &tracker.url == url));
+        }
         self.publish(EngineEventKind::TrackersChanged {
             task_id: task_id.clone(),
             trackers,
@@ -910,6 +945,7 @@ impl<B: Backend> EngineService<B> {
                     upload_rate: status.upload_rate,
                     limits: record.limits,
                     trackers: record.trackers.clone().unwrap_or_default(),
+                    tracker_statuses: self.tracker_statuses_for(&record.task_id),
                     peers: status.peers,
                     seeds: status.seeds,
                     leechers: status.leechers,
@@ -931,6 +967,7 @@ impl<B: Backend> EngineService<B> {
                     upload_rate: 0,
                     limits: record.limits,
                     trackers: record.trackers.clone().unwrap_or_default(),
+                    tracker_statuses: self.tracker_statuses_for(&record.task_id),
                     peers: 0,
                     seeds: 0,
                     leechers: 0,
@@ -1001,12 +1038,14 @@ impl<B: Backend> EngineService<B> {
 async fn forward_backend_events(
     bus: Arc<EventBus>,
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
+    tracker_statuses: TrackerStatuses,
     mut receiver: mpsc::UnboundedReceiver<BackendEvent>,
 ) {
     while let Some(event) = receiver.recv().await {
         let preview_task = match &event {
             BackendEvent::MetadataReceived { task_id, .. }
-            | BackendEvent::TorrentError { task_id, .. } => task_id.clone(),
+            | BackendEvent::TorrentError { task_id, .. }
+            | BackendEvent::TrackerStatus { task_id, .. } => task_id.clone(),
         };
         if previews
             .lock()
@@ -1023,6 +1062,20 @@ async fn forward_backend_events(
             }
             BackendEvent::TorrentError { task_id, message } => {
                 EngineEventKind::TaskError { task_id, message }
+            }
+            BackendEvent::TrackerStatus { task_id, update } => {
+                let status = {
+                    let mut statuses = tracker_statuses
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let per_url = statuses.entry(task_id.clone()).or_default();
+                    let status = per_url
+                        .entry(update.url.clone())
+                        .or_insert_with(|| TrackerStatus::new(update.url.clone()));
+                    status.apply(&update);
+                    status.clone()
+                };
+                EngineEventKind::TrackerStatusChanged { task_id, status }
             }
         };
         bus.publish(kind);
@@ -1848,6 +1901,73 @@ mod tests {
                 message: "tracker rejected the request".to_owned(),
             }
         );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn tracker_alerts_merge_into_the_snapshot_and_prune_on_edit() {
+        use crate::dto::{TrackerState, TrackerStatusUpdate, TrackerUpdateKind};
+
+        let dir = temp_dir("engine-tracker-status");
+        let backend = FakeBackend::new(key(41));
+        let engine = service(&dir, backend).await;
+        let mut events = engine.subscribe();
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        let _ = events.recv().await.expect("task added");
+        let url = "udp://tracker.example:1337/announce".to_owned();
+
+        engine.backend().emit(BackendEvent::TrackerStatus {
+            task_id: outcome.task_id.clone(),
+            update: TrackerStatusUpdate {
+                url: url.clone(),
+                kind: TrackerUpdateKind::Reply { peers: 42 },
+                updated_at: 100,
+            },
+        });
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+            .await
+            .expect("no tracker event")
+            .expect("event");
+        assert!(matches!(
+            event.kind,
+            EngineEventKind::TrackerStatusChanged { .. }
+        ));
+
+        engine.backend().emit(BackendEvent::TrackerStatus {
+            task_id: outcome.task_id.clone(),
+            update: TrackerStatusUpdate {
+                url: url.clone(),
+                kind: TrackerUpdateKind::Scrape {
+                    seeds: 12,
+                    leechers: 50,
+                },
+                updated_at: 110,
+            },
+        });
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+            .await
+            .expect("no scrape event")
+            .expect("event");
+
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        let statuses = &snapshot.tasks[0].tracker_statuses;
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].state, TrackerState::Working);
+        assert_eq!(statuses[0].peers, Some(42));
+        assert_eq!(statuses[0].seeds, Some(12));
+        assert_eq!(statuses[0].leechers, Some(50));
+
+        // Removing the tracker from the list drops its status too.
+        engine
+            .set_trackers(
+                &outcome.task_id,
+                vec![Tracker::new("udp://other.example:6969/announce", 0)],
+            )
+            .await
+            .expect("set trackers");
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert!(snapshot.tasks[0].tracker_statuses.is_empty());
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }

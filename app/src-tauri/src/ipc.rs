@@ -8,7 +8,7 @@
 use anon_engine_core::{
     AddOutcome, AdvancedOptions, EngineError, EngineEvent, EngineEventKind, FileEntry,
     PreviewSnapshot, PreviewStart, SessionLimits, Snapshot, TorrentLimits, TorrentSnapshot,
-    TorrentState, Tracker,
+    TorrentState, Tracker, TrackerStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -205,6 +205,8 @@ pub struct TaskDto {
     pub limits: LimitsDto,
     /// Complete tracker list for this task.
     pub trackers: Vec<TrackerDto>,
+    /// Last known status per tracker URL; joined with `trackers` by URL.
+    pub tracker_statuses: Vec<TrackerStatus>,
     pub peers: u32,
     pub seeds: u32,
     pub leechers: u32,
@@ -233,6 +235,7 @@ impl From<TorrentSnapshot> for TaskDto {
             upload_rate: task.upload_rate,
             limits: LimitsDto::from(task.limits),
             trackers: task.trackers.into_iter().map(TrackerDto::from).collect(),
+            tracker_statuses: task.tracker_statuses,
             peers: task.peers,
             seeds: task.seeds,
             leechers: task.leechers,
@@ -393,6 +396,10 @@ pub enum EventKindDto {
         task_id: String,
         trackers: Vec<TrackerDto>,
     },
+    TrackerStatusChanged {
+        task_id: String,
+        status: TrackerStatus,
+    },
     TaskRemoved {
         task_id: String,
     },
@@ -441,6 +448,12 @@ impl From<EngineEventKind> for EventKindDto {
                 EventKindDto::TrackersChanged {
                     task_id: task_id.to_string(),
                     trackers: trackers.into_iter().map(TrackerDto::from).collect(),
+                }
+            }
+            EngineEventKind::TrackerStatusChanged { task_id, status } => {
+                EventKindDto::TrackerStatusChanged {
+                    task_id: task_id.to_string(),
+                    status,
                 }
             }
             EngineEventKind::TaskRemoved { task_id } => EventKindDto::TaskRemoved {
@@ -601,6 +614,7 @@ mod tests {
             upload_rate: 0,
             limits: Default::default(),
             trackers: Vec::new(),
+            tracker_statuses: Vec::new(),
             peers: 3,
             seeds: 7,
             leechers: 4,

@@ -27,6 +27,17 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "taskId" | "state">): Ta
     uploadRate: 0,
     limits: { downloadBps: 0, uploadBps: 0 },
     trackers: [{ url: "udp://tracker.example:1337/announce", tier: 0 }],
+    trackerStatuses: [
+      {
+        url: "udp://tracker.example:1337/announce",
+        state: "working",
+        peers: 50,
+        seeds: 12,
+        leechers: 50,
+        message: null,
+        updatedAt: Math.floor(Date.now() / 1000) - 95,
+      },
+    ],
     peers: 0,
     seeds: 0,
     leechers: 0,
@@ -83,10 +94,22 @@ const tasks: TaskDto[] = [
     wantedDoneBytes: 368 * MiB,
     downloadedBytes: 368 * MiB,
     progress: 0.18,
+    trackerStatuses: [],
   }),
   task({
     taskId: "mock-metadata",
     state: { type: "fetchingMetadata" },
+    trackerStatuses: [
+      {
+        url: "udp://tracker.example:1337/announce",
+        state: "warning",
+        peers: 7,
+        seeds: null,
+        leechers: null,
+        message: "tracker prosi o rzadsze announce",
+        updatedAt: Math.floor(Date.now() / 1000) - 20,
+      },
+    ],
     peers: 4,
     seeds: 2,
     leechers: 7,
@@ -100,6 +123,17 @@ const tasks: TaskDto[] = [
     wantedDoneBytes: 120 * MiB,
     downloadedBytes: 120 * MiB,
     progress: 0.13,
+    trackerStatuses: [
+      {
+        url: "udp://tracker.example:1337/announce",
+        state: "error",
+        peers: null,
+        seeds: null,
+        leechers: null,
+        message: "unregistered torrent",
+        updatedAt: Math.floor(Date.now() / 1000) - 640,
+      },
+    ],
   }),
 ];
 

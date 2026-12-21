@@ -15,12 +15,12 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anon_engine_core::{
     AdvancedOptions, BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState,
     FileEntry, SessionLimits, TaskId, TorrentKey, TorrentLimits, TorrentSource, TorrentState,
-    Tracker,
+    Tracker, TrackerStatusUpdate, TrackerUpdateKind,
 };
 use rbtorrent::{
     AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -221,8 +221,8 @@ fn run(
 /// Turns the alerts this release cares about into domain notifications.
 ///
 /// Everything else is dropped: alerts are drained so request futures can
-/// resolve, but only metadata and torrent errors have a meaning above the
-/// adapter today.
+/// resolve, but only metadata, torrent errors and tracker status have a
+/// meaning above the adapter today.
 fn relay_alerts(
     batch: Result<rbtorrent::Batch<'_, '_>, rbtorrent::Error>,
     keys: &HashMap<TaskId, TorrentKey>,
@@ -242,7 +242,15 @@ fn relay_alerts(
             kind,
             rbtorrent::AlertType::MetadataFailed | rbtorrent::AlertType::TorrentError
         );
-        if !metadata && !failed {
+        let tracker = matches!(
+            kind,
+            rbtorrent::AlertType::TrackerReply
+                | rbtorrent::AlertType::TrackerError
+                | rbtorrent::AlertType::TrackerWarning
+                | rbtorrent::AlertType::ScrapeReply
+                | rbtorrent::AlertType::ScrapeFailed
+        );
+        if !metadata && !failed && !tracker {
             continue;
         }
         // A batch-scoped handle is enough here: the alert is still alive.
@@ -263,13 +271,70 @@ fn relay_alerts(
                     let _ = sink.send(BackendEvent::MetadataReceived { task_id, files });
                 }
             }
-        } else if let Some(sink) = sink {
-            let _ = sink.send(BackendEvent::TorrentError {
-                task_id,
-                message: raw.message(),
-            });
+        } else if failed {
+            if let Some(sink) = sink {
+                let _ = sink.send(BackendEvent::TorrentError {
+                    task_id,
+                    message: raw.message(),
+                });
+            }
+        } else if let Some(sink) = sink
+            && let Some(update) = tracker_update(&alert, raw)
+        {
+            let _ = sink.send(BackendEvent::TrackerStatus { task_id, update });
         }
     }
+}
+
+/// One tracker alert as a domain update; `None` without a tracker URL,
+/// because a status that cannot be attributed is useless in the UI.
+fn tracker_update(alert: &Alert<'_>, raw: &rbtorrent::RawAlert<'_>) -> Option<TrackerStatusUpdate> {
+    let url = raw.tracker_url()?.into_owned();
+    if url.trim().is_empty() {
+        return None;
+    }
+    let kind = match alert {
+        Alert::TrackerReply(reply) => TrackerUpdateKind::Reply {
+            peers: reply.num_peers().max(0) as u32,
+        },
+        Alert::TrackerWarning(warning) => TrackerUpdateKind::Warning {
+            message: warning.warning_message().into_owned(),
+        },
+        Alert::TrackerError(error) => {
+            let reason = error.failure_reason().into_owned();
+            TrackerUpdateKind::Error {
+                message: if reason.trim().is_empty() {
+                    raw.message()
+                } else {
+                    reason
+                },
+            }
+        }
+        Alert::ScrapeReply(scrape) => TrackerUpdateKind::Scrape {
+            seeds: scrape.complete().max(0) as u32,
+            leechers: scrape.incomplete().max(0) as u32,
+        },
+        Alert::ScrapeFailed(failed) => {
+            let message = failed.error_message().into_owned();
+            TrackerUpdateKind::ScrapeFailed {
+                message: if message.trim().is_empty() {
+                    raw.message()
+                } else {
+                    message
+                },
+            }
+        }
+        _ => return None,
+    };
+    let updated_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    Some(TrackerStatusUpdate {
+        url,
+        kind,
+        updated_at,
+    })
 }
 
 fn task_for(keys: &HashMap<TaskId, TorrentKey>, hashes: rbtorrent::InfoHash) -> Option<TaskId> {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  agoLabel,
   etaLabel,
   formatBytes,
   formatRate,
@@ -12,6 +13,8 @@ import {
   stateLabel,
   taskMeta,
   taskTitle,
+  trackerStateLabel,
+  trackerStateTone,
 } from "../../src/format.ts";
 import type { TaskDto } from "../../src/types.ts";
 
@@ -28,6 +31,7 @@ function task(overrides: Partial<TaskDto> = {}): TaskDto {
     uploadRate: 0,
     limits: { downloadBps: 0, uploadBps: 0 },
     trackers: [],
+    trackerStatuses: [],
     peers: 0,
     seeds: 0,
     leechers: 0,
@@ -38,6 +42,23 @@ function task(overrides: Partial<TaskDto> = {}): TaskDto {
     ...overrides,
   };
 }
+
+test("tracker states word the last announce result", () => {
+  assert.equal(trackerStateLabel(undefined), "Oczekiwanie");
+  assert.equal(trackerStateLabel("working"), "Działa");
+  assert.equal(trackerStateLabel("warning"), "Ostrzeżenie");
+  assert.equal(trackerStateLabel("error"), "Błąd");
+  assert.equal(trackerStateTone("working"), "done");
+  assert.equal(trackerStateTone("error"), "err");
+  assert.equal(trackerStateTone(undefined), "idle");
+});
+
+test("agoLabel words the tracker update age", () => {
+  assert.equal(agoLabel(0, 1_000), "—");
+  assert.equal(agoLabel(990, 1_000), "przed chwilą");
+  assert.equal(agoLabel(880, 1_000), "2 min temu");
+  assert.equal(agoLabel(1_000 - 3 * 3600, 1_000), "3 godz. temu");
+});
 
 test("formatBytes switches units and keeps one decimal above bytes", () => {
   assert.equal(formatBytes(0), "0 B");

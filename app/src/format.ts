@@ -1,4 +1,4 @@
-import type { TaskDto, TorrentState } from "./types";
+import type { TaskDto, TorrentState, TrackerState } from "./types";
 
 const STATE_LABELS: Record<string, string> = {
   fetchingMetadata: "Pobieranie metadanych",
@@ -49,6 +49,42 @@ export function stateLabel(state: TorrentState | undefined): string {
   if (!state) return "Nieznany";
   if (state.type === "error") return `Błąd: ${state.message}`;
   return STATE_LABELS[state.type] ?? state.type;
+}
+
+const TRACKER_LABELS: Record<TrackerState, string> = {
+  unknown: "Oczekiwanie",
+  working: "Działa",
+  warning: "Ostrzeżenie",
+  error: "Błąd",
+};
+
+export function trackerStateLabel(state: TrackerState | undefined): string {
+  return TRACKER_LABELS[state ?? "unknown"];
+}
+
+export function trackerStateTone(state: TrackerState | undefined): StateTone {
+  switch (state) {
+    case "working":
+      return "done";
+    case "warning":
+      return "warn";
+    case "error":
+      return "err";
+    default:
+      return "idle";
+  }
+}
+
+/** "przed chwilą" / "2 min temu" / "3 godz. temu" for a unix-seconds stamp. */
+export function agoLabel(updatedAt: number, nowSeconds: number): string {
+  if (!updatedAt) return "—";
+  const seconds = Math.max(0, nowSeconds - updatedAt);
+  if (seconds < 45) return "przed chwilą";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min temu`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} godz. temu`;
+  return `${Math.round(hours / 24)} dni temu`;
 }
 
 export function stateTone(state: TorrentState | undefined): StateTone {

@@ -27,6 +27,7 @@ function task(selected: boolean[]): TaskDto {
     uploadRate: 0,
     limits: { downloadBps: 0, uploadBps: 0 },
     trackers: [],
+    trackerStatuses: [],
     peers: 0,
     seeds: 0,
     leechers: 0,
