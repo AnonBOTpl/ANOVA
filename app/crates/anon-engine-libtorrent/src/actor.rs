@@ -304,19 +304,38 @@ fn tracker_error_message(reason: &str, code_message: Option<&str>, raw: &str) ->
     }
 }
 
+/// True when libtorrent skipped the announce instead of sending it:
+/// "skipping tracker announce (unreachable)".
+///
+/// libtorrent announces from every listen interface, and the unspecified
+/// listen address expands to the concrete ones, loopback included. The
+/// loopback (or link-local) endpoint cannot reach a public tracker, so
+/// libtorrent skips the announce from that endpoint and reports it as a
+/// tracker error, while the same tracker answers fine from the LAN
+/// interface. The alert carries no local endpoint (rbtorrent does not
+/// expose one), so the skip cannot be told apart from a real failure by
+/// endpoint; the message is the only marker. A skip says nothing about
+/// the tracker, so it is dropped entirely rather than shown as a hint:
+/// left in, the per-endpoint skips arrive every announce cycle with a
+/// growing `times_in_row` and eventually overwrite a working status.
+fn tracker_announce_skipped(failure_reason: &str, raw_message: &str) -> bool {
+    failure_reason
+        .to_ascii_lowercase()
+        .contains("skipping tracker announce")
+        || raw_message
+            .to_ascii_lowercase()
+            .contains("skipping tracker announce")
+}
+
 /// True when the tracker itself answered with a failure reason, as
-/// opposed to a local failure: a timeout, or libtorrent skipping the
-/// announce because the endpoint is unreachable from the listen sockets
-/// ("skipping tracker announce (unreachable)"). Only an answered failure
-/// proves the tracker rejected this torrent.
+/// opposed to a local failure such as a timeout. Only an answered
+/// failure proves the tracker rejected this torrent. Skipped announces
+/// never reach this check; they are filtered out before.
 fn tracker_answered(failure_reason: &str, raw_message: &str) -> bool {
     let reason = failure_reason.trim();
     !reason.is_empty()
         && !reason.eq_ignore_ascii_case("unreachable")
-        && !raw_message
-            .trim_start()
-            .to_ascii_lowercase()
-            .starts_with("skipping tracker announce")
+        && !tracker_announce_skipped(failure_reason, raw_message)
 }
 
 /// One tracker alert as a domain update; `None` without a tracker URL,
@@ -333,20 +352,33 @@ fn tracker_update(alert: &Alert<'_>, raw: &rbtorrent::RawAlert<'_>) -> Option<Tr
         Alert::TrackerWarning(warning) => TrackerUpdateKind::Warning {
             message: warning.warning_message().into_owned(),
         },
-        Alert::TrackerError(error) => TrackerUpdateKind::Error {
-            message: tracker_error_message(
-                &error.failure_reason(),
-                error.error().as_ref().map(|err| err.message()),
-                &raw.message(),
-            ),
-            times_in_row: error.times_in_row().max(0) as u32,
-            answered: tracker_answered(&error.failure_reason(), &raw.message()),
-        },
+        Alert::TrackerError(error) => {
+            // A skipped announce is about one local endpoint (loopback
+            // cannot reach a public tracker), not about the tracker;
+            // the same tracker may be answering from the LAN interface.
+            if tracker_announce_skipped(&error.failure_reason(), &raw.message()) {
+                return None;
+            }
+            TrackerUpdateKind::Error {
+                message: tracker_error_message(
+                    &error.failure_reason(),
+                    error.error().as_ref().map(|err| err.message()),
+                    &raw.message(),
+                ),
+                times_in_row: error.times_in_row().max(0) as u32,
+                answered: tracker_answered(&error.failure_reason(), &raw.message()),
+            }
+        }
         Alert::ScrapeReply(scrape) => TrackerUpdateKind::Scrape {
             seeds: scrape.complete().max(0) as u32,
             leechers: scrape.incomplete().max(0) as u32,
         },
         Alert::ScrapeFailed(failed) => {
+            // Same per-endpoint skip as for announces, when libtorrent
+            // phrases it that way; not news about the tracker either.
+            if tracker_announce_skipped(&failed.error_message(), &raw.message()) {
+                return None;
+            }
             let message = failed.error_message().into_owned();
             TrackerUpdateKind::ScrapeFailed {
                 message: if message.trim().is_empty() {
@@ -1109,6 +1141,31 @@ mod tests {
             "some reason",
             "skipping tracker announce (unreachable)"
         ));
+    }
+
+    #[test]
+    fn skipped_announces_are_not_tracker_status() {
+        // The per-endpoint skip, however libtorrent phrases the alert:
+        // bare, prefixed with the endpoint or URL, or in the reason.
+        assert!(tracker_announce_skipped(
+            "unreachable",
+            "skipping tracker announce (unreachable)"
+        ));
+        assert!(tracker_announce_skipped(
+            "",
+            "[127.0.0.1:6881] skipping tracker announce (unreachable)"
+        ));
+        assert!(tracker_announce_skipped(
+            "skipping tracker announce (unreachable)",
+            "tracker error"
+        ));
+        // Real failures still pass through to the status.
+        assert!(!tracker_announce_skipped(
+            "unregistered torrent",
+            "tracker error"
+        ));
+        assert!(!tracker_announce_skipped("", "timed out"));
+        assert!(!tracker_announce_skipped("unreachable", "tracker error"));
     }
 
     fn has(flags: TorrentFlags, flag: TorrentFlags) -> bool {
