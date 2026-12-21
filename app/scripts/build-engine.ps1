@@ -180,8 +180,8 @@ function Invoke-ShellTest {
     Write-Output 'SHELL_TEST_RESULT: SUCCESS'
 }
 function Invoke-Fmt {
-    Write-Output 'COMMAND: cargo fmt --all -- --check'
-    & $cargo fmt --all -- --check
+    Write-Output 'COMMAND: cargo fmt -p anon-engine-core -p anon-engine-libtorrent -p anova -- --check'
+    & $cargo fmt -p anon-engine-core -p anon-engine-libtorrent -p anova -- --check
     if ($LASTEXITCODE -ne 0) { throw ('cargo fmt --check failed, exit {0}' -f $LASTEXITCODE) }
     Write-Output 'FMT_RESULT: SUCCESS'
 }

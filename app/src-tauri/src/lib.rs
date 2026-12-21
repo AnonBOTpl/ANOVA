@@ -324,7 +324,7 @@ async fn open_task_folder_of(state: &AppState, task_id: &str) -> Result<(), IpcE
     let task = snapshot
         .tasks
         .iter()
-        .find(|task| &task.task_id == &task_id)
+        .find(|task| task.task_id == task_id)
         .ok_or_else(|| IpcError::new("not_found", "the task is not in the snapshot"))?;
     let path = PathBuf::from(&task.save_path);
     if !path.is_dir() {

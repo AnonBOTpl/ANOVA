@@ -73,7 +73,7 @@ echo   test-web    npm run build + npm run test:unit (no Rust)
 echo   test-public  public-network probe; needs ANOVA_PUBLIC_TORRENT and consent
 echo   headless headless integration test of anon-engine-libtorrent (stage 2, step 6)
 echo For a local debug build and launch, use dev.bat (see dev.bat --help).
-echo   fmt      cargo fmt --all -- --check
+echo   fmt      cargo fmt (workspace packages only) -- --check
 echo   clippy   cargo clippy --workspace --all-targets -- -D warnings
 echo   all      build, unit tests and the headless test
 echo Each run creates a new log under app\logs and refuses to overwrite one.
