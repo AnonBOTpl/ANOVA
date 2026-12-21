@@ -273,6 +273,7 @@ input[type="checkbox"] {
 
 .tools {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -306,10 +307,10 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 42px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--menu);
+  min-height: 44px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--panel);
 }
 
 .filters {
@@ -318,8 +319,8 @@ input[type="checkbox"] {
 }
 
 .filters button {
-  min-height: 26px;
-  padding: 0 11px;
+  min-height: 28px;
+  padding: 0 12px;
   border-color: transparent;
   border-radius: var(--radius-pill);
   background: var(--tool);
@@ -335,6 +336,7 @@ input[type="checkbox"] {
   border-color: transparent;
   background: var(--sel);
   color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .filters .count {
@@ -345,7 +347,10 @@ input[type="checkbox"] {
 }
 
 .taskbar .search {
-  width: 190px;
+  width: 220px;
+  margin-left: auto;
+  border-radius: var(--radius-pill);
+  padding: 0 14px;
 }
 
 .bar-limits {
@@ -361,6 +366,23 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.bar-limits input {
+  height: 24px;
+}
+
+.bar-limits button {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.limits-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .bar-limits input {
@@ -1043,22 +1065,31 @@ body.column-drag {
 /* ---------- status bar ---------- */
 
 .statusbar {
-  flex: 0 0 22px;
+  flex: 0 0 36px;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 8px;
+  gap: 18px;
+  padding: 0 12px;
   overflow: hidden;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line2);
   background: var(--tool);
   color: var(--dim);
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
-.statusbar .right {
-  margin-left: auto;
+.status-rates {
+  display: flex;
+  gap: 14px;
   font-variant-numeric: tabular-nums;
+}
+
+.statusbar .rate-down.active {
+  color: var(--down);
+}
+
+.statusbar .rate-up.active {
+  color: var(--up);
 }
 
 /* ---------- dialogs ---------- */
@@ -1379,6 +1410,15 @@ button.danger:hover:not(:disabled) {
 }
 
 /* ---------- toolbar: one add menu, one pause/resume toggle ---------- */
+
+.tools button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.tools button:hover:not(:disabled) {
+  background: var(--sel);
+}
 
 .tools button svg {
   width: 13px;

@@ -6,7 +6,7 @@ import SettingsPanel from "./components/SettingsPanel.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TitleBar from "./components/TitleBar.vue";
 import TrackerEditor from "./components/TrackerEditor.vue";
-import { describeError, formatRate, formatSpeed, taskTitle } from "./format";
+import { describeError, formatSpeed, taskTitle } from "./format";
 import {
   countTasks,
   filterTasks,
@@ -68,6 +68,10 @@ const filter = ref<TaskFilter>("all");
 const query = ref("");
 const limitDown = ref("0");
 const limitUp = ref("0");
+// A field the user is editing must not be overwritten by the next snapshot:
+// snapshots arrive every second and would reset the input mid-typing.
+const limitDownDirty = ref(false);
+const limitUpDirty = ref(false);
 
 let logId = 0;
 let refreshTimer: number | undefined;
@@ -285,10 +289,13 @@ async function applyLimits(next: { downloadBps: number; uploadBps: number }): Pr
 }
 
 function applyBarLimits(): void {
-  void applyLimits({
+  const next = {
     downloadBps: kibInputToBps(limitDown.value),
     uploadBps: kibInputToBps(limitUp.value),
-  });
+  };
+  limitDownDirty.value = false;
+  limitUpDirty.value = false;
+  void applyLimits(next);
 }
 
 // The inputs follow the session, so a limit changed in the settings panel is
@@ -296,8 +303,12 @@ function applyBarLimits(): void {
 watch(
   limits,
   (value) => {
-    limitDown.value = String(Math.round(value.downloadBps / 1024));
-    limitUp.value = String(Math.round(value.uploadBps / 1024));
+    if (!limitDownDirty.value) {
+      limitDown.value = String(Math.round(value.downloadBps / 1024));
+    }
+    if (!limitUpDirty.value) {
+      limitUp.value = String(Math.round(value.uploadBps / 1024));
+    }
   },
   { immediate: true },
 );
@@ -571,8 +582,9 @@ onUnmounted(() => {
           {{ toggleLabel }}
         </button>
         <button
+          v-if="metadataMissing"
           type="button"
-          :disabled="!selectedTask || busy || !metadataMissing"
+          :disabled="!selectedTask || busy"
           @click="cancelSelected"
         >
           Anuluj dodawanie
@@ -626,33 +638,6 @@ onUnmounted(() => {
         placeholder="Szukaj zadań…"
         aria-label="Szukaj zadań"
       />
-      <div class="bar-limits" title="Globalny limit sesji; 0 oznacza brak limitu">
-        <label>
-          ↓
-          <input
-            v-model="limitDown"
-            type="number"
-            min="0"
-            step="16"
-            aria-label="Limit pobierania w KiB/s"
-          />
-          KiB/s
-        </label>
-        <label>
-          ↑
-          <input
-            v-model="limitUp"
-            type="number"
-            min="0"
-            step="16"
-            aria-label="Limit wysyłania w KiB/s"
-          />
-          KiB/s
-        </label>
-        <button type="button" :disabled="!available || busy" @click="applyBarLimits">
-          Zastosuj
-        </button>
-      </div>
     </section>
 
     <p v-if="!available" class="notice">
@@ -687,13 +672,51 @@ onUnmounted(() => {
     />
 
     <footer class="statusbar">
-      <span>Zadania: {{ tasks.length }}</span>
-      <span v-if="visibleTasks.length !== tasks.length">Widoczne: {{ visibleTasks.length }}</span>
-      <span>Aktywne: {{ activeCount }}</span>
-      <span>↓ {{ formatSpeed(totalDownRate) }} · ↑ {{ formatSpeed(totalUpRate) }}</span>
-      <span>Limit pobierania: {{ formatRate(limits.downloadBps) }}</span>
-      <span>Limit wysyłania: {{ formatRate(limits.uploadBps) }}</span>
-      <span class="right">sekwencja {{ sequence }}</span>
+      <span class="status-counts">
+        Zadania: {{ tasks.length }}
+        <template v-if="visibleTasks.length !== tasks.length">
+          · widoczne: {{ visibleTasks.length }}
+        </template>
+        · aktywne: {{ activeCount }}
+      </span>
+      <span class="status-rates">
+        <span :class="['rate-down', { active: totalDownRate > 0 }]">
+          ↓ {{ formatSpeed(totalDownRate) }}
+        </span>
+        <span :class="['rate-up', { active: totalUpRate > 0 }]">
+          ↑ {{ formatSpeed(totalUpRate) }}
+        </span>
+      </span>
+      <div class="bar-limits" title="Globalny limit sesji; 0 oznacza brak limitu">
+        <span class="limits-label">Limity sesji</span>
+        <label>
+          <span class="rate-down">↓</span>
+          <input
+            v-model="limitDown"
+            type="number"
+            @input="limitDownDirty = true"
+            min="0"
+            step="16"
+            aria-label="Limit pobierania w KiB/s"
+          />
+          KiB/s
+        </label>
+        <label>
+          <span class="rate-up">↑</span>
+          <input
+            v-model="limitUp"
+            type="number"
+            @input="limitUpDirty = true"
+            min="0"
+            step="16"
+            aria-label="Limit wysyłania w KiB/s"
+          />
+          KiB/s
+        </label>
+        <button type="button" :disabled="!available || busy" @click="applyBarLimits">
+          Zastosuj
+        </button>
+      </div>
     </footer>
 
     <div class="resize n" @mousedown.prevent="startResize('North')"></div>
