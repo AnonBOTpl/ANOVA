@@ -429,6 +429,12 @@ async function chooseTheme(id: string): Promise<void> {
 
 function onEngineEvent(envelope: EventEnvelope): void {
   const kind = envelope.kind;
+  // Tracker statuses arrive in bursts (one per announce); the Trackers tab
+  // shows them, the activity log would drown in them.
+  if (kind.type === "trackerStatusChanged") {
+    scheduleRefresh();
+    return;
+  }
   const task = "taskId" in kind ? ` ${kind.taskId.slice(0, 12)}` : "";
   let extra = "";
   if (kind.type === "taskError") extra = ` — ${kind.message}`;
