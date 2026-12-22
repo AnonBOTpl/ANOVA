@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import { currentWindow, hasTauri } from "../ipc";
+import { version } from "../../package.json";
 
 const available = hasTauri();
 const maximized = ref(false);
@@ -51,6 +52,7 @@ async function close(): Promise<void> {
     <div class="brand">
       <span class="mark">A</span>
       <span class="wordmark">ANOVA</span>
+      <span class="brand-version">{{ version }}</span>
     </div>
     <div class="caption">
       <button

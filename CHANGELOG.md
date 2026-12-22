@@ -9,6 +9,8 @@ minor versions. Version 1.0.0 will be the first installable release.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Added
 
 - Detailed activity log: task, tracker, peer, piece, hash and error
@@ -38,6 +40,16 @@ minor versions. Version 1.0.0 will be the first installable release.
 
 - Dialogs with a form no longer close when the backdrop is clicked, so
   selecting a path cannot throw the dialog away.
+
+### Changed
+
+- One column rule across the app: headers and values align left, headers
+  sit exactly above their values, columns are anchored left at exact
+  widths and widening a column reveals more content and shifts the rest.
+  File columns reorder, resize and hide like the task table's, layouts
+  are remembered, separators show only in header rows, and the resize
+  cursor appears on every column edge.
+- The app version now also shows next to the name in the title bar.
 
 ## [0.9.0] - 2026-12-22
 
@@ -94,5 +106,3 @@ Developed without public releases; summarized here for completeness:
 [Unreleased]: https://example.com/anova/compare/v0.9.0...HEAD
 [0.9.0]: https://example.com/anova/releases/tag/v0.9.0
 -->
-- Opening an incomplete executable asks first. File columns reorder,
-  resize and hide like the task table's, and the layout is remembered.
