@@ -132,6 +132,12 @@ const tableWidth = computed(() => {
   return `${total}px`;
 });
 
+function onNameCellPointerDown(event: PointerEvent): void {
+  const cell = event.currentTarget as HTMLElement;
+  const rect = cell.getBoundingClientRect();
+  if (event.clientX >= rect.right - 16) startNameResize(event);
+}
+
 function startNameResize(event: PointerEvent): void {
   if (event.button !== 0) return;
   event.preventDefault();
@@ -151,6 +157,12 @@ function startNameResize(event: PointerEvent): void {
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", finish);
+}
+
+function onHeadCellPointerDown(key: FileColumnKey, event: PointerEvent): void {
+  const cell = event.currentTarget as HTMLElement;
+  const rect = cell.getBoundingClientRect();
+  if (event.clientX >= rect.right - 16) startFileResize(key, event);
 }
 
 function startFileResize(key: FileColumnKey, event: PointerEvent): void {
@@ -457,7 +469,7 @@ function selectNone(): void {
       >
         <span></span>
         <span></span>
-        <span class="tree-head-name">
+        <span class="tree-head-name" @pointerdown="onNameCellPointerDown">
           <button type="button" class="tree-sort" @click="sortBy('name')">
             Nazwa<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
               treeSort.direction === "asc" ? "↑" : "↓"
@@ -472,6 +484,7 @@ function selectNone(): void {
             class="tree-head-cell"
             @dragover.prevent
             @drop="onColumnDrop(key)"
+            @pointerdown="onHeadCellPointerDown(key, $event)"
           >
             <button
               type="button"
@@ -503,11 +516,7 @@ function selectNone(): void {
         role="treeitem"
         :aria-level="row.depth + 1"
         :aria-selected="isHighlighted(row)"
-        :style="{
-          paddingLeft: `${8 + row.depth * 14}px`,
-          gridTemplateColumns: gridTemplate,
-          width: tableWidth,
-        }"
+        :style="{ gridTemplateColumns: gridTemplate, width: tableWidth }"
         @contextmenu="onRowContextMenu(row, $event)"
         @dblclick="onRowDoubleClick(row)"
       >
@@ -535,7 +544,7 @@ function selectNone(): void {
           @click.stop
           @change="applyCheckbox(row, ($event.target as HTMLInputElement).checked)"
         />
-        <span class="tree-name" :title="row.path">
+        <span class="tree-name" :title="row.path" :style="{ paddingLeft: `${row.depth * 14}px` }">
           {{ row.name }}<span v-if="row.folder" class="tree-count"> · {{ row.indices.length }}</span>
         </span>
         <template v-if="priorities">

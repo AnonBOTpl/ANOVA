@@ -2055,9 +2055,28 @@ body.panel-resize {
   top: 0;
   bottom: 0;
   z-index: 5;
-  width: 14px;
+  width: 16px;
   cursor: col-resize;
   touch-action: none;
+}
+
+.column-grip::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 7px;
+  bottom: 2px;
+  width: 1px;
+  background: var(--line);
+}
+
+.column-grip:hover::after {
+  background: var(--accent);
+}
+
+.tree-head-cell,
+.tree-head-name {
+  height: 100%;
 }
 
 .twisty {
