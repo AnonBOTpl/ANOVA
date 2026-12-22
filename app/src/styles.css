@@ -462,7 +462,7 @@ select,
 }
 
 .grip:hover {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: transparent;
 }
 
 .grip::after {
@@ -477,7 +477,7 @@ select,
 
 .grip:hover::after,
 .row.head > div:hover .grip::after {
-  background: var(--accent);
+  background: transparent;
 }
 
 body.column-resize {
@@ -2072,7 +2072,7 @@ body.panel-resize {
 }
 
 .column-grip:hover {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: transparent;
 }
 
 .tree-head button.column-grip {
@@ -2080,7 +2080,7 @@ body.panel-resize {
 }
 
 .tree-head button.column-grip:hover {
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: transparent;
 }
 
 .column-grip::after {
@@ -2094,7 +2094,7 @@ body.panel-resize {
 }
 
 .column-grip:hover::after {
-  background: var(--accent);
+  background: transparent;
 }
 
 .tree-head-cell,
