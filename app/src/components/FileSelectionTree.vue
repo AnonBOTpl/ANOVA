@@ -159,6 +159,16 @@ function startNameResize(event: PointerEvent): void {
   window.addEventListener("pointerup", finish);
 }
 
+function onHeadMouseMove(event: MouseEvent): void {
+  const cell = event.currentTarget as HTMLElement;
+  const box = cell.getBoundingClientRect();
+  document.body.style.cursor = event.clientX >= box.right - 16 ? "ew-resize" : "";
+}
+
+function onHeadMouseLeave(): void {
+  document.body.style.cursor = "";
+}
+
 function onHeadCellPointerDown(key: FileColumnKey, event: PointerEvent): void {
   const cell = event.currentTarget as HTMLElement;
   const rect = cell.getBoundingClientRect();
@@ -469,7 +479,7 @@ function selectNone(): void {
       >
         <span></span>
         <span></span>
-        <span class="tree-head-name" @pointerdown="onNameCellPointerDown">
+        <span class="tree-head-name" @pointerdown="onNameCellPointerDown" @mousemove="onHeadMouseMove" @mouseleave="onHeadMouseLeave">
           <button type="button" class="tree-sort" @click="sortBy('name')">
             Nazwa<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
               treeSort.direction === "asc" ? "↑" : "↓"
@@ -485,6 +495,8 @@ function selectNone(): void {
             @dragover.prevent
             @drop="onColumnDrop(key)"
             @pointerdown="onHeadCellPointerDown(key, $event)"
+            @mousemove="onHeadMouseMove"
+            @mouseleave="onHeadMouseLeave"
           >
             <button
               type="button"
