@@ -648,6 +648,42 @@ async function copyNameFromMenu(): Promise<void> {
   }
 }
 
+async function copyMagnetFromMenu(): Promise<void> {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  const task = tasks.value.find((entry) => entry.taskId === menu.taskId) ?? null;
+  closeContextMenu();
+  if (!task) return;
+  if (!navigator.clipboard) {
+    pushLog("schowek: niedostępny", true);
+    return;
+  }
+  try {
+    const magnet = await invoke<string>("magnet_link", { taskId: task.taskId });
+    await navigator.clipboard.writeText(magnet);
+    pushLog(`skopiowano magnet: ${taskTitle(task)}`);
+  } catch (error) {
+    pushLog(`magnet: ${describeError(error)}`, true);
+  }
+}
+
+async function exportTorrentFromMenu(): Promise<void> {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  const task = tasks.value.find((entry) => entry.taskId === menu.taskId) ?? null;
+  closeContextMenu();
+  if (!task) return;
+  try {
+    const saved = await invoke<string | null>("export_torrent", {
+      taskId: task.taskId,
+      suggestedName: `${taskTitle(task)}.torrent`,
+    });
+    if (saved) pushLog(`wyeksportowano .torrent: ${saved}`);
+  } catch (error) {
+    pushLog(`eksport .torrent: ${describeError(error)}`, true);
+  }
+}
+
 /** Removes trackers picked in the details panel; no confirmation, the
  * editor can add them back. Statuses of removed URLs prune in the core. */
 async function removeTrackers(urls: string[]): Promise<void> {
@@ -989,6 +1025,17 @@ onUnmounted(() => {
       </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">
         Kopiuj nazwę
+      </button>
+      <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyMagnetFromMenu">
+        Kopiuj magnet
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        :disabled="!canMove"
+        @click="exportTorrentFromMenu"
+      >
+        Eksportuj .torrent…
       </button>
       <div class="menu-sep" role="separator"></div>
       <button type="button" role="menuitem" :disabled="!canRecheck" @click="recheckFromMenu">

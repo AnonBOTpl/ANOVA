@@ -817,6 +817,51 @@ async fn pick_directory(
 }
 
 #[tauri::command]
+async fn magnet_link(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+) -> Result<String, IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .magnet_link(&task_id)
+        .await
+        .map_err(IpcError::from)
+}
+
+/// Save dialog first, then the engine writes the `.torrent` there.
+/// `None` when the user cancels the dialog.
+#[tauri::command]
+async fn export_torrent(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    suggested_name: String,
+) -> Result<Option<String>, IpcError> {
+    use tauri_plugin_dialog::DialogExt;
+    let task_id = parse_task_id(&task_id)?;
+    let builder = app
+        .dialog()
+        .file()
+        .set_title("Eksportuj plik .torrent")
+        .set_file_name(suggested_name)
+        .add_filter("Plik torrent", &["torrent"]);
+    let picked = tokio::task::spawn_blocking(move || builder.blocking_save_file())
+        .await
+        .map_err(|error| IpcError::new("engine", format!("save dialog failed: {error}")))?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let destination = PathBuf::from(path.to_string());
+    state
+        .engine
+        .export_torrent(&task_id, destination.clone())
+        .await
+        .map_err(IpcError::from)?;
+    Ok(Some(destination.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
 async fn remove(
     state: tauri::State<'_, AppState>,
     task_id: String,
@@ -1131,6 +1176,8 @@ pub fn run() {
             move_task,
             relocate_task,
             pick_directory,
+            magnet_link,
+            export_torrent,
             remove,
             files,
             set_selection,

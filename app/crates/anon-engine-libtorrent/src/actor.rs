@@ -77,6 +77,10 @@ pub(crate) enum Command {
         relocate: bool,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
+    InfoSection {
+        task_id: TaskId,
+        reply: oneshot::Sender<Result<Vec<u8>, EngineError>>,
+    },
     Remove {
         task_id: TaskId,
         delete_data: bool,
@@ -677,6 +681,9 @@ async fn handle(
                 state.resume_dir.as_deref(),
             ));
         }
+        Command::InfoSection { task_id, reply } => {
+            let _ = reply.send(info_section(session, &state.keys, &task_id));
+        }
         Command::Files { task_id, reply } => {
             let _ = reply.send(files(session, &state.keys, &task_id));
         }
@@ -1049,6 +1056,22 @@ fn files(
     task_id: &TaskId,
 ) -> Result<Vec<FileEntry>, EngineError> {
     collect_files(&find_handle(session, keys, task_id)?)
+}
+
+fn info_section(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+) -> Result<Vec<u8>, EngineError> {
+    let handle = find_handle(session, keys, task_id)?;
+    let Some(info) = handle.torrent_file().map_err(map_engine_error)? else {
+        return Err(EngineError::InvalidState {
+            task_id: task_id.clone(),
+            operation: "export_torrent",
+            state: Some(TorrentState::FetchingMetadata),
+        });
+    };
+    Ok(info.info_section().to_vec())
 }
 
 fn set_selection(

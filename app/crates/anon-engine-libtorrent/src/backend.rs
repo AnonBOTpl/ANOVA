@@ -207,6 +207,11 @@ impl Backend for LibtorrentBackend {
         }))
     }
 
+    fn info_section<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<u8>> {
+        let task_id = task_id.clone();
+        Box::pin(self.roundtrip(move |reply| Command::InfoSection { task_id, reply }))
+    }
+
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
         let task_id = task_id.clone();
         Box::pin(self.roundtrip(move |reply| Command::Remove {

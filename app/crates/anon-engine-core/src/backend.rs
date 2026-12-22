@@ -145,6 +145,10 @@ pub trait Backend: Send + Sync + 'static {
         relocate: bool,
     ) -> EngineFuture<'a, ()>;
 
+    /// Raw bencoded info dictionary, for exporting a `.torrent` file.
+    /// Errors while metadata has not arrived yet.
+    fn info_section<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<u8>>;
+
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
 
     /// Files known from the metadata; empty while the metadata is missing.

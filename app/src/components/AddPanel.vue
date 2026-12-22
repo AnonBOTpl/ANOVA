@@ -47,6 +47,8 @@ const pickError = ref("");
 
 const phase = ref<"input" | "preview">("input");
 const preview = ref<PreviewDto | null>(null);
+/** Destination override; empty keeps the preview's download folder. */
+const destination = ref("");
 const selected = ref<number[]>([]);
 const highlighted = ref<Set<string>>(new Set());
 const collapsed = ref<Set<string>>(new Set());
@@ -281,6 +283,13 @@ async function poll(): Promise<void> {
   }
 }
 
+async function browseDestination(): Promise<void> {
+  const picked = await invoke<string | null>("pick_directory", {
+    start: destination.value || preview.value?.savePath || props.downloadDir || null,
+  }).catch(() => null);
+  if (picked) destination.value = picked;
+}
+
 async function add(): Promise<void> {
   if (!previewId || selected.value.length === 0 || busy.value) return;
   const id = previewId;
@@ -295,6 +304,7 @@ async function add(): Promise<void> {
     };
     const request: CommitPreviewDto = {
       previewId: id,
+      savePath: destination.value.trim() || undefined,
       selected: selected.value,
       paused: paused.value,
       advanced: advanced.value,
@@ -506,6 +516,18 @@ function selectAll(): void {
         <span v-if="files.length === 0" class="hint">({{ stateLabel(preview?.state) }})</span>
       </p>
 
+      <div class="fields">
+        <label for="add-destination">Katalog docelowy</label>
+        <input
+          id="add-destination"
+          v-model="destination"
+          class="grow"
+          :placeholder="preview?.savePath || downloadDir || 'C:\\…'"
+          autocomplete="off"
+        />
+        <button type="button" @click="browseDestination">Przeglądaj…</button>
+      </div>
+
       <template v-if="tree.length > 0">
         <div
           ref="treeList"
@@ -673,7 +695,10 @@ function selectAll(): void {
         </label>
         <p v-if="error" class="pick-error">{{ error }}</p>
         <div class="dialog-actions dialog-footer">
-          <span class="footer-summary" :title="preview?.savePath || downloadDir || ''">
+          <span
+            class="footer-summary"
+            :title="destination || preview?.savePath || downloadDir || ''"
+          >
             Wybrane <b>{{ selected.length }} z {{ files.length }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
             · {{ preview?.savePath || downloadDir || "—" }}
           </span>

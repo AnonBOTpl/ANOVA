@@ -75,6 +75,17 @@ pub trait TorrentEngine {
     /// explicitly set.
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
 
+    /// Magnet URI for the task: info-hashes, name and current trackers.
+    fn magnet_link<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, String>;
+
+    /// Writes a `.torrent` file for the task to `destination`, replacing
+    /// an existing file only where the save dialog already confirmed it.
+    fn export_torrent<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        destination: PathBuf,
+    ) -> EngineFuture<'a, ()>;
+
     fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>>;
 
     fn set_selection<'a>(
@@ -960,6 +971,58 @@ impl<B: Backend> EngineService<B> {
         self.backend.reannounce(task_id).await
     }
 
+    async fn magnet_link_impl(&self, task_id: &TaskId) -> Result<String, EngineError> {
+        let record = self.record(task_id)?;
+        let mut magnet = String::from("magnet:?");
+        let mut first = true;
+        if let Some(hash) = &record.info_hash_v1 {
+            magnet.push_str(&format!("xt=urn:btih:{hash}"));
+            first = false;
+        }
+        if let Some(hash) = &record.info_hash_v2 {
+            if !first {
+                magnet.push('&');
+            }
+            magnet.push_str(&format!("xt=urn:btmh:1220{hash}"));
+            first = false;
+        }
+        if first {
+            return Err(EngineError::InvalidState {
+                task_id: task_id.clone(),
+                operation: "magnet_link",
+                state: Some(TorrentState::FetchingMetadata),
+            });
+        }
+        if let Ok(files) = self.backend.files(task_id).await
+            && let Some(root) = files.first().and_then(|file| file.path.split('/').next())
+            && !root.is_empty()
+        {
+            magnet.push_str(&format!("&dn={}", percent_encode(root)));
+        }
+        for tracker in record.trackers.as_deref().unwrap_or_default() {
+            magnet.push_str(&format!("&tr={}", percent_encode(&tracker.url)));
+        }
+        Ok(magnet)
+    }
+
+    async fn export_torrent_impl(
+        &self,
+        task_id: &TaskId,
+        destination: PathBuf,
+    ) -> Result<(), EngineError> {
+        let record = self.record(task_id)?;
+        let info = self.backend.info_section(task_id).await?;
+        let bytes = torrent_file_bytes(&info, record.trackers.as_deref().unwrap_or_default());
+        if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|error| EngineError::Storage {
+                message: format!("could not create {}: {error}", parent.display()),
+            })?;
+        }
+        std::fs::write(&destination, bytes).map_err(|error| EngineError::Storage {
+            message: format!("could not write {}: {error}", destination.display()),
+        })
+    }
+
     async fn remove_impl(&self, task_id: &TaskId, delete_data: bool) -> Result<(), EngineError> {
         self.ensure_running()?;
         self.ensure_not_moving(task_id, "remove")?;
@@ -1687,6 +1750,54 @@ fn validate_relocate_target(
     Ok(trim_trailing_separators(text.trim()))
 }
 
+/// Percent-encodes everything outside the magnet-safe set.
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Wraps a raw info dictionary into a `.torrent` file with the task's
+/// current trackers. Keys are written in bencode dictionary order.
+fn torrent_file_bytes(info: &[u8], trackers: &[crate::Tracker]) -> Vec<u8> {
+    fn string(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(bytes.len().to_string().as_bytes());
+        out.push(b':');
+        out.extend_from_slice(bytes);
+    }
+    let mut out = vec![b'd'];
+    if let Some(first) = trackers.first() {
+        string(&mut out, b"announce");
+        string(&mut out, first.url.as_bytes());
+        string(&mut out, b"announce-list");
+        out.push(b'l');
+        let mut tiers: Vec<u8> = trackers.iter().map(|t| t.tier).collect();
+        tiers.sort_unstable();
+        tiers.dedup();
+        for tier in tiers {
+            out.push(b'l');
+            for tracker in trackers.iter().filter(|t| t.tier == tier) {
+                string(&mut out, tracker.url.as_bytes());
+            }
+            out.push(b'e');
+        }
+        out.push(b'e');
+    }
+    string(&mut out, b"created by");
+    string(&mut out, b"ANOVA");
+    string(&mut out, b"info");
+    out.extend_from_slice(info);
+    out.push(b'e');
+    out
+}
+
 fn validate_move_target(
     current_save_path: &str,
     roots: &[String],
@@ -1840,6 +1951,18 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
         Box::pin(self.remove_impl(task_id, delete_data))
+    }
+
+    fn magnet_link<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, String> {
+        Box::pin(self.magnet_link_impl(task_id))
+    }
+
+    fn export_torrent<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        destination: PathBuf,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(self.export_torrent_impl(task_id, destination))
     }
 
     fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>> {
@@ -3199,6 +3322,31 @@ mod tests {
         );
         let snapshot = engine.snapshot().await.expect("snapshot");
         assert_eq!(snapshot.tasks[0].save_path, archive.to_string_lossy());
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn magnet_link_and_torrent_export_carry_hash_and_trackers() {
+        let dir = temp_dir("engine-export");
+        let backend = FakeBackend::new(key(61));
+        backend.set_files(vec![file(0, "bundle/file-a.bin", 10)]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+
+        let link = engine.magnet_link(&outcome.task_id).await.expect("magnet");
+        assert!(link.starts_with("magnet:?xt=urn:btih:"), "{link}");
+        assert!(link.contains("&dn=bundle"), "{link}");
+
+        let destination = dir.join("export/bundle.torrent");
+        engine
+            .export_torrent(&outcome.task_id, destination.clone())
+            .await
+            .expect("export");
+        let bytes = std::fs::read(&destination).expect("exported file");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("4:info"), "{text}");
+        assert!(text.contains("4:name4:fake"), "{text}");
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }

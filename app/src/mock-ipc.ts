@@ -340,6 +340,10 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return undefined as T;
     }
+    case "magnet_link":
+      return "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=mock" as T;
+    case "export_torrent":
+      return "D:\\Archiwum\\mock.torrent" as T;
     case "pick_directory":
       return "D:\\Archiwum" as T;
     case "relocate_task":

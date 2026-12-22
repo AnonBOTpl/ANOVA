@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
 import { THEMES, themeById, type ThemeId } from "../theme";
+import { invoke } from "../ipc";
 import type { SettingsDto } from "../types";
 // Single source of truth for the version: bumped by scripts/set-version.ps1
 // together with tauri.conf.json and Cargo.toml.
@@ -27,6 +28,13 @@ function applyLimits(): void {
     downloadBps: Math.max(0, Math.round(Number(downKiB.value) * 1024)) || 0,
     uploadBps: Math.max(0, Math.round(Number(upKiB.value) * 1024)) || 0,
   });
+}
+
+async function browseDownloadDir(): Promise<void> {
+  const picked = await invoke<string | null>("pick_directory", {
+    start: downloadDir.value || null,
+  }).catch(() => null);
+  if (picked) downloadDir.value = picked;
 }
 
 function saveDownloadDir(): void {
@@ -96,6 +104,7 @@ function saveDownloadDir(): void {
             autocomplete="off"
             aria-label="Katalog pobierania"
           />
+          <button type="button" @click="browseDownloadDir">Przeglądaj…</button>
           <button type="button" @click="saveDownloadDir">Zapisz</button>
         </div>
         <p class="hint">

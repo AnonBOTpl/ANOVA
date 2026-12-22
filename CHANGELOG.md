@@ -21,7 +21,11 @@ minor versions. Version 1.0.0 will be the first installable release.
 - Point a task at data that is already on disk ("Wskaż istniejące
   dane…"): nothing is moved, the files found there are verified piece
   by piece, and whatever is missing downloads again.
-- A system folder picker ("Przeglądaj…") for the destination folder.
+- A system folder picker ("Przeglądaj…") for the destination folder,
+  the download folder in settings, and the destination when adding a
+  task.
+- Copy a task's magnet link, and export its `.torrent` file to a chosen
+  location, from the task context menu.
 
 ### Fixed
 

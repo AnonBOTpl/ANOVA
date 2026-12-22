@@ -259,6 +259,11 @@ impl Backend for FakeBackend {
         }
     }
 
+    fn info_section<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, Vec<u8>> {
+        self.record("info_section");
+        Box::pin(async { Ok(b"d4:name4:fake6:lengthi10ee".to_vec()) })
+    }
+
     fn remove<'a>(&'a self, _task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
         self.record("remove");
         self.remove_flags
