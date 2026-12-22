@@ -10,10 +10,30 @@ export interface TreeRow {
   size: number;
   /** File indices below this row (one for a file). */
   indices: number[];
+  /** Download priority; a folder is -1 when its files differ. */
+  priority: number;
+  downloaded: number;
+  /** Full path inside the torrent; folders carry their own path. */
+  path: string;
+}
+
+export function priorityLabel(priority: number): string {
+  switch (priority) {
+    case 0:
+      return "Nie pobieraj";
+    case 1:
+      return "Niski";
+    case 7:
+      return "Wysoki";
+    case -1:
+      return "Mieszany";
+    default:
+      return "Normalny";
+  }
 }
 
 export interface TreeSort {
-  key: "name" | "size";
+  key: "name" | "size" | "priority" | "progress";
   direction: "asc" | "desc";
 }
 
@@ -31,13 +51,18 @@ export function splitPath(path: string): string[] {
 }
 
 function compareNamed(
-  left: { name: string; size: number },
-  right: { name: string; size: number },
+  left: { name: string; size: number; priority: number; downloaded: number },
+  right: { name: string; size: number; priority: number; downloaded: number },
   sort: TreeSort,
 ): number {
   const order = sort.direction === "asc" ? 1 : -1;
-  if (sort.key === "size") {
-    const difference = left.size - right.size;
+  if (sort.key === "size" || sort.key === "priority") {
+    const difference = left[sort.key] - right[sort.key];
+    if (difference !== 0) return difference * order;
+  }
+  if (sort.key === "progress") {
+    const ratio = (row: typeof left) => (row.size === 0 ? 1 : row.downloaded / row.size);
+    const difference = ratio(left) - ratio(right);
     if (difference !== 0) return difference * order;
   }
   // Name stays the tiebreak, so equal sizes still render predictably.
@@ -74,6 +99,9 @@ export function buildFileTree(files: FileDto[], sort: TreeSort = DEFAULT_SORT): 
       folder: false,
       size: file.size,
       indices: [file.index],
+      priority: file.priority,
+      downloaded: file.downloaded,
+      path: file.path,
     });
   }
   return buildRows(root, 0, sort).rows;
@@ -83,7 +111,7 @@ function buildRows(
   folder: Folder,
   depth: number,
   sort: TreeSort,
-): { rows: TreeRow[]; size: number; indices: number[] } {
+): { rows: TreeRow[]; size: number; indices: number[]; priority: number; downloaded: number } {
   const rows: TreeRow[] = [];
   let size = 0;
   const indices: number[] = [];
@@ -93,8 +121,18 @@ function buildRows(
   }));
   builtFolders.sort((left, right) =>
     compareNamed(
-      { name: left.child.name, size: left.built.size },
-      { name: right.child.name, size: right.built.size },
+      {
+        name: left.child.name,
+        size: left.built.size,
+        priority: left.built.priority,
+        downloaded: left.built.downloaded,
+      },
+      {
+        name: right.child.name,
+        size: right.built.size,
+        priority: right.built.priority,
+        downloaded: right.built.downloaded,
+      },
       sort,
     ),
   );
@@ -106,6 +144,9 @@ function buildRows(
       folder: true,
       size: built.size,
       indices: built.indices,
+      priority: built.priority,
+      downloaded: built.downloaded,
+      path: child.path,
     });
     rows.push(...built.rows);
     size += built.size;
@@ -118,7 +159,13 @@ function buildRows(
     indices.push(file.indices[0]);
   }
   indices.sort((left, right) => left - right);
-  return { rows, size, indices };
+  const priorities = new Set(rows.filter((row) => !row.folder).map((row) => row.priority));
+  // A folder whose files disagree reads as mixed, not as one of them.
+  const priority = priorities.size === 1 ? [...priorities][0] : -1;
+  const downloaded = rows
+    .filter((row) => !row.folder)
+    .reduce((sum, row) => sum + row.downloaded, 0);
+  return { rows, size, indices, priority, downloaded };
 }
 
 /** Hides the descendants of every collapsed folder while keeping depth-first order. */

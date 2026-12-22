@@ -26,6 +26,13 @@ minor versions. Version 1.0.0 will be the first installable release.
   task.
 - Copy a task's magnet link, and export its `.torrent` file to a chosen
   location, from the task context menu.
+- Per-file download priorities in the Files tab: right-click a file, a
+  folder or a highlighted group to set High, Normal, Low or Do not
+  download (which unchecks it). A Priority column shows the state and
+  sorts on click; priorities survive restarts.
+- Files tab shows per-file progress (bar and percent, sortable), and a
+  double-click opens the file; the context menu also offers Open and
+  Show in Explorer. Opening an incomplete executable asks first.
 
 ### Fixed
 
@@ -87,3 +94,5 @@ Developed without public releases; summarized here for completeness:
 [Unreleased]: https://example.com/anova/compare/v0.9.0...HEAD
 [0.9.0]: https://example.com/anova/releases/tag/v0.9.0
 -->
+- Opening an incomplete executable asks first. File columns reorder,
+  resize and hide like the task table's, and the layout is remembered.

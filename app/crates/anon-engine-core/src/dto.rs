@@ -294,6 +294,19 @@ pub struct FileEntry {
     pub path: String,
     pub size: u64,
     pub selected: bool,
+    /// libtorrent download priority: 0 = do not download, 1 = low,
+    /// 4 = normal (the default), 7 = high.
+    pub priority: u8,
+    /// Bytes of this file already downloaded (piece granularity).
+    pub downloaded: u64,
+}
+
+/// One file's non-default download priority, as persisted in the record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePriority {
+    pub index: u32,
+    pub priority: u8,
 }
 
 /// The files the user wants. An empty list means "download nothing", which is

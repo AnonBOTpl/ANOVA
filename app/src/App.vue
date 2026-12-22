@@ -343,6 +343,48 @@ function applySelection(selected: number[]): void {
   selectionSync.request(task.taskId, selected);
 }
 
+async function applyPriority(indices: number[], priority: number): Promise<void> {
+  const task = selectedTask.value;
+  if (!task || indices.length === 0) return;
+  await run("set_file_priorities", async () => {
+    await invoke("set_file_priorities", {
+      taskId: task.taskId,
+      priorities: indices.map((index) => [index, priority]),
+    });
+    await refresh();
+  });
+}
+
+const EXECUTABLE_EXTENSIONS = [
+  "exe", "msi", "bat", "cmd", "ps1", "com", "scr", "vbs", "js", "jar", "dll",
+];
+
+async function openFile(
+  path: string,
+  reveal: boolean,
+  downloaded: number,
+  size: number,
+): Promise<void> {
+  const task = selectedTask.value;
+  if (!task) return;
+  const extension = path.split(".").pop()?.toLowerCase() ?? "";
+  const incomplete = size > 0 && downloaded < size;
+  if (!reveal && incomplete && EXECUTABLE_EXTENSIONS.includes(extension)) {
+    const percent = Math.round((downloaded / size) * 100);
+    if (
+      !window.confirm(
+        `Ten plik wykonywalny jest pobrany w ${percent}%. Uruchomienie niekompletnego pliku może się nie udać albo zachować nieprzewidywalnie. Otworzyć mimo to?`,
+      )
+    ) {
+      return;
+    }
+  }
+  const full = `${task.savePath.replace(/[\\/]+$/, "")}\\${path.replace(/\//g, "\\")}`;
+  await run("open_path", async () => {
+    await invoke("open_path", { path: full, reveal });
+  });
+}
+
 async function applyTaskLimits(next: LimitsDto): Promise<void> {
   const task = selectedTask.value;
   if (!task) return;
@@ -895,7 +937,9 @@ onUnmounted(() => {
       :task="selectedTask"
       :activity="activityEntries"
       :style="{ flexBasis: `${bottomHeight}px`, height: `${bottomHeight}px` }"
-      @selection="applySelection"
+        @selection="applySelection"
+        @priority="applyPriority"
+        @open-file="openFile"
       @limits="applyTaskLimits"
       @edit-trackers="openTrackerEditor(selectedTask)"
       @remove-trackers="removeTrackers"

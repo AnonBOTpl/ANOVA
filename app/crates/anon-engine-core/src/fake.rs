@@ -259,6 +259,22 @@ impl Backend for FakeBackend {
         }
     }
 
+    fn set_file_priorities<'a>(
+        &'a self,
+        _task_id: &'a TaskId,
+        priorities: Vec<crate::FilePriority>,
+    ) -> EngineFuture<'a, ()> {
+        self.record("set_file_priorities");
+        let mut files = self.files.lock().unwrap();
+        for change in priorities {
+            if let Some(file) = files.iter_mut().find(|file| file.index == change.index) {
+                file.priority = change.priority;
+                file.selected = change.priority != 0;
+            }
+        }
+        Box::pin(async { Ok(()) })
+    }
+
     fn info_section<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, Vec<u8>> {
         self.record("info_section");
         Box::pin(async { Ok(b"d4:name4:fake6:lengthi10ee".to_vec()) })

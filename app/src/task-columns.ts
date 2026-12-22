@@ -16,12 +16,13 @@ export interface ColumnDef {
   /** Width in px; for the name column this is the minimum it stretches from. */
   defaultWidth: number;
   minWidth?: number;
+  maxWidth?: number;
   numeric?: boolean;
   title?: string;
 }
 
 export const COLUMN_DEFS: ColumnDef[] = [
-  { key: "name", label: "Nazwa", defaultWidth: 420, minWidth: 220 },
+  { key: "name", label: "Nazwa", defaultWidth: 460, minWidth: 220, maxWidth: 900 },
   { key: "size", label: "Rozmiar", defaultWidth: 92, numeric: true },
   { key: "progress", label: "Postęp", defaultWidth: 76, numeric: true },
   { key: "state", label: "Stan", defaultWidth: 132 },
@@ -36,19 +37,20 @@ export const COLUMN_DEFS: ColumnDef[] = [
   { key: "uploaded", label: "Wysłane", defaultWidth: 84, numeric: true },
   { key: "downRate", label: "Pręd. ↓", defaultWidth: 74, numeric: true, title: "Prędkość pobierania" },
   { key: "upRate", label: "Pręd. ↑", defaultWidth: 74, numeric: true, title: "Prędkość wysyłania" },
-  { key: "seeds", label: "Seed", defaultWidth: 64, numeric: true, title: "Seedy zgłaszane przez swarm" },
-  { key: "peers", label: "Peery", defaultWidth: 64, numeric: true, title: "Połączone peery" },
+  { key: "seeds", label: "Seed", defaultWidth: 64, maxWidth: 120, numeric: true, title: "Seedy zgłaszane przez swarm" },
+  { key: "peers", label: "Peery", defaultWidth: 64, maxWidth: 120, numeric: true, title: "Połączone peery" },
   {
     key: "leech",
     label: "Leech",
     defaultWidth: 64,
+    maxWidth: 120,
     numeric: true,
     title: "Leechowie w swarmie, którzy nie ukończyli pobierania",
   },
 ];
 
 export const MIN_COLUMN_WIDTH = 56;
-export const MAX_COLUMN_WIDTH = 360;
+export const MAX_COLUMN_WIDTH = 900;
 
 export interface ColumnState {
   order: ColumnKey[];
@@ -66,7 +68,7 @@ function isColumnKey(value: unknown): value is ColumnKey {
 
 export function clampColumnWidth(value: number, def?: ColumnDef): number {
   const min = def?.minWidth ?? MIN_COLUMN_WIDTH;
-  const max = def?.key === "name" ? 900 : MAX_COLUMN_WIDTH;
+  const max = def?.maxWidth ?? (def?.key === "name" ? 900 : MAX_COLUMN_WIDTH);
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 

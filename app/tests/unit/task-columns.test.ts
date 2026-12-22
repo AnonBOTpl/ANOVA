@@ -33,7 +33,8 @@ test("sanitize repairs stored state instead of trusting it", () => {
   assert.equal(new Set(state.order).size, COLUMN_DEFS.length);
   assert.deepEqual(state.hidden, ["leech"]);
   assert.equal(state.widths.size, 56);
-  assert.equal(state.widths.peers, 360);
+  // Count columns cap at 120: a stored 9999 must not leave a huge gap.
+  assert.equal(state.widths.peers, 120);
   assert.equal(state.widths.eta, undefined);
   assert.equal(state.widths.name, 220);
 });
@@ -65,7 +66,7 @@ test("width falls back to the definition default", () => {
   const size = COLUMN_DEFS.find((def) => def.key === "size")!;
   const name = COLUMN_DEFS.find((def) => def.key === "name")!;
   assert.equal(columnWidth(state, size), 92);
-  assert.equal(columnWidth(state, name), 420);
+  assert.equal(columnWidth(state, name), 460);
   state.widths.size = 140;
   assert.equal(columnWidth(state, size), 140);
 });

@@ -47,7 +47,7 @@ const emit = defineEmits<{
 }>();
 
 // v3 stores order + visibility + widths; v2 stored widths only.
-const STORAGE_KEY = "anova.task-columns-v3";
+const STORAGE_KEY = "anova.task-columns-v5";
 const LEGACY_WIDTHS_KEY = "anova.task-columns-v2";
 
 const columns = ref<ColumnState>(readStored());
@@ -61,15 +61,12 @@ let resizing = false;
 
 const visible = computed(() => visibleColumns(columns.value));
 
+// Every column is exact and the table anchors left: dragging a right
+// edge moves only that edge, later columns shift with it, and spare
+// width stays empty on the right. One rule for the whole app.
 const gridTemplate = computed(() =>
   visible.value
-    .map((def, index) => {
-      const width = columnWidth(columns.value, def);
-      // Only the last visible column stretches into leftover space; every
-      // other width is exact, so a resize drag moves the right edge with
-      // the mouse. Past the window width the table scrolls sideways.
-      return index === visible.value.length - 1 ? `minmax(${width}px, 240px)` : `${width}px`;
-    })
+    .map((def) => `${columnWidth(columns.value, def) ?? def.defaultWidth}px`)
     .join(" "),
 );
 

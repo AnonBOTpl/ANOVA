@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { formatBytes } from "../format";
 import {
   buildFileTree,
   defaultSelection,
   folderSelectionState,
   indicesForRows,
+  priorityLabel,
   toggleIndices,
   visibleTreeRows,
   type TreeRow,
@@ -19,8 +20,17 @@ const props = defineProps<{
   disabled?: boolean;
   /** The details panel starts with every folder closed, like the add dialog. */
   defaultCollapsed?: boolean;
+  /**
+   * Details-panel mode: priority/progress columns, right-click menu,
+   * double-click opens. The add dialog stays a plain picker.
+   */
+  priorities?: boolean;
 }>();
-const emit = defineEmits<{ (event: "update:selected", selected: number[]): void }>();
+const emit = defineEmits<{
+  (event: "update:selected", selected: number[]): void;
+  (event: "priority", indices: number[], priority: number): void;
+  (event: "open", row: TreeRow, reveal: boolean): void;
+}>();
 
 const highlighted = ref<Set<string>>(new Set());
 const treeSort = ref<TreeSort>({ key: "name", direction: "asc" });
@@ -36,6 +46,254 @@ const collapsed = ref<Set<string>>(
   ),
 );
 const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value));
+
+/* ------------------------------------------------------------------ */
+/* Columns: one rule for the whole app — exact widths anchored left,   */
+/* headers and values left-aligned, dragging a right edge moves only   */
+/* that edge and later columns shift with it.                          */
+/* ------------------------------------------------------------------ */
+
+type FileColumnKey = "size" | "progress" | "priority";
+const FILE_COLUMN_KEYS: FileColumnKey[] = ["size", "progress", "priority"];
+const FILE_COLUMN_LABELS: Record<FileColumnKey, string> = {
+  size: "Rozmiar",
+  progress: "Postęp",
+  priority: "Priorytet",
+};
+const FILE_COLUMN_DEFAULTS: Record<FileColumnKey, number> = {
+  size: 110,
+  progress: 170,
+  priority: 120,
+};
+const FILE_COLUMNS_KEY = "anova.file-columns-v2";
+
+interface FileColumnState {
+  order: FileColumnKey[];
+  widths: Partial<Record<FileColumnKey, number>>;
+  hidden: FileColumnKey[];
+  nameWidth: number;
+}
+
+function loadFileColumns(): FileColumnState {
+  const fallback: FileColumnState = {
+    order: [...FILE_COLUMN_KEYS],
+    widths: {},
+    hidden: [],
+    nameWidth: 560,
+  };
+  try {
+    const raw = localStorage.getItem(FILE_COLUMNS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<FileColumnState>;
+    const order = (parsed.order ?? []).filter((key) => FILE_COLUMN_KEYS.includes(key));
+    for (const key of FILE_COLUMN_KEYS) if (!order.includes(key)) order.push(key);
+    return {
+      order,
+      widths: parsed.widths ?? {},
+      hidden: (parsed.hidden ?? []).filter((key) => FILE_COLUMN_KEYS.includes(key)),
+      nameWidth: Math.min(900, Math.max(220, parsed.nameWidth ?? 560)),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+const fileColumns = ref<FileColumnState>(loadFileColumns());
+
+function storeFileColumns(): void {
+  try {
+    localStorage.setItem(FILE_COLUMNS_KEY, JSON.stringify(fileColumns.value));
+  } catch {
+    // Layout persistence is best-effort.
+  }
+}
+
+const visibleFileColumns = computed(() =>
+  fileColumns.value.order.filter((key) => !fileColumns.value.hidden.includes(key)),
+);
+
+function fileColumnWidth(key: FileColumnKey): number {
+  return fileColumns.value.widths[key] ?? FILE_COLUMN_DEFAULTS[key];
+}
+
+const gridTemplate = computed(() => {
+  if (!props.priorities) return "16px 18px minmax(0, 1fr) 90px";
+  const parts = ["16px", "18px", `${fileColumns.value.nameWidth}px`];
+  for (const key of visibleFileColumns.value) parts.push(`${fileColumnWidth(key)}px`);
+  return parts.join(" ");
+});
+
+const tableWidth = computed(() => {
+  if (!props.priorities) return undefined;
+  const total =
+    16 + 18 + fileColumns.value.nameWidth +
+    visibleFileColumns.value.reduce((sum, key) => sum + fileColumnWidth(key), 0) +
+    6 * (2 + visibleFileColumns.value.length);
+  return `${total}px`;
+});
+
+function startNameResize(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const startX = event.clientX;
+  const startWidth = fileColumns.value.nameWidth;
+  const move = (moveEvent: PointerEvent): void => {
+    fileColumns.value = {
+      ...fileColumns.value,
+      nameWidth: Math.min(900, Math.max(220, startWidth + moveEvent.clientX - startX)),
+    };
+  };
+  const finish = (): void => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", finish);
+    storeFileColumns();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", finish);
+}
+
+function startFileResize(key: FileColumnKey, event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const startX = event.clientX;
+  const startWidth = fileColumnWidth(key);
+  const move = (moveEvent: PointerEvent): void => {
+    fileColumns.value = {
+      ...fileColumns.value,
+      widths: {
+        ...fileColumns.value.widths,
+        [key]: Math.min(600, Math.max(56, startWidth + moveEvent.clientX - startX)),
+      },
+    };
+  };
+  const finish = (): void => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", finish);
+    storeFileColumns();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", finish);
+}
+
+let dragColumn: FileColumnKey | null = null;
+
+function onColumnDragStart(key: FileColumnKey, event: DragEvent): void {
+  dragColumn = key;
+  event.dataTransfer?.setData("text/plain", key);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+}
+
+function onColumnDrop(target: FileColumnKey): void {
+  if (!dragColumn || dragColumn === target) return;
+  const order = [...fileColumns.value.order];
+  const from = order.indexOf(dragColumn);
+  const to = order.indexOf(target);
+  order.splice(from, 1);
+  order.splice(to, 0, dragColumn);
+  fileColumns.value = { ...fileColumns.value, order };
+  dragColumn = null;
+  storeFileColumns();
+}
+
+function toggleFileColumn(key: FileColumnKey): void {
+  const hidden = fileColumns.value.hidden.includes(key)
+    ? fileColumns.value.hidden.filter((item) => item !== key)
+    : [...fileColumns.value.hidden, key];
+  fileColumns.value = { ...fileColumns.value, hidden };
+  storeFileColumns();
+}
+
+function resetFileColumns(): void {
+  fileColumns.value = { order: [...FILE_COLUMN_KEYS], widths: {}, hidden: [], nameWidth: 560 };
+  storeFileColumns();
+  closeMenus();
+}
+
+/* ------------------------------------------------------------------ */
+/* Menus                                                               */
+/* ------------------------------------------------------------------ */
+
+const rowMenu = ref<{ x: number; y: number; row: TreeRow } | null>(null);
+const columnMenu = ref<{ x: number; y: number } | null>(null);
+
+function closeMenus(): void {
+  rowMenu.value = null;
+  columnMenu.value = null;
+}
+
+function onWindowPointerDown(event: PointerEvent): void {
+  const target = event.target as HTMLElement;
+  if (!target.closest(".context-menu")) closeMenus();
+}
+
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeMenus();
+}
+
+onMounted(() => {
+  window.addEventListener("pointerdown", onWindowPointerDown);
+  window.addEventListener("keydown", onWindowKeydown);
+});
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onWindowPointerDown);
+  window.removeEventListener("keydown", onWindowKeydown);
+  finishTreeDrag();
+});
+
+function menuPosition(event: MouseEvent): { x: number; y: number } {
+  return {
+    x: Math.min(event.clientX, window.innerWidth - 230),
+    y: Math.min(event.clientY, window.innerHeight - 260),
+  };
+}
+
+function onRowContextMenu(row: TreeRow, event: MouseEvent): void {
+  if (!props.priorities) return;
+  event.preventDefault();
+  if (!highlighted.value.has(row.key)) highlighted.value = new Set([row.key]);
+  columnMenu.value = null;
+  rowMenu.value = { ...menuPosition(event), row };
+}
+
+function onHeadContextMenu(event: MouseEvent): void {
+  if (!props.priorities) return;
+  event.preventDefault();
+  rowMenu.value = null;
+  columnMenu.value = menuPosition(event);
+}
+
+function menuIndices(row: TreeRow): number[] {
+  return highlighted.value.has(row.key)
+    ? indicesForRows(tree.value, highlighted.value)
+    : row.indices;
+}
+
+function applyPriority(priority: number): void {
+  const menu = rowMenu.value;
+  closeMenus();
+  if (menu) emit("priority", menuIndices(menu.row), priority);
+}
+
+function applyOpen(reveal: boolean): void {
+  const menu = rowMenu.value;
+  closeMenus();
+  if (menu) emit("open", menu.row, reveal);
+}
+
+function onRowDoubleClick(row: TreeRow): void {
+  if (props.priorities) emit("open", row, false);
+}
+
+function progressPercent(row: TreeRow): number {
+  if (row.size <= 0) return 100;
+  return Math.min(100, Math.floor((row.downloaded / row.size) * 100));
+}
+
+/* ------------------------------------------------------------------ */
+/* Selection                                                           */
+/* ------------------------------------------------------------------ */
 
 interface TreeDrag {
   pointerId: number;
@@ -94,7 +352,7 @@ function onTreePointerDown(event: PointerEvent): void {
   const list = treeList.value;
   if (!list) return;
   const target = event.target as HTMLElement;
-  if (target.closest("input, button")) return;
+  if (target.closest("input, button, .column-grip")) return;
   const box = list.getBoundingClientRect();
   if (event.clientX >= box.left + list.clientWidth || event.clientY >= box.top + list.clientHeight) {
     return;
@@ -177,8 +435,6 @@ function selectAll(): void {
 function selectNone(): void {
   commit([]);
 }
-
-onUnmounted(finishTreeDrag);
 </script>
 
 <template>
@@ -193,17 +449,48 @@ onUnmounted(finishTreeDrag);
       @pointerup="onTreePointerUp"
       @pointercancel="onTreePointerCancel"
     >
-      <div class="tree-head" role="presentation">
+      <div
+        class="tree-head"
+        role="presentation"
+        :style="{ gridTemplateColumns: gridTemplate, width: tableWidth }"
+        @contextmenu="onHeadContextMenu"
+      >
         <span></span>
         <span></span>
-        <button type="button" class="tree-sort" @click="sortBy('name')">
-          Nazwa<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
-            treeSort.direction === "asc" ? "▲" : "▼"
-          }}</span>
-        </button>
-        <button type="button" class="tree-sort num" @click="sortBy('size')">
+        <span class="tree-head-name">
+          <button type="button" class="tree-sort" @click="sortBy('name')">
+            Nazwa<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
+              treeSort.direction === "asc" ? "↑" : "↓"
+            }}</span>
+          </button>
+          <span v-if="priorities" class="column-grip" @pointerdown="startNameResize" />
+        </span>
+        <template v-if="priorities">
+          <span
+            v-for="key in visibleFileColumns"
+            :key="key"
+            class="tree-head-cell"
+            @dragover.prevent
+            @drop="onColumnDrop(key)"
+          >
+            <button
+              type="button"
+              class="tree-sort"
+              draggable="true"
+              @dragstart="onColumnDragStart(key, $event)"
+              @click="sortBy(key)"
+            >
+              {{ FILE_COLUMN_LABELS[key]
+              }}<span v-if="treeSort.key === key" class="sort-arrow">{{
+                treeSort.direction === "asc" ? "↑" : "↓"
+              }}</span>
+            </button>
+            <span class="column-grip" @pointerdown="startFileResize(key, $event)" />
+          </span>
+        </template>
+        <button v-else type="button" class="tree-sort num" @click="sortBy('size')">
           Rozmiar<span v-if="treeSort.key === 'size'" class="sort-arrow">{{
-            treeSort.direction === "asc" ? "▲" : "▼"
+            treeSort.direction === "asc" ? "↑" : "↓"
           }}</span>
         </button>
       </div>
@@ -216,7 +503,13 @@ onUnmounted(finishTreeDrag);
         role="treeitem"
         :aria-level="row.depth + 1"
         :aria-selected="isHighlighted(row)"
-        :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
+        :style="{
+          paddingLeft: `${8 + row.depth * 14}px`,
+          gridTemplateColumns: gridTemplate,
+          width: tableWidth,
+        }"
+        @contextmenu="onRowContextMenu(row, $event)"
+        @dblclick="onRowDoubleClick(row)"
       >
         <button
           v-if="row.folder"
@@ -242,10 +535,25 @@ onUnmounted(finishTreeDrag);
           @click.stop
           @change="applyCheckbox(row, ($event.target as HTMLInputElement).checked)"
         />
-        <span class="tree-name" :title="row.name">
+        <span class="tree-name" :title="row.path">
           {{ row.name }}<span v-if="row.folder" class="tree-count"> · {{ row.indices.length }}</span>
         </span>
-        <span class="num">{{ formatBytes(row.size) }}</span>
+        <template v-if="priorities">
+          <template v-for="key in visibleFileColumns" :key="key">
+            <span v-if="key === 'size'" class="num">{{ formatBytes(row.size) }}</span>
+            <span v-else-if="key === 'progress'" class="file-progress">
+              <span class="file-progress-bar">
+                <span
+                  class="file-progress-fill"
+                  :style="{ width: `${progressPercent(row)}%` }"
+                ></span>
+              </span>
+              <span class="num">{{ progressPercent(row) }}%</span>
+            </span>
+            <span v-else>{{ priorityLabel(row.priority) }}</span>
+          </template>
+        </template>
+        <span v-else class="num">{{ formatBytes(row.size) }}</span>
       </div>
 
       <div v-if="marquee" class="marquee" :style="marquee" aria-hidden="true"></div>
@@ -256,6 +564,34 @@ onUnmounted(finishTreeDrag);
       <button type="button" :disabled="disabled" @click="selectNone">Odznacz wszystko</button>
       <span class="spacer"></span>
       <span class="hint">wiersze: {{ highlighted.size }} · przeciągnij lub Ctrl+klik</span>
+    </div>
+
+    <div
+      v-if="rowMenu"
+      class="context-menu"
+      :style="{ left: `${rowMenu.x}px`, top: `${rowMenu.y}px` }"
+      role="menu"
+    >
+      <button type="button" @click="applyOpen(false)">Otwórz</button>
+      <button type="button" @click="applyOpen(true)">Pokaż w Eksploratorze</button>
+      <div class="menu-sep"></div>
+      <button type="button" @click="applyPriority(7)">Wysoki</button>
+      <button type="button" @click="applyPriority(4)">Normalny</button>
+      <button type="button" @click="applyPriority(1)">Niski</button>
+      <button type="button" @click="applyPriority(0)">Nie pobieraj</button>
+    </div>
+
+    <div
+      v-if="columnMenu"
+      class="context-menu"
+      :style="{ left: `${columnMenu.x}px`, top: `${columnMenu.y}px` }"
+      role="menu"
+    >
+      <button v-for="key in FILE_COLUMN_KEYS" :key="key" type="button" @click="toggleFileColumn(key)">
+        {{ fileColumns.hidden.includes(key) ? "☐" : "☑" }} {{ FILE_COLUMN_LABELS[key] }}
+      </button>
+      <div class="menu-sep"></div>
+      <button type="button" @click="resetFileColumns">Przywróć domyślne</button>
     </div>
   </div>
 </template>

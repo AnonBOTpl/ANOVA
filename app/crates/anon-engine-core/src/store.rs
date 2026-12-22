@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AdvancedOptions, EngineError, TaskId, TorrentKey, TorrentLimits};
+use crate::{AdvancedOptions, EngineError, FilePriority, TaskId, TorrentKey, TorrentLimits};
 
 const SCHEMA_VERSION: u32 = 1;
 const FILE_NAME: &str = "tasks.json";
@@ -50,6 +50,10 @@ pub struct TaskRecord {
     /// Older files have no such field and read as "nothing selected".
     #[serde(default)]
     pub selected_files: Vec<u32>,
+    /// Non-default download priorities (1 low, 7 high); selection stays
+    /// the source of truth for 0. Older files read as all-normal.
+    #[serde(default)]
+    pub file_priorities: Vec<FilePriority>,
     /// Per-torrent switches, so a restart does not silently re-enable DHT or
     /// PEX. Older files have no such field and read as all-default.
     #[serde(default)]
@@ -77,6 +81,7 @@ impl TaskRecord {
             save_path,
             paused,
             selected_files: Vec::new(),
+            file_priorities: Vec::new(),
             advanced: AdvancedOptions::default(),
             limits: TorrentLimits::default(),
             trackers: None,

@@ -226,6 +226,32 @@ impl TaskRegistry {
         state.store.update(record)
     }
 
+    /// Persists selection and non-default priorities together: priority 0
+    /// is selection, so the two must never drift apart on disk.
+    pub fn set_selection_and_priorities(
+        &self,
+        task_id: &TaskId,
+        selected: Vec<u32>,
+        priorities: Vec<crate::FilePriority>,
+    ) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.selected_files == selected && record.file_priorities == priorities {
+            return Ok(());
+        }
+        record.selected_files = selected;
+        record.file_priorities = priorities;
+        state.store.update(record)
+    }
+
     /// Persists the full tracker list. `None` means the source list was never
     /// captured; `Some([])` means the user removed every tracker.
     pub fn set_trackers(

@@ -55,7 +55,7 @@ const tasks: TaskDto[] = [
   task({
     taskId: "mock-downloading",
     state: { type: "downloading" },
-    files: [{ index: 0, path: "debian-13.2.0-amd64-netinst.iso", size: 700 * MiB, selected: true }],
+    files: [{ index: 0, path: "debian-13.2.0-amd64-netinst.iso", size: 700 * MiB, selected: true, priority: 4, downloaded: 0 }],
     totalBytes: 700 * MiB,
     wantedBytes: 700 * MiB,
     wantedDoneBytes: 434 * MiB,
@@ -116,7 +116,7 @@ const tasks: TaskDto[] = [
   task({
     taskId: "mock-seeding",
     state: { type: "seeding" },
-    files: [{ index: 0, path: "ubuntu-24.04.3-desktop-amd64.iso", size: 6 * GiB, selected: true }],
+    files: [{ index: 0, path: "ubuntu-24.04.3-desktop-amd64.iso", size: 6 * GiB, selected: true, priority: 4, downloaded: 0 }],
     totalBytes: 6 * GiB,
     wantedBytes: 6 * GiB,
     wantedDoneBytes: 6 * GiB,
@@ -133,8 +133,8 @@ const tasks: TaskDto[] = [
     state: { type: "paused" },
     paused: true,
     files: [
-      { index: 0, path: "archiwum-zdjec/rodzina-2024.zip", size: 2 * GiB, selected: true },
-      { index: 1, path: "archiwum-zdjec/filmy.zip", size: 4 * GiB, selected: false },
+      { index: 0, path: "archiwum-zdjec/rodzina-2024.zip", size: 2 * GiB, selected: true, priority: 4, downloaded: 2 * GiB },
+      { index: 1, path: "archiwum-zdjec/filmy.zip", size: 4 * GiB, selected: false, priority: 0, downloaded: 0 },
     ],
     totalBytes: 6 * GiB,
     wantedBytes: 2 * GiB,
@@ -164,7 +164,7 @@ const tasks: TaskDto[] = [
   task({
     taskId: "mock-error",
     state: { type: "error", message: "tracker odrzucił połączenie" },
-    files: [{ index: 0, path: "stary-backup.tar.gz", size: 900 * MiB, selected: true }],
+    files: [{ index: 0, path: "stary-backup.tar.gz", size: 900 * MiB, selected: true, priority: 4, downloaded: 0 }],
     totalBytes: 900 * MiB,
     wantedBytes: 900 * MiB,
     wantedDoneBytes: 120 * MiB,
@@ -281,11 +281,11 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         state: { type: "downloading" },
         savePath: "C:\\Users\\Admin\\Downloads",
         files: [
-          { index: 0, path: "przykladowy-pakiet/film.mkv", size: 734003200, selected: true },
-          { index: 1, path: "przykladowy-pakiet/napisy.pl.srt", size: 92160, selected: true },
-          { index: 2, path: "przykladowy-pakiet/napisy.en.srt", size: 87040, selected: true },
-          { index: 3, path: "przykladowy-pakiet/extras/zwiastun.mp4", size: 52428800, selected: true },
-          { index: 4, path: "przykladowy-pakiet/extras/okladka.jpg", size: 1048576, selected: true },
+          { index: 0, path: "przykladowy-pakiet/film.mkv", size: 734003200, selected: true, priority: 4, downloaded: 0 },
+          { index: 1, path: "przykladowy-pakiet/napisy.pl.srt", size: 92160, selected: true, priority: 4, downloaded: 0 },
+          { index: 2, path: "przykladowy-pakiet/napisy.en.srt", size: 87040, selected: true, priority: 4, downloaded: 0 },
+          { index: 3, path: "przykladowy-pakiet/extras/zwiastun.mp4", size: 52428800, selected: true, priority: 4, downloaded: 0 },
+          { index: 4, path: "przykladowy-pakiet/extras/okladka.jpg", size: 1048576, selected: true, priority: 4, downloaded: 0 },
         ],
         trackers: [{ url: "udp://tracker.example:1337/announce", tier: 0 }],
         downloadedBytes: 0,
@@ -340,6 +340,22 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return undefined as T;
     }
+    case "set_file_priorities": {
+      const task = tasks.find((entry) => entry.taskId === args?.taskId);
+      const priorities = (args?.priorities as [number, number][]) ?? [];
+      if (task) {
+        for (const [index, priority] of priorities) {
+          const file = task.files.find((entry) => entry.index === index);
+          if (file) {
+            file.priority = priority;
+            file.selected = priority !== 0;
+          }
+        }
+      }
+      return undefined as T;
+    }
+    case "open_path":
+      return undefined as T;
     case "magnet_link":
       return "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=mock" as T;
     case "export_torrent":

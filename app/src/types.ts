@@ -23,6 +23,9 @@ export interface FileDto {
   path: string;
   size: number;
   selected: boolean;
+  /** 0 = do not download, 1 = low, 4 = normal, 7 = high. */
+  priority: number;
+  downloaded: number;
 }
 
 export interface TaskDto {

@@ -444,7 +444,7 @@ select,
 }
 
 .row.head > div.num {
-  text-align: right;
+  text-align: left;
 }
 
 /* Drag handle for the column width; sits on the divider, not in the text. */
@@ -453,9 +453,10 @@ select,
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 2;
-  width: 9px;
+  z-index: 5;
+  width: 14px;
   cursor: col-resize;
+  touch-action: none;
 }
 
 .grip::after {
@@ -534,11 +535,10 @@ body.column-drag {
 }
 
 .row {
-  min-width: 100%;
+.task-table {
   width: max-content;
+  min-width: 100%;
 }
-
-.task {
   min-height: 56px;
   padding: 7px 0;
   border-bottom: 1px solid var(--line2);
@@ -644,7 +644,7 @@ body.column-drag {
 }
 
 .cell.num {
-  text-align: right;
+  text-align: left;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2002,8 +2002,8 @@ body.panel-resize {
 }
 
 .tree-sort.num {
-  justify-content: flex-end;
-  text-align: right;
+  justify-content: flex-start;
+  text-align: left;
 }
 
 .tree-row {
@@ -2012,6 +2012,52 @@ body.panel-resize {
 
 .tree-row.row-selected {
   background: var(--sel);
+}
+
+.tree-head.with-priority,
+.tree-row.with-priority {
+  grid-template-columns: 16px 18px minmax(0, 1fr) 90px 130px 100px;
+}
+
+.file-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.file-progress-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line2);
+  overflow: hidden;
+}
+
+.file-progress-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.priority-cell {
+  color: var(--dim);
+}
+
+.tree-column-head {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.column-grip {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 14px;
+  cursor: col-resize;
+  touch-action: none;
 }
 
 .twisty {
@@ -2168,4 +2214,22 @@ body.dialog-dragging {
 
 body.dialog-resizing {
   cursor: nwse-resize;
+}
+.task-head button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+.tree-sort {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+.tree-head-name {
+  position: relative;
+  padding-left: 8px;
+}
+
+.tree-head-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
 }

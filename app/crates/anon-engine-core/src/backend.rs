@@ -10,8 +10,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::activity::{ActivityCategory, ActivityLevel};
 use crate::store::TorrentSource;
 use crate::{
-    AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits,
-    TaskId, TorrentKey, TorrentLimits, Tracker, TrackerStatusUpdate,
+    AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, FilePriority,
+    SessionLimits, TaskId, TorrentKey, TorrentLimits, Tracker, TrackerStatusUpdate,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub struct BackendAddRequest {
     /// no file list when it is added, so the adapter defers this until the
     /// metadata alert instead of failing the restore.
     pub selected: Vec<u32>,
+    /// Non-default priorities for selected files, applied with the selection.
+    pub priorities: Vec<FilePriority>,
     /// Start the torrent paused. A preview must pass `false`: pausing also
     /// stops the metadata exchange it exists for.
     pub paused: bool,
@@ -148,6 +150,13 @@ pub trait Backend: Send + Sync + 'static {
     /// Raw bencoded info dictionary, for exporting a `.torrent` file.
     /// Errors while metadata has not arrived yet.
     fn info_section<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<u8>>;
+
+    /// Sets download priorities (0/1/4/7) for the named files.
+    fn set_file_priorities<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        priorities: Vec<FilePriority>,
+    ) -> EngineFuture<'a, ()>;
 
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
 

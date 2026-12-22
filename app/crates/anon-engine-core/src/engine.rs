@@ -417,6 +417,7 @@ impl<B: Backend> EngineService<B> {
             source,
             save_path,
             selected: options.selected,
+            priorities: Vec::new(),
             paused: options.paused,
             advanced: options.advanced,
             limits: TorrentLimits::default(),
@@ -562,6 +563,7 @@ impl<B: Backend> EngineService<B> {
                 // The adapter applies this once metadata exists; for a magnet
                 // that is later than the add itself.
                 selected: record.selected_files.clone(),
+                priorities: record.file_priorities.clone(),
                 paused: record.paused,
                 advanced: record.advanced,
                 limits: record.limits,
@@ -628,6 +630,7 @@ impl<B: Backend> EngineService<B> {
             // No selection and not paused: metadata must arrive, payload must
             // not. Pausing here would also stop the metadata exchange.
             selected: Vec::new(),
+            priorities: Vec::new(),
             paused: false,
             advanced: AdvancedOptions::default(),
             limits: TorrentLimits::default(),
@@ -969,6 +972,75 @@ impl<B: Backend> EngineService<B> {
         self.ensure_running()?;
         self.record(task_id)?;
         self.backend.reannounce(task_id).await
+    }
+
+    async fn set_file_priorities_impl(
+        &self,
+        task_id: &TaskId,
+        priorities: Vec<(u32, u8)>,
+    ) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.ensure_not_moving(task_id, "set_file_priorities")?;
+        let record = self.record(task_id)?;
+        let files = self.backend.files(task_id).await?;
+        for (index, priority) in &priorities {
+            if !matches!(priority, 0 | 1 | 4 | 7) {
+                return Err(EngineError::invalid_input(
+                    "priority",
+                    format!("priority {priority} is not 0, 1, 4 or 7"),
+                ));
+            }
+            if !files.iter().any(|file| file.index == *index) {
+                return Err(EngineError::invalid_input(
+                    "priority",
+                    format!("file index {index} does not exist"),
+                ));
+            }
+        }
+        let changes: Vec<crate::FilePriority> = priorities
+            .iter()
+            .map(|(index, priority)| crate::FilePriority {
+                index: *index,
+                priority: *priority,
+            })
+            .collect();
+        self.backend
+            .set_file_priorities(task_id, changes.clone())
+            .await?;
+        // Selection is priority 0 by another name: keep both in step.
+        let mut selected: std::collections::HashSet<u32> =
+            record.selected_files.iter().copied().collect();
+        let mut stored: std::collections::HashMap<u32, u8> = record
+            .file_priorities
+            .iter()
+            .map(|entry| (entry.index, entry.priority))
+            .collect();
+        for change in &changes {
+            if change.priority == 0 {
+                selected.remove(&change.index);
+            } else {
+                selected.insert(change.index);
+                if change.priority == 4 {
+                    stored.remove(&change.index);
+                } else {
+                    stored.insert(change.index, change.priority);
+                }
+            }
+        }
+        let mut selected: Vec<u32> = selected.into_iter().collect();
+        selected.sort_unstable();
+        let mut stored: Vec<crate::FilePriority> = stored
+            .into_iter()
+            .map(|(index, priority)| crate::FilePriority { index, priority })
+            .collect();
+        stored.sort_by_key(|entry| entry.index);
+        self.registry
+            .set_selection_and_priorities(task_id, selected.clone(), stored)?;
+        self.publish(EngineEventKind::SelectionChanged {
+            task_id: task_id.clone(),
+            selected,
+        });
+        Ok(())
     }
 
     async fn magnet_link_impl(&self, task_id: &TaskId) -> Result<String, EngineError> {
@@ -2015,10 +2087,10 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 
     fn set_file_priorities<'a>(
         &'a self,
-        _task_id: &'a TaskId,
-        _priorities: Vec<(u32, u8)>,
+        task_id: &'a TaskId,
+        priorities: Vec<(u32, u8)>,
     ) -> EngineFuture<'a, ()> {
-        Box::pin(async { Err(EngineError::not_implemented("set_file_priorities")) })
+        Box::pin(self.set_file_priorities_impl(task_id, priorities))
     }
 }
 
@@ -2066,7 +2138,9 @@ mod tests {
             index,
             path: name.to_owned(),
             size,
-            selected: false,
+            selected: true,
+            priority: 4,
+            downloaded: 0,
         }
     }
 
@@ -3352,6 +3426,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn file_priorities_persist_and_zero_unselects() {
+        let dir = temp_dir("engine-priorities");
+        let backend = FakeBackend::new(key(63));
+        backend.set_files(vec![
+            file(0, "bundle/a.bin", 10),
+            file(1, "bundle/b.bin", 10),
+        ]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine
+            .set_selection(
+                &outcome.task_id,
+                FileSelection {
+                    selected: vec![0, 1],
+                },
+            )
+            .await
+            .expect("selection");
+
+        engine
+            .set_file_priorities(&outcome.task_id, vec![(0, 7), (1, 0)])
+            .await
+            .expect("priorities");
+        let record = engine.registry.record(&outcome.task_id).expect("record");
+        assert_eq!(record.selected_files, vec![0], "zero unselects");
+        assert_eq!(record.file_priorities.len(), 1);
+        assert_eq!(record.file_priorities[0].priority, 7);
+
+        assert!(
+            engine
+                .set_file_priorities(&outcome.task_id, vec![(0, 3)])
+                .await
+                .is_err(),
+            "only 0/1/4/7"
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn moving_a_task_updates_the_record_only_after_success_and_resumes_it() {
         let dir = temp_dir("engine-move");
         let backend = FakeBackend::new(key(51));
@@ -3689,21 +3803,11 @@ mod tests {
         let engine = service(&dir, backend).await;
         let task_id = TaskId::generate().expect("random");
 
-        for (operation, result) in [
-            ("queue_move", engine.queue_move(&task_id, 1).await),
-            (
-                "set_file_priorities",
-                engine.set_file_priorities(&task_id, vec![(0, 4)]).await,
-            ),
-        ] {
-            match result {
-                Err(EngineError::NotImplemented {
-                    operation: reported,
-                }) => {
-                    assert_eq!(reported, operation)
-                }
-                other => panic!("expected not-implemented for {operation}, got {other:?}"),
+        match engine.queue_move(&task_id, 1).await {
+            Err(EngineError::NotImplemented { operation }) => {
+                assert_eq!(operation, "queue_move")
             }
+            other => panic!("expected not-implemented for queue_move, got {other:?}"),
         }
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);

@@ -36,6 +36,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: "selection", selected: number[]): void;
+  (event: "priority", indices: number[], priority: number): void;
+  (event: "open-file", path: string, reveal: boolean, downloaded: number, size: number): void;
   (event: "limits", limits: LimitsDto): void;
   (event: "edit-trackers"): void;
   (event: "remove-trackers", urls: string[]): void;
@@ -270,7 +272,10 @@ function applyLimits(): void {
         :files="task.files"
         :selected="draft"
         default-collapsed
+        priorities
         @update:selected="commit"
+        @priority="(indices, priority) => emit('priority', indices, priority)"
+        @open="(row, reveal) => emit('open-file', row.path, reveal, row.downloaded, row.size)"
       />
     </div>
 

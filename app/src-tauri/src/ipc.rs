@@ -69,6 +69,8 @@ pub struct FileDto {
     pub path: String,
     pub size: u64,
     pub selected: bool,
+    pub priority: u8,
+    pub downloaded: u64,
 }
 
 impl From<FileEntry> for FileDto {
@@ -78,6 +80,8 @@ impl From<FileEntry> for FileDto {
             path: file.path,
             size: file.size,
             selected: file.selected,
+            priority: file.priority,
+            downloaded: file.downloaded,
         }
     }
 }
@@ -626,6 +630,8 @@ mod tests {
                 path: "a.bin".to_owned(),
                 size: 10,
                 selected: false,
+                priority: 0,
+                downloaded: 0,
             }],
             trackers: vec![Tracker::new("udp://tracker.example:80/announce", 0)],
             downloaded_bytes: 0,

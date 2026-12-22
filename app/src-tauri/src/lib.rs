@@ -817,6 +817,44 @@ async fn pick_directory(
 }
 
 #[tauri::command]
+async fn set_file_priorities(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    priorities: Vec<(u32, u8)>,
+) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .set_file_priorities(&task_id, priorities)
+        .await
+        .map_err(IpcError::from)
+}
+
+/// Opens a downloaded file in its default application, or reveals it in
+/// Explorer. The path comes from the task's own file list joined with its
+/// save directory in the UI.
+#[tauri::command]
+fn open_path(path: String, reveal: bool) -> Result<(), IpcError> {
+    let target = std::path::Path::new(&path);
+    if !target.exists() {
+        return Err(IpcError::new(
+            "not_found",
+            format!("plik nie istnieje jeszcze na dysku: {path}"),
+        ));
+    }
+    let mut command = std::process::Command::new("explorer.exe");
+    if reveal {
+        command.arg(format!("/select,{path}"));
+    } else {
+        command.arg(&path);
+    }
+    command
+        .spawn()
+        .map_err(|error| IpcError::new("engine", format!("nie udało się otworzyć: {error}")))?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn magnet_link(
     state: tauri::State<'_, AppState>,
     task_id: String,
@@ -1176,6 +1214,8 @@ pub fn run() {
             move_task,
             relocate_task,
             pick_directory,
+            set_file_priorities,
+            open_path,
             magnet_link,
             export_torrent,
             remove,

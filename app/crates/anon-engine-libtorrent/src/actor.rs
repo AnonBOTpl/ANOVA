@@ -77,6 +77,11 @@ pub(crate) enum Command {
         relocate: bool,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
+    SetFilePriorities {
+        task_id: TaskId,
+        priorities: Vec<anon_engine_core::FilePriority>,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
     InfoSection {
         task_id: TaskId,
         reply: oneshot::Sender<Result<Vec<u8>, EngineError>>,
@@ -349,7 +354,7 @@ fn session_wide(kind: rbtorrent::AlertType) -> bool {
 fn relay_alerts(
     batch: Result<rbtorrent::Batch<'_, '_>, rbtorrent::Error>,
     keys: &HashMap<TaskId, TorrentKey>,
-    pending: &mut HashMap<TaskId, Vec<u32>>,
+    pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>)>,
     sink: Option<&UnboundedSender<BackendEvent>>,
 ) {
     let Ok(batch) = batch else {
@@ -411,8 +416,9 @@ fn relay_alerts(
             if let Ok(files) = collect_files(&handle) {
                 // A saved selection could not be applied before the file list
                 // existed; now it can.
-                if let Some(selected) = pending.remove(&task_id) {
+                if let Some((selected, priorities)) = pending.remove(&task_id) {
                     let _ = apply_selection(&task_id, &handle, &selected);
+                    let _ = apply_priorities(&handle, &priorities);
                 }
                 if let Some(sink) = sink {
                     let _ = sink.send(BackendEvent::MetadataReceived { task_id, files });
@@ -602,7 +608,7 @@ fn task_for(keys: &HashMap<TaskId, TorrentKey>, hashes: rbtorrent::InfoHash) -> 
 /// readable and inside clippy's argument limit.
 struct ActorState {
     keys: HashMap<TaskId, TorrentKey>,
-    pending: HashMap<TaskId, Vec<u32>>,
+    pending: HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>)>,
     sink: Option<UnboundedSender<BackendEvent>>,
     limits: LimitController,
     resume_dir: Option<PathBuf>,
@@ -679,6 +685,18 @@ async fn handle(
                 &task_id,
                 delete_data,
                 state.resume_dir.as_deref(),
+            ));
+        }
+        Command::SetFilePriorities {
+            task_id,
+            priorities,
+            reply,
+        } => {
+            let _ = reply.send(set_file_priorities(
+                session,
+                &state.keys,
+                &task_id,
+                &priorities,
             ));
         }
         Command::InfoSection { task_id, reply } => {
@@ -800,13 +818,14 @@ async fn add(
     alerts: &mut rbtorrent::Alerts<'_>,
     session: &Session,
     keys: &mut HashMap<TaskId, TorrentKey>,
-    pending: &mut HashMap<TaskId, Vec<u32>>,
+    pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>)>,
     job: AddJob,
     sink: Option<&UnboundedSender<BackendEvent>>,
     resume_dir: Option<&Path>,
 ) -> Result<(), EngineError> {
     let AddJob { task_id, request } = job;
     let selected = request.selected.clone();
+    let priorities = request.priorities.clone();
     let params = params_for(&request, resume_dir)?;
     let key = key_from_params(&params)?;
 
@@ -823,13 +842,16 @@ async fn add(
                 keys.insert(task_id.clone(), key);
                 if !selected.is_empty() {
                     let applied = match find_handle(session, keys, &task_id) {
-                        Ok(handle) => apply_selection(&task_id, &handle, &selected).is_ok(),
+                        Ok(handle) => {
+                            apply_selection(&task_id, &handle, &selected).is_ok()
+                                && apply_priorities(&handle, &priorities).is_ok()
+                        }
                         Err(_) => false,
                     };
                     if !applied {
                         // A magnet has no file list yet; the metadata alert
                         // applies this instead of dropping the choice.
-                        pending.insert(task_id, selected);
+                        pending.insert(task_id, (selected, priorities));
                     }
                 }
                 return Ok(());
@@ -1037,14 +1059,38 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
         // No metadata yet: the list is genuinely unknown, not empty by choice.
         return Ok(Vec::new());
     };
+    let piece_length = info.piece_length().max(1) as u64;
     let mut files = Vec::new();
     for file in info.files() {
         let index = file.index();
+        let size = file.size().max(0) as u64;
+        // Per-file progress from the piece map: count owned pieces in the
+        // file's range. Edge pieces are shared, so this is piece-granular,
+        // which is exactly what a progress bar needs.
+        let downloaded = if size == 0 {
+            0
+        } else {
+            let first = info.map_file(index, 0, 1).map(|request| request.piece);
+            let last = info
+                .map_file(index, (size - 1) as i64, 1)
+                .map(|request| request.piece);
+            match (first, last) {
+                (Some(first), Some(last)) => {
+                    let owned = (first..=last)
+                        .filter(|piece| handle.have_piece(*piece))
+                        .count() as u64;
+                    (owned * piece_length).min(size)
+                }
+                _ => 0,
+            }
+        };
         files.push(FileEntry {
             index: index.max(0) as u32,
             path: file.path(),
-            size: file.size().max(0) as u64,
+            size,
             selected: handle.file_priority(index).value() != 0,
+            priority: handle.file_priority(index).value(),
+            downloaded,
         });
     }
     Ok(files)
@@ -1056,6 +1102,41 @@ fn files(
     task_id: &TaskId,
 ) -> Result<Vec<FileEntry>, EngineError> {
     collect_files(&find_handle(session, keys, task_id)?)
+}
+
+fn set_file_priorities(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+    priorities: &[anon_engine_core::FilePriority],
+) -> Result<(), EngineError> {
+    let handle = find_handle(session, keys, task_id)?;
+    if handle.torrent_file().map_err(map_engine_error)?.is_none() {
+        return Err(EngineError::InvalidState {
+            task_id: task_id.clone(),
+            operation: "set_file_priorities",
+            state: Some(TorrentState::FetchingMetadata),
+        });
+    }
+    apply_priorities(&handle, priorities)
+}
+
+fn apply_priorities(
+    handle: &TorrentHandle<'_>,
+    priorities: &[anon_engine_core::FilePriority],
+) -> Result<(), EngineError> {
+    for change in priorities {
+        let priority = match change.priority {
+            0 => DownloadPriority::DONT_DOWNLOAD,
+            1 => DownloadPriority::new(1).unwrap_or(DownloadPriority::DEFAULT),
+            7 => DownloadPriority::new(7).unwrap_or(DownloadPriority::DEFAULT),
+            _ => DownloadPriority::DEFAULT,
+        };
+        handle
+            .set_file_priority(change.index as i32, priority)
+            .map_err(map_engine_error)?;
+    }
+    Ok(())
 }
 
 fn info_section(
@@ -1107,8 +1188,14 @@ fn apply_selection(
     }
     let wanted: HashSet<u32> = selected.iter().copied().collect();
     for index in indices {
+        // Keep a chosen low/high priority when the file stays selected.
+        let current = handle.file_priority(index);
         let priority = if wanted.contains(&(index.max(0) as u32)) {
-            DownloadPriority::DEFAULT
+            if current.value() == 0 {
+                DownloadPriority::DEFAULT
+            } else {
+                current
+            }
         } else {
             DownloadPriority::DONT_DOWNLOAD
         };
@@ -1372,6 +1459,7 @@ mod tests {
             ),
             save_path: "C:\\downloads".to_owned(),
             selected: Vec::new(),
+            priorities: Vec::new(),
             paused: false,
             advanced,
             limits: TorrentLimits::default(),
