@@ -783,6 +783,47 @@ async fn move_task(
         .map_err(IpcError::from)
 }
 
+/// Points the task at data already in `new_dir` and rechecks it there.
+#[tauri::command]
+async fn relocate_task(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    new_dir: String,
+) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .relocate_task(&task_id, PathBuf::from(new_dir))
+        .await
+        .map_err(IpcError::from)
+}
+
+/// System folder picker via the Windows shell dialog. No dialog plugin:
+/// one PowerShell call, `None` when the user cancels.
+#[tauri::command]
+async fn pick_directory(start: Option<String>) -> Result<Option<String>, IpcError> {
+    tokio::task::spawn_blocking(move || pick_directory_blocking(start))
+        .await
+        .map_err(|error| IpcError::new("engine", format!("folder picker failed: {error}")))?
+}
+
+fn pick_directory_blocking(start: Option<String>) -> Result<Option<String>, IpcError> {
+    let initial = start.unwrap_or_default().replace('\'', "");
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         $dialog.Description = 'Wybierz katalog'; \
+         if ('{initial}' -and (Test-Path -LiteralPath '{initial}')) {{ $dialog.SelectedPath = '{initial}' }}; \
+         if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ $dialog.SelectedPath }}"
+    );
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-STA", "-Command", &script])
+        .output()
+        .map_err(|error| IpcError::new("engine", format!("folder picker failed: {error}")))?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Ok(if text.is_empty() { None } else { Some(text) })
+}
+
 #[tauri::command]
 async fn remove(
     state: tauri::State<'_, AppState>,
@@ -1095,6 +1136,8 @@ pub fn run() {
             recheck,
             reannounce,
             move_task,
+            relocate_task,
+            pick_directory,
             remove,
             files,
             set_selection,

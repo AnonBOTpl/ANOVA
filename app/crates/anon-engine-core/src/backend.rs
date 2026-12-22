@@ -136,7 +136,14 @@ pub trait Backend: Send + Sync + 'static {
     /// [`BackendEvent::StorageMoved`] or
     /// [`BackendEvent::StorageMovedFailed`]. Existing files at the
     /// destination must never be overwritten.
-    fn move_storage<'a>(&'a self, task_id: &'a TaskId, new_dir: String) -> EngineFuture<'a, ()>;
+    /// `relocate` points the task at data already in `new_dir` without
+    /// moving files; the engine then rechecks what it finds there.
+    fn move_storage<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        new_dir: String,
+        relocate: bool,
+    ) -> EngineFuture<'a, ()>;
 
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
 

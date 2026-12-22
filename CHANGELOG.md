@@ -18,6 +18,15 @@ minor versions. Version 1.0.0 will be the first installable release.
 - Move a task's data to another folder: the download keeps its state,
   pauses only for the move, and never overwrites files that are already
   at the destination.
+- Point a task at data that is already on disk ("Wskaż istniejące
+  dane…"): nothing is moved, the files found there are verified piece
+  by piece, and whatever is missing downloads again.
+- A system folder picker ("Przeglądaj…") for the destination folder.
+
+### Fixed
+
+- Dialogs with a form no longer close when the backdrop is clicked, so
+  selecting a path cannot throw the dialog away.
 
 ## [0.9.0] - 2026-12-22
 

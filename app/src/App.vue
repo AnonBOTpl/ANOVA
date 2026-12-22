@@ -87,6 +87,8 @@ const trackerTask = ref<TaskDto | null>(null);
 const contextMenu = ref<{ taskId: string; x: number; y: number } | null>(null);
 const moveTask = ref<TaskDto | null>(null);
 const moveDir = ref("");
+/** false: move the data; true: point at data already there and recheck. */
+const moveRelocate = ref(false);
 
 const BOTTOM_HEIGHT_KEY = "anova.bottom-height";
 const MIN_BOTTOM_HEIGHT = 120;
@@ -573,7 +575,7 @@ async function openFolderFromMenu(): Promise<void> {
   });
 }
 
-function moveFromMenu(): void {
+function moveFromMenu(relocate = false): void {
   const menu = contextMenu.value;
   if (!menu) return;
   const task = tasks.value.find((entry) => entry.taskId === menu.taskId) ?? null;
@@ -581,6 +583,17 @@ function moveFromMenu(): void {
   if (!task || task.movingTo) return;
   moveTask.value = task;
   moveDir.value = task.savePath;
+  moveRelocate.value = relocate;
+}
+
+async function browseMoveDir(): Promise<void> {
+  const picked = await invoke<string | null>("pick_directory", {
+    start: moveDir.value || moveTask.value?.savePath || null,
+  }).catch((error: unknown) => {
+    pushLog(`wybór katalogu: ${describeError(error)}`, true);
+    return null;
+  });
+  if (picked) moveDir.value = picked;
 }
 
 function closeMove(): void {
@@ -592,13 +605,25 @@ async function confirmMove(): Promise<void> {
   const task = moveTask.value;
   const newDir = moveDir.value.trim();
   if (!task || !newDir || newDir === task.savePath) return;
+  const relocate = moveRelocate.value;
   closeMove();
   // Not `run`: a move can take minutes and must not freeze the window.
   // The snapshot carries movingTo; events refresh it at start and end.
-  pushLog(`przenoszenie: ${taskTitle(task)} -> ${newDir}`);
+  pushLog(
+    relocate
+      ? `wskazywanie danych: ${taskTitle(task)} -> ${newDir}`
+      : `przenoszenie: ${taskTitle(task)} -> ${newDir}`,
+  );
   try {
-    await invoke("move_task", { taskId: task.taskId, newDir });
-    pushLog(`przeniesiono: ${taskTitle(task)} -> ${newDir}`);
+    await invoke(relocate ? "relocate_task" : "move_task", {
+      taskId: task.taskId,
+      newDir,
+    });
+    pushLog(
+      relocate
+        ? `wskazano dane i sprawdzono: ${taskTitle(task)} -> ${newDir}`
+        : `przeniesiono: ${taskTitle(task)} -> ${newDir}`,
+    );
   } catch (error) {
     pushLog(`przenoszenie: ${describeError(error)}`, true);
   }
@@ -956,8 +981,11 @@ onUnmounted(() => {
       >
         Otwórz folder docelowy
       </button>
-      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu">
+      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu(false)">
         Zmień katalog docelowy…
+      </button>
+      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu(true)">
+        Wskaż istniejące dane…
       </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">
         Kopiuj nazwę
@@ -985,13 +1013,21 @@ onUnmounted(() => {
       @save="saveTaskTrackers"
     />
 
-    <div v-if="moveTask" class="overlay" @click.self="closeMove">
+    <div v-if="moveTask" class="overlay">
       <div class="dialog confirm" role="dialog" aria-modal="true" aria-labelledby="move-title">
-        <h2 id="move-title">Zmień katalog docelowy</h2>
+        <h2 id="move-title">{{ moveRelocate ? "Wskaż istniejące dane" : "Zmień katalog docelowy" }}</h2>
         <div class="form">
           <p class="confirm-text">
-            Dane zadania <strong>{{ taskTitle(moveTask) }}</strong> zostaną przeniesione
-            z <strong>{{ moveTask.savePath }}</strong> do nowego katalogu.
+            <template v-if="moveRelocate">
+              Zadanie <strong>{{ taskTitle(moveTask) }}</strong> wskaże dane już obecne
+              we wskazanym katalogu zamiast <strong>{{ moveTask.savePath }}</strong>.
+              Pliki nie będą przenoszone; ich zawartość zostanie sprawdzona kawałek
+              po kawałku, a brakujące części pobiorą się ponownie.
+            </template>
+            <template v-else>
+              Dane zadania <strong>{{ taskTitle(moveTask) }}</strong> zostaną przeniesione
+              z <strong>{{ moveTask.savePath }}</strong> do nowego katalogu.
+            </template>
           </p>
           <div class="fields">
             <input
@@ -1002,11 +1038,17 @@ onUnmounted(() => {
               aria-label="Nowy katalog docelowy"
               @keydown.enter="confirmMove"
             />
+            <button type="button" @click="browseMoveDir">Przeglądaj…</button>
           </div>
           <p class="hint">
-            Aktywne zadanie zostanie na czas przenoszenia wstrzymane i wznowione po
-            zakończeniu. Jeśli cel już istnieje, przeniesienie zostanie odrzucone,
-            a dane zostaną w obecnym miejscu.
+            <template v-if="moveRelocate">
+              Katalog musi już istnieć. Dane w obecnym miejscu zostaną nietknięte.
+            </template>
+            <template v-else>
+              Aktywne zadanie zostanie na czas przenoszenia wstrzymane i wznowione po
+              zakończeniu. Jeśli cel już istnieje, przeniesienie zostanie odrzucone,
+              a dane zostaną w obecnym miejscu.
+            </template>
           </p>
           <div class="dialog-actions">
             <button type="button" @click="closeMove">Anuluj</button>
@@ -1016,14 +1058,14 @@ onUnmounted(() => {
               :disabled="!moveDir.trim() || moveDir.trim() === moveTask.savePath"
               @click="confirmMove"
             >
-              Przenieś dane
+              {{ moveRelocate ? "Wskaż i sprawdź" : "Przenieś dane" }}
             </button>
           </div>
         </div>
       </div>
     </div>
 
-    <div v-if="removeOpen && removeTargets.length > 0" class="overlay" @click.self="closeRemove">
+    <div v-if="removeOpen && removeTargets.length > 0" class="overlay">
       <div
         class="dialog confirm"
         role="dialog"

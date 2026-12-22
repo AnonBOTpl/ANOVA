@@ -226,8 +226,17 @@ impl Backend for FakeBackend {
         Box::pin(async { Ok(()) })
     }
 
-    fn move_storage<'a>(&'a self, task_id: &'a TaskId, new_dir: String) -> EngineFuture<'a, ()> {
-        self.record("move_storage");
+    fn move_storage<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        new_dir: String,
+        relocate: bool,
+    ) -> EngineFuture<'a, ()> {
+        self.record(if relocate {
+            "relocate_storage"
+        } else {
+            "move_storage"
+        });
         *self.last_move.lock().expect("fake lock") = Some(new_dir.clone());
         let behaviour = self.move_behaviour.lock().expect("fake lock").clone();
         let task_id = task_id.clone();

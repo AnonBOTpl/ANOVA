@@ -192,11 +192,17 @@ impl Backend for LibtorrentBackend {
         Box::pin(self.roundtrip(move |reply| Command::Reannounce { task_id, reply }))
     }
 
-    fn move_storage<'a>(&'a self, task_id: &'a TaskId, new_dir: String) -> EngineFuture<'a, ()> {
+    fn move_storage<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        new_dir: String,
+        relocate: bool,
+    ) -> EngineFuture<'a, ()> {
         let task_id = task_id.clone();
         Box::pin(self.roundtrip(move |reply| Command::MoveStorage {
             task_id,
             new_dir,
+            relocate,
             reply,
         }))
     }

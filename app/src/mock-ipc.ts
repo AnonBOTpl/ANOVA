@@ -340,6 +340,9 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return undefined as T;
     }
+    case "pick_directory":
+      return "D:\\Archiwum" as T;
+    case "relocate_task":
     case "move_task": {
       const found = tasks.find((item) => item.taskId === args?.taskId);
       const newDir = typeof args?.newDir === "string" ? args.newDir : "";

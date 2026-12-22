@@ -66,6 +66,11 @@ pub trait TorrentEngine {
     /// `moving_to` and conflicting actions are refused.
     fn move_task<'a>(&'a self, task_id: &'a TaskId, new_dir: PathBuf) -> EngineFuture<'a, ()>;
 
+    /// Points the task at data already present in `new_dir` without
+    /// moving any files, then rechecks what is there. The directory must
+    /// exist; the record follows only after the engine confirms.
+    fn relocate_task<'a>(&'a self, task_id: &'a TaskId, new_dir: PathBuf) -> EngineFuture<'a, ()>;
+
     /// Removes the task. Downloaded data is deleted only when `delete_data` is
     /// explicitly set.
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
@@ -985,7 +990,12 @@ impl<B: Backend> EngineService<B> {
         Ok(())
     }
 
-    async fn move_task_impl(&self, task_id: &TaskId, new_dir: PathBuf) -> Result<(), EngineError> {
+    async fn move_task_impl(
+        &self,
+        task_id: &TaskId,
+        new_dir: PathBuf,
+        relocate: bool,
+    ) -> Result<(), EngineError> {
         self.ensure_running()?;
         let record = self.record(task_id)?;
         if self.registry.is_adding(task_id) {
@@ -1041,7 +1051,12 @@ impl<B: Backend> EngineService<B> {
                 },
             );
         }
-        let target = match validate_move_target(&record.save_path, &roots, &new_dir) {
+        let validated = if relocate {
+            validate_relocate_target(&record.save_path, &roots, &new_dir)
+        } else {
+            validate_move_target(&record.save_path, &roots, &new_dir)
+        };
+        let target = match validated {
             Ok(target) => target,
             Err(error) => {
                 self.finish_move(task_id);
@@ -1083,7 +1098,11 @@ impl<B: Backend> EngineService<B> {
             });
             return Err(error);
         }
-        if let Err(error) = self.backend.move_storage(task_id, target.clone()).await {
+        if let Err(error) = self
+            .backend
+            .move_storage(task_id, target.clone(), relocate)
+            .await
+        {
             self.finish_move(task_id);
             self.resume_after_move(task_id, resume_after).await;
             self.publish(EngineEventKind::TaskMoveFailed {
@@ -1126,6 +1145,16 @@ impl<B: Backend> EngineService<B> {
                     task_id: task_id.clone(),
                     save_path,
                 });
+                if relocate {
+                    // Verify the data found at the new path piece by piece;
+                    // whatever is missing simply downloads again.
+                    if let Err(error) = self.backend.recheck(task_id).await {
+                        self.publish(EngineEventKind::TaskError {
+                            task_id: task_id.clone(),
+                            message: format!("could not recheck relocated data: {error}"),
+                        });
+                    }
+                }
                 self.resume_after_move(task_id, resume_after).await;
                 Ok(())
             }
@@ -1621,6 +1650,43 @@ fn trim_trailing_separators(path: &str) -> String {
 /// itself, or turn out to be the directory the task already lives in. The
 /// engine's fail-if-exist move remains the backstop for races after this
 /// check.
+/// Relocate target: an existing directory the task does not already live
+/// in and that is not inside its own data. Files already there are the
+/// point, so unlike a move there is no collision check.
+fn validate_relocate_target(
+    current_save_path: &str,
+    roots: &[String],
+    new_dir: &Path,
+) -> Result<String, EngineError> {
+    let invalid = |reason: String| EngineError::invalid_input("save_path", reason);
+    if !new_dir.is_dir() {
+        return Err(invalid(format!(
+            "{} is not an existing directory",
+            new_dir.display()
+        )));
+    }
+    let current = comparable_path(Path::new(current_save_path));
+    let destination = comparable_path(new_dir);
+    if destination == current {
+        return Err(invalid(
+            "the task already lives in this directory".to_owned(),
+        ));
+    }
+    let old_roots: Vec<String> = roots
+        .iter()
+        .map(|root| comparable_path(&Path::new(current_save_path).join(root)))
+        .collect();
+    if old_roots.iter().any(|root| path_within(&destination, root)) {
+        return Err(invalid(
+            "the destination is inside the data of this task".to_owned(),
+        ));
+    }
+    let text = new_dir
+        .to_str()
+        .ok_or_else(|| invalid("the path is not valid UTF-8".to_owned()))?;
+    Ok(trim_trailing_separators(text.trim()))
+}
+
 fn validate_move_target(
     current_save_path: &str,
     roots: &[String],
@@ -1765,7 +1831,11 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
     }
 
     fn move_task<'a>(&'a self, task_id: &'a TaskId, new_dir: PathBuf) -> EngineFuture<'a, ()> {
-        Box::pin(self.move_task_impl(task_id, new_dir))
+        Box::pin(self.move_task_impl(task_id, new_dir, false))
+    }
+
+    fn relocate_task<'a>(&'a self, task_id: &'a TaskId, new_dir: PathBuf) -> EngineFuture<'a, ()> {
+        Box::pin(self.move_task_impl(task_id, new_dir, true))
     }
 
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
@@ -3091,6 +3161,45 @@ mod tests {
             engine.snapshot().await,
             Err(EngineError::Shutdown)
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn relocating_points_at_existing_data_and_rechecks_it() {
+        let dir = temp_dir("engine-relocate");
+        let backend = FakeBackend::new(key(59));
+        backend.set_files(vec![file(0, "bundle/file-a.bin", 10)]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        // A missing directory is refused before the backend is touched.
+        assert!(
+            engine
+                .relocate_task(&outcome.task_id, dir.join("missing"))
+                .await
+                .is_err()
+        );
+        assert_eq!(engine.backend().count_calls("relocate_storage"), 0);
+
+        // Data already at the destination is the point, not a collision.
+        let archive = dir.join("archive");
+        std::fs::create_dir_all(archive.join("bundle")).expect("archive");
+        std::fs::write(archive.join("bundle/file-a.bin"), b"0123456789").expect("data");
+        engine
+            .relocate_task(&outcome.task_id, archive.clone())
+            .await
+            .expect("relocate");
+
+        assert_eq!(engine.backend().count_calls("relocate_storage"), 1);
+        assert_eq!(
+            engine.backend().count_calls("recheck"),
+            1,
+            "verify found data"
+        );
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].save_path, archive.to_string_lossy());
+        engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -74,6 +74,7 @@ pub(crate) enum Command {
     MoveStorage {
         task_id: TaskId,
         new_dir: String,
+        relocate: bool,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
     Remove {
@@ -652,9 +653,16 @@ async fn handle(
         Command::MoveStorage {
             task_id,
             new_dir,
+            relocate,
             reply,
         } => {
-            let _ = reply.send(move_storage(session, &state.keys, &task_id, &new_dir));
+            let _ = reply.send(move_storage(
+                session,
+                &state.keys,
+                &task_id,
+                &new_dir,
+                relocate,
+            ));
         }
         Command::Remove {
             task_id,
@@ -972,6 +980,7 @@ fn move_storage(
     keys: &HashMap<TaskId, TorrentKey>,
     task_id: &TaskId,
     new_dir: &str,
+    relocate: bool,
 ) -> Result<(), EngineError> {
     let handle = find_handle(session, keys, task_id)?;
     if handle.torrent_file().map_err(map_engine_error)?.is_none() {
@@ -981,7 +990,15 @@ fn move_storage(
             state: Some(TorrentState::FetchingMetadata),
         });
     }
-    handle.move_storage(new_dir, TorrentHandle::MOVE_FAIL_IF_EXIST);
+    // Relocate only repoints the save path at data already there;
+    // libtorrent then checks the files it finds. A plain move must
+    // never overwrite, hence fail-if-exist.
+    let mode = if relocate {
+        TorrentHandle::MOVE_RESET_SAVE_PATH
+    } else {
+        TorrentHandle::MOVE_FAIL_IF_EXIST
+    };
+    handle.move_storage(new_dir, mode);
     Ok(())
 }
 

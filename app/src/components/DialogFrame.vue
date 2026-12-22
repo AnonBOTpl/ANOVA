@@ -41,7 +41,6 @@ const frameStyle = computed(() => ({
   height: `${size.value.height}px`,
 }));
 
-let suppressOverlayClickUntil = 0;
 // Once the user drags or resizes the frame by hand, auto-height stops
 // second-guessing them for the rest of this dialog's life.
 let manualGeometry = false;
@@ -155,11 +154,9 @@ onUnmounted(() => {
   document.body.classList.remove("dialog-dragging", "dialog-resizing");
 });
 
-function onOverlayClick(): void {
-  if (performance.now() < suppressOverlayClickUntil) return;
-  emit("close");
-}
-
+// Form dialogs never close on a backdrop click: selecting text in a field
+// and releasing outside the frame must not throw the input away. Closing
+// is the close button, Cancel, or Escape in the owner.
 function startMove(event: PointerEvent): void {
   if (event.button !== 0) return;
   event.preventDefault();
@@ -194,7 +191,6 @@ function startMove(event: PointerEvent): void {
     document.body.classList.remove("dialog-dragging");
     if (moved) {
       manualGeometry = true;
-      suppressOverlayClickUntil = performance.now() + 150;
     }
   };
 
@@ -264,7 +260,6 @@ function startResize(direction: Direction, event: PointerEvent): void {
     document.body.classList.remove("dialog-resizing");
     if (moved) {
       manualGeometry = true;
-      suppressOverlayClickUntil = performance.now() + 150;
     }
   };
 
@@ -275,7 +270,7 @@ function startResize(direction: Direction, event: PointerEvent): void {
 </script>
 
 <template>
-  <div class="overlay" @click.self="onOverlayClick">
+  <div class="overlay">
     <div
       ref="frameEl"
       class="dialog framed"
