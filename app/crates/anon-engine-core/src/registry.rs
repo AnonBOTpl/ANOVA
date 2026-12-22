@@ -291,6 +291,27 @@ impl TaskRegistry {
         state.store.update(record)
     }
 
+    /// Re-points a stored record at another destination directory. Called
+    /// only after the engine confirmed the data actually moved there, so a
+    /// failed move leaves the old path durable. Idempotent.
+    pub fn set_save_path(&self, task_id: &TaskId, save_path: String) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.save_path == save_path {
+            return Ok(());
+        }
+        record.save_path = save_path;
+        state.store.update(record)
+    }
+
     pub fn record(&self, task_id: &TaskId) -> Option<TaskRecord> {
         self.lock()
             .store

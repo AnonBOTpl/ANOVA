@@ -71,6 +71,11 @@ pub(crate) enum Command {
         task_id: TaskId,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
+    MoveStorage {
+        task_id: TaskId,
+        new_dir: String,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
     Remove {
         task_id: TaskId,
         delete_data: bool,
@@ -286,11 +291,6 @@ fn activity_for(
             ActivityLevel::Warning,
             with_detail("Odrzucono dane wznowienia, dane zostaną sprawdzone"),
         ),
-        T::StorageMovedFailed => (
-            ActivityCategory::Error,
-            ActivityLevel::Error,
-            with_detail("Nie udało się przenieść danych"),
-        ),
         T::TorrentDeleteFailed => (
             ActivityCategory::Error,
             ActivityLevel::Error,
@@ -360,6 +360,10 @@ fn relay_alerts(
             kind,
             rbtorrent::AlertType::MetadataFailed | rbtorrent::AlertType::TorrentError
         );
+        let storage = matches!(
+            kind,
+            rbtorrent::AlertType::StorageMoved | rbtorrent::AlertType::StorageMovedFailed
+        );
         let tracker = matches!(
             kind,
             rbtorrent::AlertType::TrackerReply
@@ -369,7 +373,7 @@ fn relay_alerts(
                 | rbtorrent::AlertType::ScrapeFailed
         );
         let activity = activity_for(kind, raw);
-        if !metadata && !failed && !tracker && activity.is_none() {
+        if !metadata && !failed && !tracker && !storage && activity.is_none() {
             continue;
         }
         if session_wide(kind) {
@@ -416,11 +420,51 @@ fn relay_alerts(
                     message: raw.message(),
                 });
             }
+        } else if storage {
+            // The typed alert carries the new path / the failure; the core
+            // updates the record and the activity log from it, so no
+            // generic activity entry is sent for these two.
+            if let Some(sink) = sink {
+                match &alert {
+                    Alert::StorageMoved(moved) => {
+                        let _ = sink.send(BackendEvent::StorageMoved {
+                            task_id,
+                            save_path: moved.storage_path().into_owned(),
+                        });
+                    }
+                    Alert::StorageMovedFailed(failed) => {
+                        let _ = sink.send(BackendEvent::StorageMovedFailed {
+                            task_id,
+                            message: storage_failed_message(failed, raw),
+                        });
+                    }
+                    _ => {}
+                }
+            }
         } else if let Some(sink) = sink
             && let Some(update) = tracker_update(&alert, raw)
         {
             let _ = sink.send(BackendEvent::TrackerStatus { task_id, update });
         }
+    }
+}
+
+/// The fullest text a failed storage move carries: the error's own words,
+/// the file it stumbled on, or the raw alert message as a last resort.
+fn storage_failed_message(
+    failed: &rbtorrent::alerts::StorageMovedFailedAlert<'_>,
+    raw: &rbtorrent::RawAlert<'_>,
+) -> String {
+    let error = failed
+        .error()
+        .map(|error| error.message().to_owned())
+        .filter(|message| !message.trim().is_empty());
+    let file_path = failed.file_path().into_owned();
+    match (error, file_path.trim().is_empty()) {
+        (Some(error), false) => format!("{error} ({})", file_path.trim()),
+        (Some(error), true) => error,
+        (None, false) => format!("could not move {}", file_path.trim()),
+        (None, true) => raw.message(),
     }
 }
 
@@ -604,6 +648,13 @@ async fn handle(
         }
         Command::Reannounce { task_id, reply } => {
             let _ = reply.send(reannounce(session, &state.keys, &task_id));
+        }
+        Command::MoveStorage {
+            task_id,
+            new_dir,
+            reply,
+        } => {
+            let _ = reply.send(move_storage(session, &state.keys, &task_id, &new_dir));
         }
         Command::Remove {
             task_id,
@@ -909,6 +960,28 @@ fn reannounce(
     task_id: &TaskId,
 ) -> Result<(), EngineError> {
     find_handle(session, keys, task_id)?.force_reannounce(0, -1, 0);
+    Ok(())
+}
+
+/// Starts moving the task's data. `MOVE_FAIL_IF_EXIST` is the whole point:
+/// a file already at the destination fails the move instead of being
+/// overwritten, and the outcome arrives as a storage alert. The reply only
+/// says the engine accepted the request.
+fn move_storage(
+    session: &Session,
+    keys: &HashMap<TaskId, TorrentKey>,
+    task_id: &TaskId,
+    new_dir: &str,
+) -> Result<(), EngineError> {
+    let handle = find_handle(session, keys, task_id)?;
+    if handle.torrent_file().map_err(map_engine_error)?.is_none() {
+        return Err(EngineError::InvalidState {
+            task_id: task_id.clone(),
+            operation: "move_task",
+            state: Some(TorrentState::FetchingMetadata),
+        });
+    }
+    handle.move_storage(new_dir, TorrentHandle::MOVE_FAIL_IF_EXIST);
     Ok(())
 }
 

@@ -195,6 +195,9 @@ pub struct TaskDto {
     pub task_id: String,
     pub state: StateDto,
     pub save_path: String,
+    /// Destination while the task's data is being moved; `null` otherwise.
+    /// `savePath` still names the old directory until the move succeeds.
+    pub moving_to: Option<String>,
     pub paused: bool,
     pub files: Vec<FileDto>,
     pub downloaded_bytes: u64,
@@ -227,6 +230,7 @@ impl From<TorrentSnapshot> for TaskDto {
             task_id: task.task_id.to_string(),
             state: StateDto::from(task.state),
             save_path: task.save_path,
+            moving_to: task.moving_to,
             paused: task.paused,
             files: task.files.into_iter().map(FileDto::from).collect(),
             downloaded_bytes: task.downloaded_bytes,
@@ -406,6 +410,19 @@ pub enum EventKindDto {
     TaskRemoved {
         task_id: String,
     },
+    TaskMoveStarted {
+        task_id: String,
+        from: String,
+        to: String,
+    },
+    TaskMoved {
+        task_id: String,
+        save_path: String,
+    },
+    TaskMoveFailed {
+        task_id: String,
+        message: String,
+    },
     ActivityChanged {
         event: ActivityEvent,
     },
@@ -464,6 +481,21 @@ impl From<EngineEventKind> for EventKindDto {
             }
             EngineEventKind::TaskRemoved { task_id } => EventKindDto::TaskRemoved {
                 task_id: task_id.to_string(),
+            },
+            EngineEventKind::TaskMoveStarted { task_id, from, to } => {
+                EventKindDto::TaskMoveStarted {
+                    task_id: task_id.to_string(),
+                    from,
+                    to,
+                }
+            }
+            EngineEventKind::TaskMoved { task_id, save_path } => EventKindDto::TaskMoved {
+                task_id: task_id.to_string(),
+                save_path,
+            },
+            EngineEventKind::TaskMoveFailed { task_id, message } => EventKindDto::TaskMoveFailed {
+                task_id: task_id.to_string(),
+                message,
             },
             EngineEventKind::ActivityChanged { event } => EventKindDto::ActivityChanged { event },
             EngineEventKind::Shutdown => EventKindDto::Shutdown,
@@ -613,6 +645,7 @@ mod tests {
             task_id: TaskId::generate().expect("task id"),
             state: TorrentState::Downloading,
             save_path: "C:\\downloads".to_owned(),
+            moving_to: Some("D:\\archive".to_owned()),
             paused: false,
             files: Vec::new(),
             downloaded_bytes: 0,
@@ -630,6 +663,7 @@ mod tests {
             wanted_done_bytes: 0,
         });
         let json = serde_json::to_value(task).expect("task json");
+        assert_eq!(json["movingTo"], "D:\\archive");
         assert_eq!(json["seeds"], 7);
         assert_eq!(json["peers"], 3);
         assert_eq!(json["limits"]["downloadBps"], 0);

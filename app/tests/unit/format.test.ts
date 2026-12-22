@@ -12,6 +12,7 @@ import {
   progressWidth,
   stateLabel,
   taskMeta,
+  taskStateLabel,
   taskTitle,
   trackerStateLabel,
   trackerStateTone,
@@ -23,6 +24,7 @@ function task(overrides: Partial<TaskDto> = {}): TaskDto {
     taskId: "0123456789abcdef0123456789abcdef01234567",
     state: { type: "downloading" },
     savePath: "C:/Downloads",
+    movingTo: null,
     paused: false,
     files: [],
     downloadedBytes: 0,
@@ -160,4 +162,9 @@ test("eta is only shown when the estimate is not a guess", () => {
     ),
     "2 min",
   );
+});
+
+test("taskStateLabel: a move in flight outranks the torrent state", () => {
+  assert.equal(taskStateLabel(task()), "Pobieranie");
+  assert.equal(taskStateLabel(task({ movingTo: "D:/archive" })), "Przenoszenie…");
 });

@@ -20,6 +20,7 @@ const MiB = 1024 ** 2;
 function task(partial: Partial<TaskDto> & Pick<TaskDto, "taskId" | "state">): TaskDto {
   return {
     savePath: "C:\\Users\\Admin\\Downloads",
+    movingTo: null,
     paused: false,
     files: [],
     downloadedBytes: 0,
@@ -336,6 +337,17 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       if (found) {
         found.paused = command === "pause";
         found.state = { type: command === "pause" ? "paused" : "downloading" };
+      }
+      return undefined as T;
+    }
+    case "move_task": {
+      const found = tasks.find((item) => item.taskId === args?.taskId);
+      const newDir = typeof args?.newDir === "string" ? args.newDir : "";
+      if (found && newDir) {
+        found.movingTo = newDir;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        found.savePath = newDir;
+        found.movingTo = null;
       }
       return undefined as T;
     }

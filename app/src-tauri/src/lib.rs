@@ -766,6 +766,23 @@ async fn reannounce(state: tauri::State<'_, AppState>, task_id: String) -> Resul
         .map_err(IpcError::from)
 }
 
+/// Moves the task's data to `new_dir`. Resolves when the move finishes;
+/// while it runs the snapshot carries `movingTo` and conflicting commands
+/// for the task are refused by the engine.
+#[tauri::command]
+async fn move_task(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    new_dir: String,
+) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .move_task(&task_id, PathBuf::from(new_dir))
+        .await
+        .map_err(IpcError::from)
+}
+
 #[tauri::command]
 async fn remove(
     state: tauri::State<'_, AppState>,
@@ -1077,6 +1094,7 @@ pub fn run() {
             resume,
             recheck,
             reannounce,
+            move_task,
             remove,
             files,
             set_selection,

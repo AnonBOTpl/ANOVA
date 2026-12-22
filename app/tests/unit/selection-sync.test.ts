@@ -14,6 +14,7 @@ function task(selected: boolean[]): TaskDto {
     taskId: "task-1",
     state: { type: "downloading" },
     savePath: "C:\\downloads",
+    movingTo: null,
     paused: false,
     files: selected.map((isSelected, index) => ({
       index,

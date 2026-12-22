@@ -79,6 +79,13 @@ pub enum BackendEvent {
         task_id: TaskId,
         update: TrackerStatusUpdate,
     },
+    /// Storage was moved; `save_path` is the new destination directory as
+    /// the engine reports it. The durable record is updated only now, never
+    /// when the move is merely requested.
+    StorageMoved { task_id: TaskId, save_path: String },
+    /// Moving storage failed; the data and the old `save_path` stay as they
+    /// were (libtorrent moves with fail-if-exist, so nothing is overwritten).
+    StorageMovedFailed { task_id: TaskId, message: String },
     /// A detailed activity event (peer, piece, hash, file, session).
     /// `task_id` is `None` for session-wide events.
     Activity {
@@ -123,6 +130,13 @@ pub trait Backend: Send + Sync + 'static {
 
     /// Forces an immediate announce to every tracker.
     fn reannounce<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    /// Starts moving the task's data to `new_dir`. Resolves once the engine
+    /// accepted the move; the outcome arrives later as
+    /// [`BackendEvent::StorageMoved`] or
+    /// [`BackendEvent::StorageMovedFailed`]. Existing files at the
+    /// destination must never be overwritten.
+    fn move_storage<'a>(&'a self, task_id: &'a TaskId, new_dir: String) -> EngineFuture<'a, ()>;
 
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()>;
 

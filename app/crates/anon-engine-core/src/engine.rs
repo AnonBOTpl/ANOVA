@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::activity::{ActivityCategory, ActivityLevel, ActivityLog};
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
@@ -57,6 +57,14 @@ pub trait TorrentEngine {
 
     /// Forces an immediate announce to every tracker.
     fn reannounce<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
+
+    /// Moves the task's data to `new_dir` and makes it the durable
+    /// `save_path`. Always moves the data (there is no path-only mode), an
+    /// active task is paused for the move and resumed afterwards, and the
+    /// record is updated only after the engine confirms the move. Resolves
+    /// when the move finishes; while it runs the snapshot carries
+    /// `moving_to` and conflicting actions are refused.
+    fn move_task<'a>(&'a self, task_id: &'a TaskId, new_dir: PathBuf) -> EngineFuture<'a, ()>;
 
     /// Removes the task. Downloaded data is deleted only when `delete_data` is
     /// explicitly set.
@@ -107,6 +115,19 @@ type TrackerStatuses = Arc<Mutex<HashMap<TaskId, HashMap<String, TrackerStatus>>
 /// Merged activity entries, shared with the event pump.
 type Activity = Arc<Mutex<ActivityLog>>;
 
+/// One in-flight move of a task's data. The entry exists from validation
+/// until the record and the pause intent are settled, which is exactly the
+/// window in which conflicting actions must be refused. The pump takes the
+/// waiter when the storage alert arrives; the entry itself is removed by
+/// the move, after the outcome is applied.
+struct MoveState {
+    target: String,
+    waiter: Option<oneshot::Sender<Result<String, String>>>,
+}
+
+/// In-flight moves, shared with the event pump.
+type Moves = Arc<Mutex<HashMap<TaskId, MoveState>>>;
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -130,6 +151,7 @@ pub struct EngineService<B: Backend> {
     /// Shared with the event pump, which merges tracker alerts into it.
     tracker_statuses: TrackerStatuses,
     activity: Activity,
+    moves: Moves,
     closed: AtomicBool,
 }
 
@@ -156,6 +178,7 @@ impl<B: Backend> EngineService<B> {
         let previews = Arc::new(Mutex::new(HashMap::new()));
         let tracker_statuses: TrackerStatuses = Arc::new(Mutex::new(HashMap::new()));
         let activity: Activity = Arc::new(Mutex::new(ActivityLog::new()));
+        let moves: Moves = Arc::new(Mutex::new(HashMap::new()));
         let (sink, receiver) = mpsc::unbounded_channel();
         backend.set_event_sink(sink);
         let pump = tokio::spawn(forward_backend_events(
@@ -163,6 +186,7 @@ impl<B: Backend> EngineService<B> {
             Arc::clone(&previews),
             Arc::clone(&tracker_statuses),
             Arc::clone(&activity),
+            Arc::clone(&moves),
             receiver,
         ));
         Ok(EngineService {
@@ -175,6 +199,7 @@ impl<B: Backend> EngineService<B> {
             previews,
             tracker_statuses,
             activity,
+            moves,
             closed: AtomicBool::new(false),
         })
     }
@@ -238,6 +263,24 @@ impl<B: Backend> EngineService<B> {
                     "Usunięto zadanie",
                 );
             }
+            EngineEventKind::TaskMoveStarted { task_id, to, .. } => self.record_activity(
+                Some(task_id),
+                ActivityCategory::Task,
+                ActivityLevel::Info,
+                format!("Przenoszenie danych do {to}"),
+            ),
+            EngineEventKind::TaskMoved { task_id, save_path } => self.record_activity(
+                Some(task_id),
+                ActivityCategory::Task,
+                ActivityLevel::Info,
+                format!("Przeniesiono dane do {save_path}"),
+            ),
+            EngineEventKind::TaskMoveFailed { task_id, message } => self.record_activity(
+                Some(task_id),
+                ActivityCategory::Error,
+                ActivityLevel::Error,
+                format!("Nie udało się przenieść danych: {message}"),
+            ),
             _ => {}
         }
     }
@@ -255,6 +298,28 @@ impl<B: Backend> EngineService<B> {
             .unwrap_or_else(PoisonError::into_inner)
             .push(task_id, category, level, message, now_secs());
         self.publish(EngineEventKind::ActivityChanged { event });
+    }
+
+    /// Refuses an action that would fight an in-flight move of the task's
+    /// data (remove, pause/resume, recheck, selection, another move).
+    fn ensure_not_moving(
+        &self,
+        task_id: &TaskId,
+        operation: &'static str,
+    ) -> Result<(), EngineError> {
+        if self
+            .moves
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(task_id)
+        {
+            return Err(EngineError::InvalidState {
+                task_id: task_id.clone(),
+                operation,
+                state: None,
+            });
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -767,6 +832,7 @@ impl<B: Backend> EngineService<B> {
 
     async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
+        self.ensure_not_moving(task_id, "cancel_add")?;
         let record = self.record(task_id)?;
         if self.registry.is_adding(task_id) {
             // The identifier is durable but the engine may not have the torrent
@@ -835,6 +901,9 @@ impl<B: Backend> EngineService<B> {
 
     async fn pause_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
+        // Even the idempotent path is refused: the transient pause of a
+        // move must not turn into the user's durable intent.
+        self.ensure_not_moving(task_id, "pause")?;
         let record = self.record(task_id)?;
         if record.paused {
             return Ok(());
@@ -850,6 +919,7 @@ impl<B: Backend> EngineService<B> {
 
     async fn resume_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
+        self.ensure_not_moving(task_id, "resume")?;
         let record = self.record(task_id)?;
         if !record.paused {
             return Ok(());
@@ -865,6 +935,7 @@ impl<B: Backend> EngineService<B> {
 
     async fn recheck_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
+        self.ensure_not_moving(task_id, "recheck")?;
         self.record(task_id)?;
         // libtorrent can only recheck a torrent whose metadata it knows. The
         // window hides this action in that state, but IPC must not trust it.
@@ -886,6 +957,7 @@ impl<B: Backend> EngineService<B> {
 
     async fn remove_impl(&self, task_id: &TaskId, delete_data: bool) -> Result<(), EngineError> {
         self.ensure_running()?;
+        self.ensure_not_moving(task_id, "remove")?;
         self.record(task_id)?;
         if self.registry.is_adding(task_id) {
             return Err(EngineError::InvalidState {
@@ -913,6 +985,190 @@ impl<B: Backend> EngineService<B> {
         Ok(())
     }
 
+    async fn move_task_impl(&self, task_id: &TaskId, new_dir: PathBuf) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        let record = self.record(task_id)?;
+        if self.registry.is_adding(task_id) {
+            return Err(EngineError::InvalidState {
+                task_id: task_id.clone(),
+                operation: "move_task",
+                state: None,
+            });
+        }
+        // Without metadata the file list (and with it the name the data has
+        // on disk) is unknown, so neither the conflict check nor the move
+        // itself can be trusted. A magnet still fetching metadata is refused
+        // here, not by the window.
+        let files = self.backend.files(task_id).await?;
+        if files.is_empty() {
+            return Err(EngineError::InvalidState {
+                task_id: task_id.clone(),
+                operation: "move_task",
+                state: Some(TorrentState::FetchingMetadata),
+            });
+        }
+        let roots = torrent_roots(&files);
+        let target_text = new_dir
+            .to_str()
+            .ok_or_else(|| EngineError::invalid_input("save_path", "the path is not valid UTF-8"))?
+            .trim()
+            .to_owned();
+        if target_text.is_empty() {
+            return Err(EngineError::invalid_input(
+                "save_path",
+                "the destination directory must not be empty",
+            ));
+        }
+
+        // Register before validating and pausing: from here on the snapshot
+        // shows `moving_to` and conflicting actions are refused, including
+        // a second move of the same task.
+        let (waiter_tx, waiter_rx) = oneshot::channel();
+        {
+            let mut moves = self.moves.lock().unwrap_or_else(PoisonError::into_inner);
+            if moves.contains_key(task_id) {
+                return Err(EngineError::InvalidState {
+                    task_id: task_id.clone(),
+                    operation: "move_task",
+                    state: None,
+                });
+            }
+            moves.insert(
+                task_id.clone(),
+                MoveState {
+                    target: target_text.clone(),
+                    waiter: Some(waiter_tx),
+                },
+            );
+        }
+        let target = match validate_move_target(&record.save_path, &roots, &new_dir) {
+            Ok(target) => target,
+            Err(error) => {
+                self.finish_move(task_id);
+                return Err(error);
+            }
+        };
+        // The record may have changed while the destination was checked;
+        // moving data the record no longer describes would strand it.
+        match self.record(task_id) {
+            Ok(current) if current.save_path == record.save_path => {}
+            Ok(_) => {
+                self.finish_move(task_id);
+                return Err(EngineError::InvalidState {
+                    task_id: task_id.clone(),
+                    operation: "move_task",
+                    state: None,
+                });
+            }
+            Err(error) => {
+                self.finish_move(task_id);
+                return Err(error);
+            }
+        }
+
+        self.publish(EngineEventKind::TaskMoveStarted {
+            task_id: task_id.clone(),
+            from: record.save_path.clone(),
+            to: target.clone(),
+        });
+        // Transient pause: the durable intent in the record is untouched,
+        // so a restart during the move restores the user's choice, and an
+        // already paused task stays paused afterwards.
+        let resume_after = !record.paused;
+        if resume_after && let Err(error) = self.backend.pause(task_id).await {
+            self.finish_move(task_id);
+            self.publish(EngineEventKind::TaskMoveFailed {
+                task_id: task_id.clone(),
+                message: error.to_string(),
+            });
+            return Err(error);
+        }
+        if let Err(error) = self.backend.move_storage(task_id, target.clone()).await {
+            self.finish_move(task_id);
+            self.resume_after_move(task_id, resume_after).await;
+            self.publish(EngineEventKind::TaskMoveFailed {
+                task_id: task_id.clone(),
+                message: error.to_string(),
+            });
+            return Err(error);
+        }
+
+        // The move is only done when the engine says so. Until then the
+        // record still names the old directory, which is also where the
+        // data stays when the move fails.
+        let outcome = waiter_rx
+            .await
+            .unwrap_or_else(|_| Err("the engine stopped before confirming the move".to_owned()));
+        match outcome {
+            Ok(reported) => {
+                let save_path = if reported.trim().is_empty() {
+                    target.clone()
+                } else {
+                    trim_trailing_separators(reported.trim())
+                };
+                if let Err(error) = self.registry.set_save_path(task_id, save_path.clone()) {
+                    // The data moved but the record could not follow. Say
+                    // exactly that instead of pretending the move failed:
+                    // the old path in the record no longer holds the data.
+                    self.finish_move(task_id);
+                    self.resume_after_move(task_id, resume_after).await;
+                    let message = format!(
+                        "data moved to {save_path}, but the new directory could not be saved: {error}"
+                    );
+                    self.publish(EngineEventKind::TaskMoveFailed {
+                        task_id: task_id.clone(),
+                        message: message.clone(),
+                    });
+                    return Err(EngineError::Storage { message });
+                }
+                self.finish_move(task_id);
+                self.publish(EngineEventKind::TaskMoved {
+                    task_id: task_id.clone(),
+                    save_path,
+                });
+                self.resume_after_move(task_id, resume_after).await;
+                Ok(())
+            }
+            Err(message) => {
+                self.finish_move(task_id);
+                self.resume_after_move(task_id, resume_after).await;
+                self.publish(EngineEventKind::TaskMoveFailed {
+                    task_id: task_id.clone(),
+                    message: message.clone(),
+                });
+                Err(EngineError::Engine { message })
+            }
+        }
+    }
+
+    fn finish_move(&self, task_id: &TaskId) {
+        self.moves
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(task_id);
+    }
+
+    /// Undoes the transient pause of a move. A failure here does not undo
+    /// the move, so it is reported as a task error instead of replacing the
+    /// move's own outcome.
+    async fn resume_after_move(&self, task_id: &TaskId, resume_after: bool) {
+        if !resume_after {
+            return;
+        }
+        if let Err(error) = self.backend.resume(task_id).await {
+            self.publish(EngineEventKind::TaskError {
+                task_id: task_id.clone(),
+                message: format!("could not resume the task after moving its data: {error}"),
+            });
+            self.record_activity(
+                Some(task_id),
+                ActivityCategory::Error,
+                ActivityLevel::Error,
+                "Nie udało się wznowić zadania po przeniesieniu danych",
+            );
+        }
+    }
+
     async fn files_impl(&self, task_id: &TaskId) -> Result<Vec<FileEntry>, EngineError> {
         self.ensure_running()?;
         self.record(task_id)?;
@@ -925,6 +1181,7 @@ impl<B: Backend> EngineService<B> {
         selection: FileSelection,
     ) -> Result<(), EngineError> {
         self.ensure_running()?;
+        self.ensure_not_moving(task_id, "set_selection")?;
         self.record(task_id)?;
         let files = self.backend.files(task_id).await?;
         selection.validate(files.len())?;
@@ -1003,6 +1260,12 @@ impl<B: Backend> EngineService<B> {
         let sequence = self.bus.sequence();
         let mut tasks = Vec::new();
         for record in self.registry.records() {
+            let moving_to = self
+                .moves
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&record.task_id)
+                .map(|state| state.target.clone());
             let status = self.backend.status(&record.task_id).await?;
             let task = match status {
                 Some(status) => TorrentSnapshot {
@@ -1013,6 +1276,7 @@ impl<B: Backend> EngineService<B> {
                         status.error.as_deref(),
                     ),
                     save_path: record.save_path.clone(),
+                    moving_to: moving_to.clone(),
                     paused: record.paused,
                     files: self.backend.files(&record.task_id).await?,
                     downloaded_bytes: status.downloaded_bytes,
@@ -1035,6 +1299,7 @@ impl<B: Backend> EngineService<B> {
                     task_id: record.task_id.clone(),
                     state: TorrentState::NotRunning,
                     save_path: record.save_path.clone(),
+                    moving_to,
                     paused: record.paused,
                     files: Vec::new(),
                     downloaded_bytes: 0,
@@ -1121,12 +1386,15 @@ async fn forward_backend_events(
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
     tracker_statuses: TrackerStatuses,
     activity: Activity,
+    moves: Moves,
     mut receiver: mpsc::UnboundedReceiver<BackendEvent>,
 ) {
     while let Some(event) = receiver.recv().await {
         let preview_task = match &event {
             BackendEvent::MetadataReceived { task_id, .. }
             | BackendEvent::TorrentError { task_id, .. }
+            | BackendEvent::StorageMoved { task_id, .. }
+            | BackendEvent::StorageMovedFailed { task_id, .. }
             | BackendEvent::TrackerStatus { task_id, .. } => Some(task_id.clone()),
             BackendEvent::Activity { task_id, .. } => task_id.clone(),
         };
@@ -1171,6 +1439,54 @@ async fn forward_backend_events(
                     message.clone(),
                 );
                 EngineEventKind::TaskError { task_id, message }
+            }
+            BackendEvent::StorageMoved { task_id, save_path } => {
+                // The move itself updates the record, resumes the task and
+                // publishes the outcome; the pump only hands the alert over.
+                // A success nobody waits for (a stray alert) still belongs
+                // in the log, but must not claim the record followed.
+                let waiter = moves
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_mut(&task_id)
+                    .and_then(|state| state.waiter.take());
+                match waiter {
+                    Some(waiter) => {
+                        let _ = waiter.send(Ok(save_path));
+                    }
+                    None => record(
+                        Some(&task_id),
+                        ActivityCategory::Task,
+                        ActivityLevel::Info,
+                        format!("Przeniesiono dane do {save_path}"),
+                    ),
+                }
+                for entry in pending_activity {
+                    bus.publish(EngineEventKind::ActivityChanged { event: entry });
+                }
+                continue;
+            }
+            BackendEvent::StorageMovedFailed { task_id, message } => {
+                let waiter = moves
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_mut(&task_id)
+                    .and_then(|state| state.waiter.take());
+                match waiter {
+                    Some(waiter) => {
+                        let _ = waiter.send(Err(message));
+                    }
+                    None => record(
+                        Some(&task_id),
+                        ActivityCategory::Error,
+                        ActivityLevel::Error,
+                        format!("Nie udało się przenieść danych: {message}"),
+                    ),
+                }
+                for entry in pending_activity {
+                    bus.publish(EngineEventKind::ActivityChanged { event: entry });
+                }
+                continue;
             }
             BackendEvent::Activity {
                 task_id,
@@ -1225,6 +1541,170 @@ async fn forward_backend_events(
             bus.publish(EngineEventKind::ActivityChanged { event: entry });
         }
     }
+}
+
+/// Top-level names the torrent's data has inside `save_path`: the folder of
+/// a multi-file torrent, or the file itself. These are what would collide
+/// at the destination.
+fn torrent_roots(files: &[FileEntry]) -> Vec<String> {
+    let mut roots: Vec<String> = Vec::new();
+    for file in files {
+        if let Some(root) = file
+            .path
+            .split(['/', '\\'])
+            .find(|part| !part.is_empty() && *part != ".")
+            && !roots.iter().any(|known| known == root)
+        {
+            roots.push(root.to_owned());
+        }
+    }
+    roots
+}
+
+/// A path reduced for comparison: absolute, `.`/`..` resolved, separators
+/// unified and case folded (Windows paths are case-insensitive). Existing
+/// paths go through `canonicalize`, so a symlink or a `\\?\` prefix cannot
+/// disguise the same directory as a different one.
+fn comparable_path(path: &Path) -> String {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        let text = canonical.to_string_lossy().replace('\\', "/");
+        let text = text.strip_prefix("//?/").unwrap_or(&text);
+        let text = text.strip_prefix("UNC/").unwrap_or(text);
+        return text.trim_end_matches('/').to_lowercase();
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::Prefix(prefix) => {
+                parts.push(
+                    prefix
+                        .as_os_str()
+                        .to_string_lossy()
+                        .trim_end_matches(['\\', '/'])
+                        .to_owned(),
+                );
+            }
+            std::path::Component::RootDir | std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::Normal(part) => {
+                parts.push(part.to_string_lossy().into_owned());
+            }
+        }
+    }
+    parts.join("/").to_lowercase()
+}
+
+fn path_within(child: &str, parent: &str) -> bool {
+    child == parent || child.starts_with(&format!("{parent}/"))
+}
+
+fn trim_trailing_separators(path: &str) -> String {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        // A drive root keeps its separator: "C:\" is not "C:".
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Checks a move destination and creates it when missing. Returns the
+/// directory as it should be stored. Nothing is moved here; this only
+/// refuses destinations that would overwrite data, swallow the task into
+/// itself, or turn out to be the directory the task already lives in. The
+/// engine's fail-if-exist move remains the backstop for races after this
+/// check.
+fn validate_move_target(
+    current_save_path: &str,
+    roots: &[String],
+    new_dir: &Path,
+) -> Result<String, EngineError> {
+    let invalid = |reason: String| EngineError::invalid_input("save_path", reason);
+    let current = comparable_path(Path::new(current_save_path));
+    let destination = comparable_path(new_dir);
+    if destination == current {
+        return Err(invalid(
+            "the task already lives in this directory".to_owned(),
+        ));
+    }
+    let old_roots: Vec<String> = roots
+        .iter()
+        .map(|root| comparable_path(&Path::new(current_save_path).join(root)))
+        .collect();
+    if old_roots.iter().any(|root| path_within(&destination, root)) {
+        return Err(invalid(
+            "the destination is inside the task's own data".to_owned(),
+        ));
+    }
+    // Checked before creating anything, including through the nearest
+    // existing ancestor, so a rejected destination inside the task's own
+    // data does not leave a new folder behind in it.
+    let mut probe = new_dir;
+    loop {
+        if probe.exists() {
+            let probe_text = comparable_path(probe);
+            if old_roots.iter().any(|root| path_within(&probe_text, root)) {
+                return Err(invalid(
+                    "the destination is inside the task's own data".to_owned(),
+                ));
+            }
+            break;
+        }
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => break,
+        }
+    }
+    if new_dir.exists() && !new_dir.is_dir() {
+        return Err(invalid(format!(
+            "{} exists and is not a directory",
+            new_dir.display()
+        )));
+    }
+    std::fs::create_dir_all(new_dir)
+        .map_err(|error| invalid(format!("could not create {}: {error}", new_dir.display())))?;
+    // Now that it exists, canonical comparison catches symlinks the lexical
+    // check could not see.
+    let destination = comparable_path(new_dir);
+    if destination == current {
+        return Err(invalid(
+            "the task already lives in this directory".to_owned(),
+        ));
+    }
+    if old_roots.iter().any(|root| path_within(&destination, root)) {
+        return Err(invalid(
+            "the destination is inside the task's own data".to_owned(),
+        ));
+    }
+    for root in roots {
+        let target = new_dir.join(root);
+        if target.symlink_metadata().is_ok() {
+            return Err(invalid(format!(
+                "{} already exists; moving there would overwrite it",
+                target.display()
+            )));
+        }
+        // libtorrent's part file for unfinished pieces lives next to the
+        // data; a leftover with this task's name is a collision too.
+        let part_file = new_dir.join(format!(".{root}.parts"));
+        if part_file.symlink_metadata().is_ok() {
+            return Err(invalid(format!(
+                "{} already exists; moving there would overwrite it",
+                part_file.display()
+            )));
+        }
+    }
+    let text = new_dir
+        .to_str()
+        .ok_or_else(|| invalid("the path is not valid UTF-8".to_owned()))?;
+    Ok(trim_trailing_separators(text.trim()))
 }
 
 fn into_source(input: AddInput) -> Result<TorrentSource, EngineError> {
@@ -1282,6 +1762,10 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 
     fn reannounce<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
         Box::pin(self.reannounce_impl(task_id))
+    }
+
+    fn move_task<'a>(&'a self, task_id: &'a TaskId, new_dir: PathBuf) -> EngineFuture<'a, ()> {
+        Box::pin(self.move_task_impl(task_id, new_dir))
     }
 
     fn remove<'a>(&'a self, task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {
@@ -1349,7 +1833,7 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 mod tests {
     use super::*;
     use crate::backend::BackendStatus;
-    use crate::fake::{AddBehaviour, FakeBackend};
+    use crate::fake::{AddBehaviour, FakeBackend, MoveBehaviour};
     use crate::test_support::temp_dir;
     use crate::{EngineState, FileEntry, TorrentKey};
     use std::sync::Arc;
@@ -2608,6 +3092,337 @@ mod tests {
             Err(EngineError::Shutdown)
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn moving_a_task_updates_the_record_only_after_success_and_resumes_it() {
+        let dir = temp_dir("engine-move");
+        let backend = FakeBackend::new(key(51));
+        backend.set_files(vec![file(0, "bundle/file-a.bin", 10)]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        let archive = dir.join("archive");
+        engine
+            .move_task(&outcome.task_id, archive.clone())
+            .await
+            .expect("move");
+
+        assert_eq!(
+            engine.backend().last_move().as_deref(),
+            Some(archive.to_string_lossy().as_ref())
+        );
+        assert_eq!(engine.backend().count_calls("pause"), 1, "transient pause");
+        assert_eq!(engine.backend().count_calls("move_storage"), 1);
+        assert_eq!(engine.backend().count_calls("resume"), 1, "resumed after");
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].save_path, archive.to_string_lossy());
+        assert_eq!(snapshot.tasks[0].moving_to, None);
+        assert!(!snapshot.tasks[0].paused, "pause intent unchanged");
+        assert!(
+            snapshot
+                .activity
+                .iter()
+                .any(|event| event.message.starts_with("Przeniesiono dane do")),
+            "the finished move is in the activity log: {:?}",
+            snapshot.activity
+        );
+        engine.shutdown().await.expect("shutdown");
+
+        // The new directory is durable: a restart restores from there.
+        let restored =
+            EngineService::open(FakeBackend::new(key(51)), &dir, SessionLimits::unlimited())
+                .await
+                .expect("reopen");
+        let snapshot = restored.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].save_path, archive.to_string_lossy());
+        restored.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_move_keeps_the_old_record_and_resumes_the_task() {
+        let dir = temp_dir("engine-move-failed");
+        let backend = FakeBackend::new(key(52));
+        backend.set_files(vec![file(0, "bundle/file-a.bin", 10)]);
+        backend.set_move_behaviour(MoveBehaviour::Fail("disk full".to_owned()));
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        match engine
+            .move_task(&outcome.task_id, dir.join("archive"))
+            .await
+        {
+            Err(EngineError::Engine { message }) => assert_eq!(message, "disk full"),
+            other => panic!("expected the engine failure, got {other:?}"),
+        }
+        assert_eq!(engine.backend().count_calls("pause"), 1);
+        assert_eq!(
+            engine.backend().count_calls("resume"),
+            1,
+            "resumed after failure"
+        );
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(
+            snapshot.tasks[0].save_path,
+            dir.join("downloads").to_string_lossy(),
+            "the record still names the old directory"
+        );
+        assert_eq!(snapshot.tasks[0].moving_to, None);
+        assert!(
+            snapshot.activity.iter().any(|event| {
+                event.level == crate::ActivityLevel::Error && event.message.contains("disk full")
+            }),
+            "the failure is in the activity log: {:?}",
+            snapshot.activity
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_move_never_waits_for_an_alert() {
+        let dir = temp_dir("engine-move-rejected");
+        let backend = FakeBackend::new(key(53));
+        backend.set_files(vec![file(0, "bundle/file-a.bin", 10)]);
+        backend.set_move_behaviour(MoveBehaviour::Reject("no such torrent".to_owned()));
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        assert!(
+            engine
+                .move_task(&outcome.task_id, dir.join("archive"))
+                .await
+                .is_err()
+        );
+        assert_eq!(engine.backend().count_calls("resume"), 1);
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].moving_to, None);
+        assert_eq!(
+            snapshot.tasks[0].save_path,
+            dir.join("downloads").to_string_lossy()
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_paused_task_stays_paused_after_a_move() {
+        let dir = temp_dir("engine-move-paused");
+        let backend = FakeBackend::new(key(54));
+        backend.set_files(vec![file(0, "bundle/file-a.bin", 10)]);
+        let engine = service(&dir, backend).await;
+        let mut add_options = options(&dir);
+        add_options.paused = true;
+        let outcome = engine.add(magnet(), add_options).await.expect("add");
+        engine.backend().clear_calls();
+
+        engine
+            .move_task(&outcome.task_id, dir.join("archive"))
+            .await
+            .expect("move");
+        assert_eq!(engine.backend().count_calls("pause"), 0);
+        assert_eq!(
+            engine.backend().count_calls("resume"),
+            0,
+            "no surprise resume"
+        );
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert!(snapshot.tasks[0].paused);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn conflicting_actions_are_refused_while_a_move_runs() {
+        let dir = temp_dir("engine-move-blocks");
+        let backend = FakeBackend::new(key(55));
+        backend.set_files(vec![file(0, "bundle/file-a.bin", 10)]);
+        backend.set_move_behaviour(MoveBehaviour::Manual);
+        let engine = Arc::new(service(&dir, backend).await);
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        let archive = dir.join("archive");
+        let moving = {
+            let engine = Arc::clone(&engine);
+            let task_id = outcome.task_id.clone();
+            let archive = archive.clone();
+            tokio::spawn(async move { engine.move_task(&task_id, archive).await })
+        };
+        // Wait until the move is visibly in flight.
+        let snapshot = loop {
+            let snapshot = engine.snapshot().await.expect("snapshot");
+            if snapshot.tasks[0].moving_to.is_some() {
+                break snapshot;
+            }
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(
+            snapshot.tasks[0].moving_to.as_deref(),
+            Some(archive.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            snapshot.tasks[0].save_path,
+            dir.join("downloads").to_string_lossy(),
+            "the old path stays until the alert"
+        );
+        assert_eq!(engine.backend().count_calls("pause"), 1, "transient pause");
+
+        for operation in ["pause", "resume", "remove", "recheck", "move_task"] {
+            let result = match operation {
+                "pause" => engine.pause(&outcome.task_id).await,
+                "resume" => engine.resume(&outcome.task_id).await,
+                "remove" => engine.remove(&outcome.task_id, false).await,
+                "recheck" => engine.recheck(&outcome.task_id).await,
+                _ => {
+                    engine
+                        .move_task(&outcome.task_id, dir.join("elsewhere"))
+                        .await
+                }
+            };
+            match result {
+                Err(EngineError::InvalidState { operation: got, .. }) => {
+                    assert_eq!(got, operation)
+                }
+                other => panic!("{operation} during a move: expected invalid state, got {other:?}"),
+            }
+        }
+        assert_eq!(engine.backend().count_calls("remove"), 0);
+        assert_eq!(engine.backend().count_calls("move_storage"), 1);
+
+        engine.backend().emit(BackendEvent::StorageMoved {
+            task_id: outcome.task_id.clone(),
+            save_path: archive.to_string_lossy().into_owned(),
+        });
+        moving.await.expect("move task").expect("move");
+        assert_eq!(engine.backend().count_calls("resume"), 1);
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].save_path, archive.to_string_lossy());
+        assert_eq!(snapshot.tasks[0].moving_to, None);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn move_validation_refuses_collisions_and_itself() {
+        let dir = temp_dir("engine-move-validation");
+        let backend = FakeBackend::new(key(56));
+        backend.set_files(vec![
+            file(0, "bundle/file-a.bin", 10),
+            file(1, "bundle/file-b.bin", 20),
+        ]);
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        // The directory it already lives in, spelled with a trailing slash.
+        let same = dir.join("downloads").join("");
+        assert!(matches!(
+            engine.move_task(&outcome.task_id, same).await,
+            Err(EngineError::InvalidInput {
+                field: "save_path",
+                ..
+            })
+        ));
+        // Inside its own data; the rejected folder must not be created.
+        let inside = dir.join("downloads/bundle/sub");
+        assert!(matches!(
+            engine.move_task(&outcome.task_id, inside.clone()).await,
+            Err(EngineError::InvalidInput {
+                field: "save_path",
+                ..
+            })
+        ));
+        assert!(!inside.exists(), "nothing created inside the data");
+        // A destination that already holds a folder with the torrent's name.
+        let archive = dir.join("archive");
+        std::fs::create_dir_all(archive.join("bundle")).expect("archive bundle");
+        std::fs::write(archive.join("bundle/keep.txt"), b"keep").expect("sentinel");
+        assert!(matches!(
+            engine.move_task(&outcome.task_id, archive.clone()).await,
+            Err(EngineError::InvalidInput {
+                field: "save_path",
+                ..
+            })
+        ));
+        assert_eq!(
+            std::fs::read(archive.join("bundle/keep.txt")).expect("sentinel stays"),
+            b"keep"
+        );
+        // A destination that is a file, not a directory.
+        let not_a_dir = dir.join("file.txt");
+        std::fs::write(&not_a_dir, b"x").expect("file");
+        assert!(matches!(
+            engine.move_task(&outcome.task_id, not_a_dir).await,
+            Err(EngineError::InvalidInput {
+                field: "save_path",
+                ..
+            })
+        ));
+
+        assert_eq!(
+            engine.backend().count_calls("move_storage"),
+            0,
+            "validation happens before the engine is asked"
+        );
+        assert_eq!(engine.backend().count_calls("pause"), 0);
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].moving_to, None);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_task_without_metadata_cannot_move() {
+        let dir = temp_dir("engine-move-metadata");
+        let backend = FakeBackend::new(key(57));
+        // No files: a magnet whose metadata has not arrived.
+        let engine = service(&dir, backend).await;
+        let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
+        engine.backend().clear_calls();
+
+        match engine
+            .move_task(&outcome.task_id, dir.join("archive"))
+            .await
+        {
+            Err(EngineError::InvalidState {
+                operation, state, ..
+            }) => {
+                assert_eq!(operation, "move_task");
+                assert_eq!(state, Some(TorrentState::FetchingMetadata));
+            }
+            other => panic!("expected invalid state, got {other:?}"),
+        }
+        assert_eq!(engine.backend().count_calls("move_storage"), 0);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn torrent_roots_are_the_top_level_names() {
+        let files = vec![
+            file(0, "bundle/file-a.bin", 10),
+            file(1, "bundle/sub/file-b.bin", 20),
+            file(2, "readme.txt", 1),
+        ];
+        assert_eq!(torrent_roots(&files), vec!["bundle", "readme.txt"]);
+    }
+
+    #[test]
+    fn comparable_paths_fold_case_and_separators() {
+        assert_eq!(
+            comparable_path(Path::new("C:\\Downloads\\")),
+            comparable_path(Path::new("c:/downloads"))
+        );
+        assert!(path_within(
+            "c:/downloads/bundle/sub",
+            "c:/downloads/bundle"
+        ));
+        assert!(!path_within("c:/downloads/bundle2", "c:/downloads/bundle"));
     }
 
     #[tokio::test]

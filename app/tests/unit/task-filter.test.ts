@@ -19,6 +19,7 @@ function task(overrides: Partial<TaskDto> = {}): TaskDto {
     taskId: "aaaa1111bbbb2222cccc",
     state: { type: "downloading" },
     savePath: "C:/Downloads",
+    movingTo: null,
     paused: false,
     files: [],
     downloadedBytes: 0,

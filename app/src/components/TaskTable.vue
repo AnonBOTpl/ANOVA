@@ -6,7 +6,7 @@ import {
   formatSpeed,
   progressLabel,
   progressWidth,
-  stateLabel,
+  taskStateLabel,
   stateTone,
   taskMeta,
   taskTitle,
@@ -466,7 +466,7 @@ onBeforeUnmount(closeMenu);
             {{ progressLabel(task) }}
           </div>
           <div v-else-if="def.key === 'state'" class="cell state">
-            <span :class="['badge', stateTone(task.state)]"><i></i>{{ stateLabel(task.state) }}</span>
+            <span :class="['badge', stateTone(task.state)]"><i></i>{{ taskStateLabel(task) }}</span>
           </div>
           <div v-else-if="def.key === 'eta'" class="cell num">{{ etaLabel(task) }}</div>
           <div v-else-if="def.key === 'downloaded'" class="cell num">

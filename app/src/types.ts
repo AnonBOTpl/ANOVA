@@ -29,6 +29,8 @@ export interface TaskDto {
   taskId: string;
   state: TorrentState;
   savePath: string;
+  /** Destination while data is moving; null when settled. */
+  movingTo: string | null;
   paused: boolean;
   files: FileDto[];
   downloadedBytes: number;

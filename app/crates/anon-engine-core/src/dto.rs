@@ -330,6 +330,10 @@ pub struct TorrentSnapshot {
     pub task_id: TaskId,
     pub state: TorrentState,
     pub save_path: String,
+    /// Destination directory while the task's data is being moved there;
+    /// `None` when no move is in flight. `save_path` still names the old
+    /// directory until the move succeeds.
+    pub moving_to: Option<String>,
     pub paused: bool,
     pub files: Vec<FileEntry>,
     pub downloaded_bytes: u64,
@@ -433,6 +437,23 @@ pub enum EngineEventKind {
     TaskRemoved {
         task_id: TaskId,
     },
+    /// A move of the task's data to another directory has started. The
+    /// snapshot carries `moving_to` until `TaskMoved`/`TaskMoveFailed`.
+    TaskMoveStarted {
+        task_id: TaskId,
+        from: String,
+        to: String,
+    },
+    /// The data arrived; `save_path` is the new durable destination.
+    TaskMoved {
+        task_id: TaskId,
+        save_path: String,
+    },
+    /// The move failed; the task stays at its old `save_path`.
+    TaskMoveFailed {
+        task_id: TaskId,
+        message: String,
+    },
     /// An activity entry was added or merged; the snapshot carries the log.
     ActivityChanged {
         event: ActivityEvent,
@@ -450,6 +471,7 @@ mod tests {
             task_id: TaskId::generate().expect("random task id"),
             state: TorrentState::Downloading,
             save_path: "C:\\downloads".to_owned(),
+            moving_to: None,
             paused: false,
             files: Vec::new(),
             downloaded_bytes: wanted_done_bytes,

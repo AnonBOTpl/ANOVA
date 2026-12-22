@@ -26,6 +26,18 @@ pub(crate) enum AddBehaviour {
     },
 }
 
+#[derive(Clone)]
+pub(crate) enum MoveBehaviour {
+    /// Emits `StorageMoved` from inside the call, like a fast rename.
+    Succeed,
+    /// Emits `StorageMovedFailed`; the call itself is accepted.
+    Fail(String),
+    /// The engine refuses the move outright, before any alert.
+    Reject(String),
+    /// No alert until the test emits one with `emit`.
+    Manual,
+}
+
 pub(crate) struct FakeBackend {
     key: TorrentKey,
     add_behaviour: Mutex<AddBehaviour>,
@@ -39,6 +51,8 @@ pub(crate) struct FakeBackend {
     trackers: Mutex<Vec<Tracker>>,
     last_add: Mutex<Option<BackendAddRequest>>,
     remove_flags: Mutex<Vec<bool>>,
+    move_behaviour: Mutex<MoveBehaviour>,
+    last_move: Mutex<Option<String>>,
     sink: Mutex<Option<UnboundedSender<BackendEvent>>>,
     status_event: Mutex<Option<BackendEvent>>,
     shutdown: AtomicBool,
@@ -59,6 +73,8 @@ impl FakeBackend {
             trackers: Mutex::new(Vec::new()),
             last_add: Mutex::new(None),
             remove_flags: Mutex::new(Vec::new()),
+            move_behaviour: Mutex::new(MoveBehaviour::Succeed),
+            last_move: Mutex::new(None),
             sink: Mutex::new(None),
             status_event: Mutex::new(None),
             shutdown: AtomicBool::new(false),
@@ -107,6 +123,14 @@ impl FakeBackend {
 
     pub(crate) fn remove_flags(&self) -> Vec<bool> {
         self.remove_flags.lock().expect("fake lock").clone()
+    }
+
+    pub(crate) fn set_move_behaviour(&self, behaviour: MoveBehaviour) {
+        *self.move_behaviour.lock().expect("fake lock") = behaviour;
+    }
+
+    pub(crate) fn last_move(&self) -> Option<String> {
+        self.last_move.lock().expect("fake lock").clone()
     }
 
     pub(crate) fn is_shutdown(&self) -> bool {
@@ -200,6 +224,30 @@ impl Backend for FakeBackend {
     fn reannounce<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, ()> {
         self.record("reannounce");
         Box::pin(async { Ok(()) })
+    }
+
+    fn move_storage<'a>(&'a self, task_id: &'a TaskId, new_dir: String) -> EngineFuture<'a, ()> {
+        self.record("move_storage");
+        *self.last_move.lock().expect("fake lock") = Some(new_dir.clone());
+        let behaviour = self.move_behaviour.lock().expect("fake lock").clone();
+        let task_id = task_id.clone();
+        match behaviour {
+            MoveBehaviour::Succeed => {
+                self.emit(BackendEvent::StorageMoved {
+                    task_id,
+                    save_path: new_dir,
+                });
+                Box::pin(async { Ok(()) })
+            }
+            MoveBehaviour::Fail(message) => {
+                self.emit(BackendEvent::StorageMovedFailed { task_id, message });
+                Box::pin(async { Ok(()) })
+            }
+            MoveBehaviour::Reject(message) => {
+                Box::pin(async move { Err(EngineError::Engine { message }) })
+            }
+            MoveBehaviour::Manual => Box::pin(async { Ok(()) }),
+        }
     }
 
     fn remove<'a>(&'a self, _task_id: &'a TaskId, delete_data: bool) -> EngineFuture<'a, ()> {

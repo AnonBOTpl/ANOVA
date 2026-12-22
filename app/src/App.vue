@@ -85,6 +85,8 @@ const removeDeleteData = ref(false);
 const removeTargets = ref<TaskDto[]>([]);
 const trackerTask = ref<TaskDto | null>(null);
 const contextMenu = ref<{ taskId: string; x: number; y: number } | null>(null);
+const moveTask = ref<TaskDto | null>(null);
+const moveDir = ref("");
 
 const BOTTOM_HEIGHT_KEY = "anova.bottom-height";
 const MIN_BOTTOM_HEIGHT = 120;
@@ -144,25 +146,33 @@ const metadataMissing = computed(
  * neither state leaves a dead button that looks usable.
  */
 const canResume = computed(
-  () => selectedTasks.value.length > 0 && selectedTasks.value.every((task) => task.paused),
+  () =>
+    selectedTasks.value.length > 0 &&
+    selectedTasks.value.every((task) => task.paused && !task.movingTo),
 );
 const canPause = computed(() =>
   selectedTasks.value.some(
     (task) =>
-      !task.paused && !["notRunning", "error", "unknown"].includes(task.state.type),
+      !task.paused &&
+      !task.movingTo &&
+      !["notRunning", "error", "unknown"].includes(task.state.type),
   ),
 );
 const toggleEnabled = computed(() => canPause.value || canResume.value);
 const toggleLabel = computed(() => (canResume.value ? "Wznów" : "Wstrzymaj"));
 const canRecheck = computed(() => {
   const task = selectedTask.value;
-  if (!task || task.files.length === 0) return false;
+  if (!task || task.files.length === 0 || task.movingTo) return false;
   return !["notRunning", "checkingFiles", "checkingResumeData"].includes(task.state.type);
 });
 const canReannounce = computed(() => {
   const task = selectedTask.value;
-  if (!task || task.trackers.length === 0) return false;
+  if (!task || task.trackers.length === 0 || task.movingTo) return false;
   return !["notRunning", "checkingFiles", "checkingResumeData"].includes(task.state.type);
+});
+const canMove = computed(() => {
+  const task = selectedTask.value;
+  return Boolean(task && task.files.length > 0 && !task.movingTo);
 });
 const addMenuOpen = ref(false);
 
@@ -212,7 +222,8 @@ async function refresh(): Promise<void> {
  * command happens to refresh it. Idle tasks are not polled.
  */
 async function pollProgress(): Promise<void> {
-  if (refreshing || !available || activeCount.value === 0) return;
+  const moving = tasks.value.some((task) => task.movingTo);
+  if (refreshing || !available || (activeCount.value === 0 && !moving)) return;
   try {
     await refresh();
   } catch (error) {
@@ -281,6 +292,10 @@ async function cancelSelected(): Promise<void> {
 
 function requestRemove(): void {
   if (selectedTasks.value.length === 0) return;
+  if (selectedTasks.value.some((task) => task.movingTo)) {
+    pushLog("usuń: zadanie jest w trakcie przenoszenia", true);
+    return;
+  }
   removeTargets.value = [...selectedTasks.value];
   removeDeleteData.value = false;
   removeOpen.value = true;
@@ -468,7 +483,11 @@ function onKeydown(event: KeyboardEvent): void {
       target instanceof HTMLSelectElement ||
       target?.isContentEditable === true;
     const dialogOpen =
-      removeOpen.value || addMode.value !== null || settingsOpen.value || trackerTask.value !== null;
+      removeOpen.value ||
+      moveTask.value !== null ||
+      addMode.value !== null ||
+      settingsOpen.value ||
+      trackerTask.value !== null;
     if (!editing && !dialogOpen && !contextMenu.value && !addMenuOpen.value && !busy.value) {
       event.preventDefault();
       requestRemove();
@@ -477,6 +496,7 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (event.key !== "Escape") return;
   if (contextMenu.value) closeContextMenu();
+  else if (moveTask.value) closeMove();
   else if (removeOpen.value) closeRemove();
   else if (addMode.value) addMode.value = null;
   else if (addMenuOpen.value) addMenuOpen.value = false;
@@ -551,6 +571,38 @@ async function openFolderFromMenu(): Promise<void> {
   await run("open_task_folder", async () => {
     await invoke("open_task_folder", { taskId: menu.taskId });
   });
+}
+
+function moveFromMenu(): void {
+  const menu = contextMenu.value;
+  if (!menu) return;
+  const task = tasks.value.find((entry) => entry.taskId === menu.taskId) ?? null;
+  closeContextMenu();
+  if (!task || task.movingTo) return;
+  moveTask.value = task;
+  moveDir.value = task.savePath;
+}
+
+function closeMove(): void {
+  moveTask.value = null;
+  moveDir.value = "";
+}
+
+async function confirmMove(): Promise<void> {
+  const task = moveTask.value;
+  const newDir = moveDir.value.trim();
+  if (!task || !newDir || newDir === task.savePath) return;
+  closeMove();
+  // Not `run`: a move can take minutes and must not freeze the window.
+  // The snapshot carries movingTo; events refresh it at start and end.
+  pushLog(`przenoszenie: ${taskTitle(task)} -> ${newDir}`);
+  try {
+    await invoke("move_task", { taskId: task.taskId, newDir });
+    pushLog(`przeniesiono: ${taskTitle(task)} -> ${newDir}`);
+  } catch (error) {
+    pushLog(`przenoszenie: ${describeError(error)}`, true);
+  }
+  await refresh().catch((error: unknown) => pushLog(`snapshot: ${describeError(error)}`, true));
 }
 
 async function copyNameFromMenu(): Promise<void> {
@@ -904,6 +956,9 @@ onUnmounted(() => {
       >
         Otwórz folder docelowy
       </button>
+      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu">
+        Zmień katalog docelowy…
+      </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">
         Kopiuj nazwę
       </button>
@@ -929,6 +984,44 @@ onUnmounted(() => {
       @close="trackerTask = null"
       @save="saveTaskTrackers"
     />
+
+    <div v-if="moveTask" class="overlay" @click.self="closeMove">
+      <div class="dialog confirm" role="dialog" aria-modal="true" aria-labelledby="move-title">
+        <h2 id="move-title">Zmień katalog docelowy</h2>
+        <div class="form">
+          <p class="confirm-text">
+            Dane zadania <strong>{{ taskTitle(moveTask) }}</strong> zostaną przeniesione
+            z <strong>{{ moveTask.savePath }}</strong> do nowego katalogu.
+          </p>
+          <div class="fields">
+            <input
+              v-model="moveDir"
+              class="grow"
+              placeholder="C:\\…"
+              autocomplete="off"
+              aria-label="Nowy katalog docelowy"
+              @keydown.enter="confirmMove"
+            />
+          </div>
+          <p class="hint">
+            Aktywne zadanie zostanie na czas przenoszenia wstrzymane i wznowione po
+            zakończeniu. Jeśli cel już istnieje, przeniesienie zostanie odrzucone,
+            a dane zostaną w obecnym miejscu.
+          </p>
+          <div class="dialog-actions">
+            <button type="button" @click="closeMove">Anuluj</button>
+            <button
+              type="button"
+              class="primary"
+              :disabled="!moveDir.trim() || moveDir.trim() === moveTask.savePath"
+              @click="confirmMove"
+            >
+              Przenieś dane
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div v-if="removeOpen && removeTargets.length > 0" class="overlay" @click.self="closeRemove">
       <div

@@ -15,6 +15,9 @@ minor versions. Version 1.0.0 will be the first installable release.
   events with times and categories. Repeats merge into one entry with a
   count instead of flooding the log, peers and pieces are opt-in filters,
   and warnings and errors stand out in colour.
+- Move a task's data to another folder: the download keeps its state,
+  pauses only for the move, and never overwrites files that are already
+  at the destination.
 
 ## [0.9.0] - 2026-12-22
 

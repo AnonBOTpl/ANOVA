@@ -51,6 +51,11 @@ export function stateLabel(state: TorrentState | undefined): string {
   return STATE_LABELS[state.type] ?? state.type;
 }
 
+/** Row label: a move in flight outranks the torrent state. */
+export function taskStateLabel(task: Pick<TaskDto, "state" | "movingTo">): string {
+  return task.movingTo ? "Przenoszenie…" : stateLabel(task.state);
+}
+
 const TRACKER_LABELS: Record<TrackerState, string> = {
   unknown: "Oczekiwanie",
   working: "Działa",
