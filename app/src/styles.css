@@ -2075,6 +2075,14 @@ body.panel-resize {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
+.tree-head button.column-grip {
+  cursor: ew-resize;
+}
+
+.tree-head button.column-grip:hover {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
 .column-grip::after {
   content: "";
   position: absolute;
