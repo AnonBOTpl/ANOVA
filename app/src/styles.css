@@ -2062,8 +2062,13 @@ body.panel-resize {
   bottom: 0;
   z-index: 5;
   width: 16px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: ew-resize;
   touch-action: none;
+  pointer-events: auto;
 }
 
 .column-grip:hover {

@@ -475,7 +475,7 @@ function selectNone(): void {
               treeSort.direction === "asc" ? "↑" : "↓"
             }}</span>
           </button>
-          <span v-if="priorities" class="column-grip" @pointerdown="startNameResize" />
+          <button v-if="priorities" type="button" class="column-grip" aria-label="Zmień szerokość kolumny Nazwa" @pointerdown="startNameResize" />
         </span>
         <template v-if="priorities">
           <span
@@ -498,7 +498,7 @@ function selectNone(): void {
                 treeSort.direction === "asc" ? "↑" : "↓"
               }}</span>
             </button>
-            <span class="column-grip" @pointerdown="startFileResize(key, $event)" />
+            <button type="button" class="column-grip" :aria-label="`Zmień szerokość kolumny ${FILE_COLUMN_LABELS[key]}`" @pointerdown="startFileResize(key, $event)" />
           </span>
         </template>
         <button v-else type="button" class="tree-sort num" @click="sortBy('size')">
