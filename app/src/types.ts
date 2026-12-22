@@ -83,10 +83,27 @@ export interface TrackerStatusDto {
   updatedAt: number;
 }
 
+export type ActivityCategory = "task" | "tracker" | "peer" | "piece" | "hash" | "error";
+export type ActivityLevel = "info" | "warning" | "error";
+
+/** One merged activity entry; repeats arrive as `count`, not new rows. */
+export interface ActivityEventDto {
+  id: number;
+  /** `null` for session-wide events. */
+  taskId: string | null;
+  category: ActivityCategory;
+  level: ActivityLevel;
+  message: string;
+  count: number;
+  firstAt: number;
+  lastAt: number;
+}
+
 export interface SnapshotDto {
   sequence: number;
   limits: LimitsDto;
   tasks: TaskDto[];
+  activity: ActivityEventDto[];
 }
 
 /** `settings.json` as returned by the `settings` command. */
@@ -102,6 +119,8 @@ export interface LogEntry {
   id: number;
   text: string;
   bad: boolean;
+  /** Unix seconds. */
+  at: number;
 }
 
 export interface AddOutcomeDto {
@@ -165,6 +184,7 @@ export type EventKind =
   | { type: "trackersChanged"; taskId: string; trackers: TrackerDto[] }
   | { type: "trackerStatusChanged"; taskId: string; status: TrackerStatusDto }
   | { type: "taskRemoved"; taskId: string }
+  | { type: "activityChanged"; event: ActivityEventDto }
   | { type: "shutdown" }
   | { type: "unknown" };
 

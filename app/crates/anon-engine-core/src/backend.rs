@@ -7,6 +7,7 @@
 
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::activity::{ActivityCategory, ActivityLevel};
 use crate::store::TorrentSource;
 use crate::{
     AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, SessionLimits,
@@ -77,6 +78,14 @@ pub enum BackendEvent {
     TrackerStatus {
         task_id: TaskId,
         update: TrackerStatusUpdate,
+    },
+    /// A detailed activity event (peer, piece, hash, file, session).
+    /// `task_id` is `None` for session-wide events.
+    Activity {
+        task_id: Option<TaskId>,
+        category: ActivityCategory,
+        level: ActivityLevel,
+        message: String,
     },
 }
 

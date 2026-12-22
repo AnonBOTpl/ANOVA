@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::activity::ActivityEvent;
 use crate::{EngineError, SessionLimits, TaskId, TorrentLimits, TorrentState};
 
 /// What the user adds.
@@ -379,6 +380,8 @@ pub struct Snapshot {
     pub tasks: Vec<TorrentSnapshot>,
     pub limits: SessionLimits,
     pub sequence: u64,
+    /// Merged activity entries, oldest first (session-only).
+    pub activity: Vec<ActivityEvent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -429,6 +432,10 @@ pub enum EngineEventKind {
     },
     TaskRemoved {
         task_id: TaskId,
+    },
+    /// An activity entry was added or merged; the snapshot carries the log.
+    ActivityChanged {
+        event: ActivityEvent,
     },
     Shutdown,
 }

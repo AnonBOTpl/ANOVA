@@ -8,7 +8,7 @@
     "dev:mock": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
-    "test:unit": "node --test tests/unit/format.test.ts tests/unit/task-filter.test.ts tests/unit/file-tree.test.ts tests/unit/tracker-text.test.ts tests/unit/selection-sync.test.ts tests/unit/theme.test.ts tests/unit/task-columns.test.ts tests/unit/task-selection.test.ts tests/unit/tracker-rows.test.ts"
+    "test:unit": "node --test tests/unit/format.test.ts tests/unit/task-filter.test.ts tests/unit/file-tree.test.ts tests/unit/tracker-text.test.ts tests/unit/selection-sync.test.ts tests/unit/theme.test.ts tests/unit/task-columns.test.ts tests/unit/task-selection.test.ts tests/unit/tracker-rows.test.ts tests/unit/activity.test.ts"
   },
   "dependencies": {
     "vue": "^3.5.44"

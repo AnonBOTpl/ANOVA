@@ -4,6 +4,7 @@
 // in the real window, where `window.__TAURI__` always exists.
 
 import type {
+  ActivityEventDto,
   DiagnosticsDto,
   LimitsDto,
   PreviewDto,
@@ -190,6 +191,36 @@ let settings: SettingsDto = {
 
 let sequence = 0;
 
+const mockNow = Math.floor(Date.now() / 1000);
+let activityId = 0;
+function activityEntry(
+  partial: Partial<ActivityEventDto> & Pick<ActivityEventDto, "category" | "level" | "message">,
+): ActivityEventDto {
+  activityId += 1;
+  return {
+    id: activityId,
+    taskId: "mock-downloading",
+    count: 1,
+    firstAt: mockNow - 600,
+    lastAt: mockNow - 600,
+    ...partial,
+  };
+}
+
+/** Every category, a merged repeat series, and one session-wide entry. */
+const activity: ActivityEventDto[] = [
+  activityEntry({ category: "task", level: "info", message: "Dodano zadanie", firstAt: mockNow - 900, lastAt: mockNow - 900 }),
+  activityEntry({ category: "task", level: "info", message: "Pobrano metadane", firstAt: mockNow - 880, lastAt: mockNow - 880 }),
+  activityEntry({ category: "tracker", level: "error", message: "Tracker udp://martwy.example:6969/announce: unregistered torrent", firstAt: mockNow - 640, lastAt: mockNow - 640 }),
+  activityEntry({ category: "tracker", level: "warning", message: "Tracker https://ostrzega.example/announce: tracker prosi o rzadsze announce", firstAt: mockNow - 300, lastAt: mockNow - 40, count: 3 }),
+  activityEntry({ category: "hash", level: "warning", message: "Kawałek nie przeszedł weryfikacji hash, pobierany ponownie", firstAt: mockNow - 240, lastAt: mockNow - 120, count: 2 }),
+  activityEntry({ category: "peer", level: "info", message: "Połączono z peerem", firstAt: mockNow - 500, lastAt: mockNow - 15, count: 38 }),
+  activityEntry({ category: "peer", level: "info", message: "Rozłączono peera", firstAt: mockNow - 420, lastAt: mockNow - 60, count: 9 }),
+  activityEntry({ category: "piece", level: "info", message: "Ukończono kawałek", firstAt: mockNow - 800, lastAt: mockNow - 5, count: 1240 }),
+  activityEntry({ category: "error", level: "warning", taskId: null, message: "Mapowanie portu (UPnP/NAT-PMP) nie powiodło się", firstAt: mockNow - 700, lastAt: mockNow - 700 }),
+  activityEntry({ category: "task", level: "info", taskId: "mock-seeding", message: "Pobieranie ukończone", firstAt: mockNow - 3600, lastAt: mockNow - 3600 }),
+];
+
 export function mockSnapshot(): SnapshotDto {
   sequence += 1;
   return {
@@ -199,6 +230,7 @@ export function mockSnapshot(): SnapshotDto {
       uploadBps: settings.limits.uploadBytesPerSec,
     },
     tasks: structuredClone(tasks),
+    activity: structuredClone(activity),
   };
 }
 
@@ -212,6 +244,18 @@ export function mockTick(): void {
   active.uploadedBytes += step / 7;
   active.progress = active.wantedDoneBytes / active.wantedBytes;
   active.downloadRate = (7.5 + Math.random() * 2) * MiB;
+  // Repeats merge: the piece/peer counters grow instead of new rows.
+  const now = Math.floor(Date.now() / 1000);
+  for (const entry of activity) {
+    if (entry.category === "piece") {
+      entry.count += 7;
+      entry.lastAt = now;
+    }
+    if (entry.message === "Połączono z peerem") {
+      entry.count += 1;
+      entry.lastAt = now;
+    }
+  }
 }
 
 export async function mockInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {

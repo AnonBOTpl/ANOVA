@@ -19,11 +19,19 @@ import {
   type SelectionState,
 } from "../task-selection";
 import { sortTrackerRows, trackerCountLabel, type TrackerRow } from "../tracker-rows";
-import type { LimitsDto, LogEntry, TaskDto } from "../types";
+import {
+  ACTIVITY_CATEGORIES,
+  ACTIVITY_LEVELS,
+  DEFAULT_ACTIVITY_CATEGORIES,
+  activityTimeLabel,
+  categoryLabel,
+  filterActivity,
+} from "../activity";
+import type { ActivityCategory, ActivityEventDto, ActivityLevel, LimitsDto, TaskDto } from "../types";
 
 const props = defineProps<{
   task: TaskDto | null;
-  events: LogEntry[];
+  activity: ActivityEventDto[];
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +42,43 @@ const emit = defineEmits<{
 }>();
 
 const tab = ref<"files" | "summary" | "trackers" | "activity">("files");
+
+// Activity filters: calm by default, peers/pieces opt-in.
+const activityCategories = ref<Set<ActivityCategory>>(new Set(DEFAULT_ACTIVITY_CATEGORIES));
+const activityLevels = ref<Set<ActivityLevel>>(new Set(["info", "warning", "error"]));
+
+function toggleCategory(category: ActivityCategory): void {
+  const next = new Set(activityCategories.value);
+  if (next.has(category)) next.delete(category);
+  else next.add(category);
+  activityCategories.value = next;
+}
+
+function toggleLevel(level: ActivityLevel): void {
+  const next = new Set(activityLevels.value);
+  if (next.has(level)) next.delete(level);
+  else next.add(level);
+  activityLevels.value = next;
+}
+
+const activityShown = computed(() =>
+  filterActivity(
+    props.activity,
+    props.task?.taskId ?? null,
+    activityCategories.value,
+    activityLevels.value,
+  ),
+);
+// The tab badge counts entries that want attention (warnings and errors),
+// not every aggregated row: a calm log should read as a small number.
+const activityAttention = computed(
+  () =>
+    props.activity.filter(
+      (entry) =>
+        (entry.taskId === null || entry.taskId === props.task?.taskId) &&
+        entry.level !== "info",
+    ).length,
+);
 const draft = ref<number[]>([]);
 const limitDown = ref("0");
 const limitUp = ref("0");
@@ -207,7 +252,8 @@ function applyLimits(): void {
         :aria-selected="tab === 'activity'"
         @click="tab = 'activity'"
       >
-        Aktywność <span class="count">{{ events.length }}</span>
+        Aktywność
+        <span v-if="activityAttention > 0" class="count">{{ activityAttention }}</span>
       </button>
     </div>
 
@@ -362,10 +408,46 @@ function applyLimits(): void {
       </div>
     </div>
 
-    <div v-else class="panel-scroll log">
-      <p v-if="events.length === 0" class="empty">Brak zdarzeń.</p>
-      <div v-for="entry in events" :key="entry.id" :class="['line', { bad: entry.bad }]">
-        <span class="seq">#{{ entry.id }}</span>{{ entry.text }}
+    <div v-else class="activity-pane">
+      <div class="activity-filters" role="group" aria-label="Filtry aktywności">
+        <span class="filter-group-label">Kategorie</span>
+        <button
+          v-for="category in ACTIVITY_CATEGORIES"
+          :key="category.id"
+          type="button"
+          :class="['filter-pill', { on: activityCategories.has(category.id) }]"
+          :aria-pressed="activityCategories.has(category.id)"
+          @click="toggleCategory(category.id)"
+        >
+          {{ category.label }}
+        </button>
+        <span class="filter-sep" aria-hidden="true"></span>
+        <span class="filter-group-label">Poziomy</span>
+        <button
+          v-for="level in ACTIVITY_LEVELS"
+          :key="level.id"
+          type="button"
+          :class="['filter-pill', { on: activityLevels.has(level.id) }]"
+          :aria-pressed="activityLevels.has(level.id)"
+          @click="toggleLevel(level.id)"
+        >
+          {{ level.label }}
+        </button>
+      </div>
+      <div class="panel-scroll log">
+        <p v-if="activityShown.length === 0" class="empty">
+          Brak zdarzeń dla wybranych filtrów.
+        </p>
+        <div
+          v-for="entry in activityShown"
+          :key="entry.id"
+          :class="['line', entry.level]"
+        >
+          <span class="activity-time">{{ activityTimeLabel(entry.lastAt) }}</span>
+          <span :class="['activity-cat', entry.category]">{{ categoryLabel(entry.category) }}</span>
+          <span class="activity-text">{{ entry.message }}</span>
+          <span v-if="entry.count > 1" class="activity-count">×{{ entry.count }}</span>
+        </div>
       </div>
     </div>
 

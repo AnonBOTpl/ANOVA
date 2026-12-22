@@ -8,6 +8,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+mod activity;
 mod backend;
 mod dto;
 mod engine;
@@ -24,6 +25,10 @@ mod task_id;
 mod test_support;
 mod torrent_key;
 
+pub use activity::{
+    ACTIVITY_CAP_GLOBAL, ACTIVITY_CAP_PER_TASK, ACTIVITY_MERGE_WINDOW_SECS, ActivityCategory,
+    ActivityEvent, ActivityLevel, ActivityLog,
+};
 pub use backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 pub use dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEvent, EngineEventKind,

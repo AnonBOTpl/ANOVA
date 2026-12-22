@@ -28,6 +28,7 @@ import {
 } from "./task-selection";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
 import type {
+  ActivityEventDto,
   AddOutcomeDto,
   DiagnosticsDto,
   EventEnvelope,
@@ -62,6 +63,22 @@ async function onTorrentFilePicked(event: Event): Promise<void> {
 }
 const settingsOpen = ref(false);
 const events = ref<LogEntry[]>([]);
+/** Merged activity entries from the engine snapshot. */
+const activity = ref<ActivityEventDto[]>([]);
+/** Engine activity plus this window's own log lines, as one list. */
+const activityEntries = computed<ActivityEventDto[]>(() => [
+  ...activity.value,
+  ...events.value.map((entry) => ({
+    id: -entry.id,
+    taskId: null,
+    category: entry.bad ? ("error" as const) : ("task" as const),
+    level: entry.bad ? ("error" as const) : ("info" as const),
+    message: entry.text,
+    count: 1,
+    firstAt: entry.at,
+    lastAt: entry.at,
+  })),
+]);
 const busy = ref(false);
 const removeOpen = ref(false);
 const removeDeleteData = ref(false);
@@ -156,7 +173,8 @@ function toggleTask(): void {
 
 function pushLog(text: string, bad = false): void {
   logId += 1;
-  events.value = [{ id: logId, text, bad }, ...events.value].slice(0, 200);
+  const at = Math.floor(Date.now() / 1000);
+  events.value = [{ id: logId, text, bad, at }, ...events.value].slice(0, 200);
 }
 
 const selectionSync = new SelectionSync({
@@ -176,6 +194,7 @@ function applySnapshot(value: SnapshotDto): void {
   tasks.value = selectionSync.overlay(value.tasks);
   sequence.value = value.sequence;
   limits.value = value.limits;
+  activity.value = value.activity ?? [];
 }
 
 async function refresh(): Promise<void> {
@@ -435,14 +454,8 @@ function onEngineEvent(envelope: EventEnvelope): void {
     scheduleRefresh();
     return;
   }
-  const task = "taskId" in kind ? ` ${kind.taskId.slice(0, 12)}` : "";
-  let extra = "";
-  if (kind.type === "taskError") extra = ` — ${kind.message}`;
-  if (kind.type === "pauseChanged") extra = kind.paused ? " (wstrzymane)" : " (wznowione)";
-  pushLog(
-    `#${envelope.sequence} ${kind.type}${task}${extra}`,
-    kind.type === "taskError",
-  );
+  // The activity log carries the readable version of these events;
+  // raw sequence lines would only duplicate it.
   scheduleRefresh();
 }
 
@@ -767,7 +780,7 @@ onUnmounted(() => {
     <BottomPanel
       v-if="available"
       :task="selectedTask"
-      :events="events"
+      :activity="activityEntries"
       :style="{ flexBasis: `${bottomHeight}px`, height: `${bottomHeight}px` }"
       @selection="applySelection"
       @limits="applyTaskLimits"

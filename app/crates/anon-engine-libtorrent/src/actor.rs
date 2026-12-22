@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anon_engine_core::{
-    AdvancedOptions, BackendAddRequest, BackendEvent, BackendStatus, EngineError, EngineState,
-    FileEntry, SessionLimits, TaskId, TorrentKey, TorrentLimits, TorrentSource, TorrentState,
-    Tracker, TrackerStatusUpdate, TrackerUpdateKind,
+    ActivityCategory, ActivityLevel, AdvancedOptions, BackendAddRequest, BackendEvent,
+    BackendStatus, EngineError, EngineState, FileEntry, SessionLimits, TaskId, TorrentKey,
+    TorrentLimits, TorrentSource, TorrentState, Tracker, TrackerStatusUpdate, TrackerUpdateKind,
 };
 use rbtorrent::{
     AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -218,11 +218,129 @@ fn run(
     });
 }
 
+/// One alert as an activity event: category, level and a Polish message
+/// the user can read. `None` for alerts the log does not show. Messages
+/// are deliberately generic for frequent events (peers, pieces) so repeats
+/// merge into one entry with a count instead of flooding the log.
+fn activity_for(
+    kind: rbtorrent::AlertType,
+    raw: &rbtorrent::RawAlert<'_>,
+) -> Option<(ActivityCategory, ActivityLevel, String)> {
+    use rbtorrent::AlertType as T;
+    let detail = raw.message();
+    let with_detail = |text: &str| {
+        if detail.trim().is_empty() {
+            text.to_owned()
+        } else {
+            format!("{text}: {}", detail.trim())
+        }
+    };
+    Some(match kind {
+        T::TorrentFinished => (
+            ActivityCategory::Task,
+            ActivityLevel::Info,
+            "Pobieranie ukończone".to_owned(),
+        ),
+        T::TorrentChecked => (
+            ActivityCategory::Task,
+            ActivityLevel::Info,
+            "Sprawdzono dane na dysku".to_owned(),
+        ),
+        T::FileCompleted => (
+            ActivityCategory::Piece,
+            ActivityLevel::Info,
+            "Ukończono plik".to_owned(),
+        ),
+        T::PieceFinished => (
+            ActivityCategory::Piece,
+            ActivityLevel::Info,
+            "Ukończono kawałek".to_owned(),
+        ),
+        T::HashFailed => (
+            ActivityCategory::Hash,
+            ActivityLevel::Warning,
+            "Kawałek nie przeszedł weryfikacji hash, pobierany ponownie".to_owned(),
+        ),
+        T::PeerConnect => (
+            ActivityCategory::Peer,
+            ActivityLevel::Info,
+            "Połączono z peerem".to_owned(),
+        ),
+        T::PeerDisconnected => (
+            ActivityCategory::Peer,
+            ActivityLevel::Info,
+            "Rozłączono peera".to_owned(),
+        ),
+        T::PeerBan => (
+            ActivityCategory::Peer,
+            ActivityLevel::Warning,
+            "Zbanowano peera za błędne dane".to_owned(),
+        ),
+        T::FileError => (
+            ActivityCategory::Error,
+            ActivityLevel::Error,
+            with_detail("Błąd pliku"),
+        ),
+        T::FastresumeRejected => (
+            ActivityCategory::Error,
+            ActivityLevel::Warning,
+            with_detail("Odrzucono dane wznowienia, dane zostaną sprawdzone"),
+        ),
+        T::StorageMovedFailed => (
+            ActivityCategory::Error,
+            ActivityLevel::Error,
+            with_detail("Nie udało się przenieść danych"),
+        ),
+        T::TorrentDeleteFailed => (
+            ActivityCategory::Error,
+            ActivityLevel::Error,
+            with_detail("Nie udało się usunąć danych zadania"),
+        ),
+        T::SaveResumeDataFailed => (
+            ActivityCategory::Error,
+            ActivityLevel::Warning,
+            with_detail("Nie udało się zapisać danych wznowienia"),
+        ),
+        T::Performance => (
+            ActivityCategory::Error,
+            ActivityLevel::Warning,
+            with_detail("Ostrzeżenie wydajności"),
+        ),
+        T::ListenFailed => (
+            ActivityCategory::Error,
+            ActivityLevel::Error,
+            with_detail("Nie udało się otworzyć portu nasłuchiwania"),
+        ),
+        T::PortmapError => (
+            ActivityCategory::Error,
+            ActivityLevel::Warning,
+            with_detail("Mapowanie portu (UPnP/NAT-PMP) nie powiodło się"),
+        ),
+        T::Portmap => (
+            ActivityCategory::Task,
+            ActivityLevel::Info,
+            "Zmapowano port (UPnP/NAT-PMP)".to_owned(),
+        ),
+        _ => return None,
+    })
+}
+
+/// True for alerts that describe the session, not one torrent.
+fn session_wide(kind: rbtorrent::AlertType) -> bool {
+    matches!(
+        kind,
+        rbtorrent::AlertType::ListenFailed
+            | rbtorrent::AlertType::PortmapError
+            | rbtorrent::AlertType::Portmap
+            | rbtorrent::AlertType::Performance
+    )
+}
+
 /// Turns the alerts this release cares about into domain notifications.
 ///
 /// Everything else is dropped: alerts are drained so request futures can
-/// resolve, but only metadata, torrent errors and tracker status have a
-/// meaning above the adapter today.
+/// resolve, but only metadata, torrent errors, tracker status and the
+/// activity set above have a meaning above the adapter today.
 fn relay_alerts(
     batch: Result<rbtorrent::Batch<'_, '_>, rbtorrent::Error>,
     keys: &HashMap<TaskId, TorrentKey>,
@@ -250,7 +368,19 @@ fn relay_alerts(
                 | rbtorrent::AlertType::ScrapeReply
                 | rbtorrent::AlertType::ScrapeFailed
         );
-        if !metadata && !failed && !tracker {
+        let activity = activity_for(kind, raw);
+        if !metadata && !failed && !tracker && activity.is_none() {
+            continue;
+        }
+        if session_wide(kind) {
+            if let (Some(sink), Some((category, level, message))) = (sink, activity) {
+                let _ = sink.send(BackendEvent::Activity {
+                    task_id: None,
+                    category,
+                    level,
+                    message,
+                });
+            }
             continue;
         }
         // A batch-scoped handle is enough here: the alert is still alive.
@@ -260,6 +390,14 @@ fn relay_alerts(
         let Some(task_id) = task_for(keys, handle.info_hashes()) else {
             continue;
         };
+        if let (Some(sink), Some((category, level, message))) = (sink, activity) {
+            let _ = sink.send(BackendEvent::Activity {
+                task_id: Some(task_id.clone()),
+                category,
+                level,
+                message,
+            });
+        }
         if metadata {
             if let Ok(files) = collect_files(&handle) {
                 // A saved selection could not be applied before the file list

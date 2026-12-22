@@ -1254,24 +1254,131 @@ body.column-drag {
   color: var(--dim);
 }
 
+.activity-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.activity-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line2);
+}
+
+.filter-pill {
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.filter-pill.on {
+  border-color: var(--accent);
+  background: var(--sel);
+  color: var(--text);
+}
+
+.filter-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+.filter-group-label {
+  color: var(--dim);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .log {
   padding: 2px 0;
-  font-family: Consolas, "Cascadia Mono", monospace;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .log .line {
-  padding: 1px 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line2);
   word-break: break-word;
 }
 
-.log .line.bad {
+.log .line:last-child {
+  border-bottom: none;
+}
+
+.log .line.warning .activity-text {
+  color: var(--warn);
+}
+
+.log .line.error .activity-text {
   color: var(--bad);
 }
 
-.seq {
-  margin-right: 8px;
+.activity-time {
+  flex: 0 0 auto;
   color: var(--dim);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-cat {
+  flex: 0 0 64px;
+  color: var(--dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.activity-cat.tracker {
+  color: var(--accent);
+}
+
+.activity-cat.peer {
+  color: var(--up);
+}
+
+.activity-cat.piece {
+  color: var(--down);
+}
+
+.activity-cat.hash {
+  color: var(--warn);
+}
+
+.activity-cat.error {
+  color: var(--bad);
+}
+
+.activity-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.activity-count {
+  flex: 0 0 auto;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--sel);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- status bar ---------- */

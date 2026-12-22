@@ -9,6 +9,13 @@ minor versions. Version 1.0.0 will be the first installable release.
 
 ## [Unreleased]
 
+### Added
+
+- Detailed activity log: task, tracker, peer, piece, hash and error
+  events with times and categories. Repeats merge into one entry with a
+  count instead of flooding the log, peers and pieces are opt-in filters,
+  and warnings and errors stand out in colour.
+
 ## [0.9.0] - 2026-12-22
 
 The first versioned release. ANOVA was developed without public releases

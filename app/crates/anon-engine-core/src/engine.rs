@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::mpsc;
 
+use crate::activity::{ActivityCategory, ActivityLevel, ActivityLog};
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEventKind, FileEntry,
@@ -103,6 +104,16 @@ pub trait TorrentEngine {
 /// Session-only: a restart starts from "not answered yet" again.
 type TrackerStatuses = Arc<Mutex<HashMap<TaskId, HashMap<String, TrackerStatus>>>>;
 
+/// Merged activity entries, shared with the event pump.
+type Activity = Arc<Mutex<ActivityLog>>;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 pub struct EngineService<B: Backend> {
     backend: B,
     registry: TaskRegistry,
@@ -118,6 +129,7 @@ pub struct EngineService<B: Backend> {
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
     /// Shared with the event pump, which merges tracker alerts into it.
     tracker_statuses: TrackerStatuses,
+    activity: Activity,
     closed: AtomicBool,
 }
 
@@ -143,12 +155,14 @@ impl<B: Backend> EngineService<B> {
         let bus = Arc::new(EventBus::new());
         let previews = Arc::new(Mutex::new(HashMap::new()));
         let tracker_statuses: TrackerStatuses = Arc::new(Mutex::new(HashMap::new()));
+        let activity: Activity = Arc::new(Mutex::new(ActivityLog::new()));
         let (sink, receiver) = mpsc::unbounded_channel();
         backend.set_event_sink(sink);
         let pump = tokio::spawn(forward_backend_events(
             Arc::clone(&bus),
             Arc::clone(&previews),
             Arc::clone(&tracker_statuses),
+            Arc::clone(&activity),
             receiver,
         ));
         Ok(EngineService {
@@ -160,6 +174,7 @@ impl<B: Backend> EngineService<B> {
             limits: Mutex::new(limits),
             previews,
             tracker_statuses,
+            activity,
             closed: AtomicBool::new(false),
         })
     }
@@ -178,7 +193,68 @@ impl<B: Backend> EngineService<B> {
     }
 
     fn publish(&self, kind: EngineEventKind) {
-        self.bus.publish(kind);
+        self.bus.publish(kind.clone());
+        // Important task lifecycle events also land in the activity log,
+        // after the event itself so subscribers see the change first.
+        match &kind {
+            EngineEventKind::TaskAdded { task_id, duplicate } => self.record_activity(
+                Some(task_id),
+                ActivityCategory::Task,
+                ActivityLevel::Info,
+                if *duplicate {
+                    "Zadanie już było na liście"
+                } else {
+                    "Dodano zadanie"
+                },
+            ),
+            EngineEventKind::PauseChanged { task_id, paused } => self.record_activity(
+                Some(task_id),
+                ActivityCategory::Task,
+                ActivityLevel::Info,
+                if *paused {
+                    "Wstrzymano zadanie"
+                } else {
+                    "Wznowiono zadanie"
+                },
+            ),
+            EngineEventKind::TaskRemoved { task_id } => {
+                self.record_activity(
+                    Some(task_id),
+                    ActivityCategory::Task,
+                    ActivityLevel::Info,
+                    "Usunięto zadanie",
+                );
+                // The task is gone; its detailed entries go with it, the
+                // removal note above stays as the last word. Re-record it
+                // after the purge so the user sees what happened.
+                self.activity
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove_task(task_id);
+                self.record_activity(
+                    None,
+                    ActivityCategory::Task,
+                    ActivityLevel::Info,
+                    "Usunięto zadanie",
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn record_activity(
+        &self,
+        task_id: Option<&TaskId>,
+        category: ActivityCategory,
+        level: ActivityLevel,
+        message: impl Into<String>,
+    ) {
+        let event = self
+            .activity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(task_id, category, level, message, now_secs());
+        self.publish(EngineEventKind::ActivityChanged { event });
     }
 
     #[cfg(test)]
@@ -982,6 +1058,11 @@ impl<B: Backend> EngineService<B> {
             tasks,
             limits: self.current_limits(),
             sequence,
+            activity: self
+                .activity
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entries(),
         })
     }
 
@@ -1039,31 +1120,92 @@ async fn forward_backend_events(
     bus: Arc<EventBus>,
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
     tracker_statuses: TrackerStatuses,
+    activity: Activity,
     mut receiver: mpsc::UnboundedReceiver<BackendEvent>,
 ) {
     while let Some(event) = receiver.recv().await {
         let preview_task = match &event {
             BackendEvent::MetadataReceived { task_id, .. }
             | BackendEvent::TorrentError { task_id, .. }
-            | BackendEvent::TrackerStatus { task_id, .. } => task_id.clone(),
+            | BackendEvent::TrackerStatus { task_id, .. } => Some(task_id.clone()),
+            BackendEvent::Activity { task_id, .. } => task_id.clone(),
         };
-        if previews
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(&preview_task)
+        if let Some(preview_task) = &preview_task
+            && previews
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(preview_task)
         {
             // Preview alerts are read through `preview_status`; publishing
             // them would name a task that is not in the snapshot.
             continue;
         }
+        // Activity entries publish after the event they describe, so a
+        // subscriber reading one event sees the change itself first.
+        let mut pending_activity: Vec<crate::activity::ActivityEvent> = Vec::new();
+        let mut record = |task_id: Option<&TaskId>,
+                          category: ActivityCategory,
+                          level: ActivityLevel,
+                          message: String| {
+            let entry = activity
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(task_id, category, level, message, now_secs());
+            pending_activity.push(entry);
+        };
         let kind = match event {
             BackendEvent::MetadataReceived { task_id, files } => {
+                record(
+                    Some(&task_id),
+                    ActivityCategory::Task,
+                    ActivityLevel::Info,
+                    "Pobrano metadane".to_owned(),
+                );
                 EngineEventKind::MetadataReceived { task_id, files }
             }
             BackendEvent::TorrentError { task_id, message } => {
+                record(
+                    Some(&task_id),
+                    ActivityCategory::Error,
+                    ActivityLevel::Error,
+                    message.clone(),
+                );
                 EngineEventKind::TaskError { task_id, message }
             }
+            BackendEvent::Activity {
+                task_id,
+                category,
+                level,
+                message,
+            } => {
+                record(task_id.as_ref(), category, level, message);
+                for entry in pending_activity {
+                    bus.publish(EngineEventKind::ActivityChanged { event: entry });
+                }
+                continue;
+            }
             BackendEvent::TrackerStatus { task_id, update } => {
+                // Only refusals and warnings reach the activity log; replies
+                // and scrapes live in the Trackers tab status.
+                match &update.kind {
+                    crate::dto::TrackerUpdateKind::Error {
+                        message,
+                        answered: true,
+                        ..
+                    } => record(
+                        Some(&task_id),
+                        ActivityCategory::Tracker,
+                        ActivityLevel::Error,
+                        format!("Tracker {}: {message}", update.url),
+                    ),
+                    crate::dto::TrackerUpdateKind::Warning { message } => record(
+                        Some(&task_id),
+                        ActivityCategory::Tracker,
+                        ActivityLevel::Warning,
+                        format!("Tracker {}: {message}", update.url),
+                    ),
+                    _ => {}
+                }
                 let status = {
                     let mut statuses = tracker_statuses
                         .lock()
@@ -1079,6 +1221,9 @@ async fn forward_backend_events(
             }
         };
         bus.publish(kind);
+        for entry in pending_activity {
+            bus.publish(EngineEventKind::ActivityChanged { event: entry });
+        }
     }
 }
 
@@ -1209,6 +1354,17 @@ mod tests {
     use crate::{EngineState, FileEntry, TorrentKey};
     use std::sync::Arc;
     use tokio::sync::Notify;
+
+    /// Next non-activity event: activity entries share the stream but
+    /// these tests assert the lifecycle events themselves.
+    async fn next_event(events: &mut crate::EventStream) -> crate::EngineEvent {
+        loop {
+            let event = events.recv().await.expect("event");
+            if !matches!(event.kind, EngineEventKind::ActivityChanged { .. }) {
+                return event;
+            }
+        }
+    }
 
     fn key(byte: u8) -> TorrentKey {
         TorrentKey::from_v1([byte; 20])
@@ -1757,7 +1913,7 @@ mod tests {
         let engine = service(&dir, backend).await;
         let mut events = engine.subscribe();
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
-        let _ = events.recv().await.expect("task added");
+        let _ = next_event(&mut events).await;
 
         engine
             .cancel_add(&outcome.task_id)
@@ -1766,7 +1922,7 @@ mod tests {
         assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
         assert_eq!(engine.backend().count_calls("cancel_add"), 1);
 
-        let event = events.recv().await.expect("removal event");
+        let event = next_event(&mut events).await;
         assert_eq!(
             event.kind,
             EngineEventKind::TaskRemoved {
@@ -1823,7 +1979,7 @@ mod tests {
         let engine = service(&dir, backend).await;
         let mut events = engine.subscribe();
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
-        let _ = events.recv().await.expect("task added");
+        let _ = next_event(&mut events).await;
 
         // The notification is published while the snapshot is collecting.
         engine
@@ -1833,13 +1989,14 @@ mod tests {
                 files: vec![file(0, "a.bin", 10)],
             });
         let snapshot = engine.snapshot().await.expect("snapshot");
+        // TaskAdded plus its activity entry precede the snapshot.
         assert_eq!(
-            snapshot.sequence, 1,
+            snapshot.sequence, 2,
             "an event published during collection must be after this snapshot"
         );
 
-        let event = events.recv().await.expect("metadata event");
-        assert_eq!(event.sequence, 2);
+        let event = next_event(&mut events).await;
+        assert_eq!(event.sequence, 3);
         assert!(snapshot.sequence < event.sequence);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1852,7 +2009,7 @@ mod tests {
         let engine = service(&dir, backend).await;
         let mut events = engine.subscribe();
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
-        let _ = events.recv().await.expect("task added");
+        let _ = next_event(&mut events).await;
 
         let files = vec![file(0, "a.bin", 10), file(1, "b.bin", 20)];
         engine.backend().emit(BackendEvent::MetadataReceived {
@@ -1860,10 +2017,10 @@ mod tests {
             files: files.clone(),
         });
 
-        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-            .await
-            .expect("no metadata event")
-            .expect("event");
+        let event =
+            tokio::time::timeout(std::time::Duration::from_secs(5), next_event(&mut events))
+                .await
+                .expect("no metadata event");
         assert_eq!(
             event.kind,
             EngineEventKind::MetadataReceived {
@@ -1871,7 +2028,7 @@ mod tests {
                 files,
             }
         );
-        assert_eq!(event.sequence, 2);
+        assert_eq!(event.sequence, 3);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1883,17 +2040,17 @@ mod tests {
         let engine = service(&dir, backend).await;
         let mut events = engine.subscribe();
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
-        let _ = events.recv().await.expect("task added");
+        let _ = next_event(&mut events).await;
 
         engine.backend().emit(BackendEvent::TorrentError {
             task_id: outcome.task_id.clone(),
             message: "tracker rejected the request".to_owned(),
         });
 
-        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-            .await
-            .expect("no error event")
-            .expect("event");
+        let event =
+            tokio::time::timeout(std::time::Duration::from_secs(5), next_event(&mut events))
+                .await
+                .expect("no error event");
         assert_eq!(
             event.kind,
             EngineEventKind::TaskError {
@@ -1914,7 +2071,7 @@ mod tests {
         let engine = service(&dir, backend).await;
         let mut events = engine.subscribe();
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
-        let _ = events.recv().await.expect("task added");
+        let _ = next_event(&mut events).await;
         let url = "udp://tracker.example:1337/announce".to_owned();
 
         engine.backend().emit(BackendEvent::TrackerStatus {
@@ -1925,10 +2082,10 @@ mod tests {
                 updated_at: 100,
             },
         });
-        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-            .await
-            .expect("no tracker event")
-            .expect("event");
+        let event =
+            tokio::time::timeout(std::time::Duration::from_secs(5), next_event(&mut events))
+                .await
+                .expect("no tracker event");
         assert!(matches!(
             event.kind,
             EngineEventKind::TrackerStatusChanged { .. }
@@ -1945,10 +2102,9 @@ mod tests {
                 updated_at: 110,
             },
         });
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), next_event(&mut events))
             .await
-            .expect("no scrape event")
-            .expect("event");
+            .expect("no scrape event");
 
         let snapshot = engine.snapshot().await.expect("snapshot");
         let statuses = &snapshot.tasks[0].tracker_statuses;
@@ -2007,7 +2163,7 @@ mod tests {
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
         assert!(!outcome.is_duplicate);
 
-        let event = events.recv().await.expect("event");
+        let event = next_event(&mut events).await;
         assert_eq!(event.sequence, 1);
         assert_eq!(
             event.kind,
@@ -2018,9 +2174,12 @@ mod tests {
         );
 
         let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.activity.len(), 1);
+        assert_eq!(snapshot.activity[0].message, "Dodano zadanie");
         assert_eq!(snapshot.tasks.len(), 1);
         assert_eq!(snapshot.tasks[0].task_id, outcome.task_id);
-        assert_eq!(snapshot.sequence, 1);
+        // TaskAdded plus its activity entry.
+        assert_eq!(snapshot.sequence, 2);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2042,7 +2201,7 @@ mod tests {
         assert_eq!(engine.backend().count_calls("add"), 1);
         assert_eq!(engine.snapshot().await.expect("snapshot").tasks.len(), 1);
 
-        let duplicate_event = events.recv().await.expect("first event");
+        let duplicate_event = next_event(&mut events).await;
         assert_eq!(
             duplicate_event.kind,
             EngineEventKind::TaskAdded {
@@ -2050,7 +2209,7 @@ mod tests {
                 duplicate: false
             }
         );
-        let second_event = events.recv().await.expect("second event");
+        let second_event = next_event(&mut events).await;
         assert_eq!(
             second_event.kind,
             EngineEventKind::TaskAdded {
@@ -2058,7 +2217,8 @@ mod tests {
                 duplicate: true
             }
         );
-        assert_eq!(second_event.sequence, duplicate_event.sequence + 1);
+        // Each TaskAdded is followed by its activity entry.
+        assert_eq!(second_event.sequence, duplicate_event.sequence + 2);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2083,7 +2243,7 @@ mod tests {
         assert_eq!(engine.snapshot().await.expect("snapshot").tasks.len(), 1);
 
         // Only the successful add produced an event.
-        let event = events.recv().await.expect("event");
+        let event = next_event(&mut events).await;
         assert_eq!(
             event.kind,
             EngineEventKind::TaskAdded {
@@ -2269,12 +2429,12 @@ mod tests {
         let engine = service(&dir, backend).await;
         let mut events = engine.subscribe();
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
-        let _ = events.recv().await.expect("add event");
+        let _ = next_event(&mut events).await;
 
         engine.remove(&outcome.task_id, true).await.expect("remove");
         assert_eq!(engine.backend().remove_flags(), vec![true]);
         assert!(engine.snapshot().await.expect("snapshot").tasks.is_empty());
-        let event = events.recv().await.expect("remove event");
+        let event = next_event(&mut events).await;
         assert_eq!(
             event.kind,
             EngineEventKind::TaskRemoved {
@@ -2389,7 +2549,7 @@ mod tests {
         assert_eq!(engine.snapshot().await.expect("snapshot").limits, limits);
         assert_eq!(engine.backend().limits(), limits);
 
-        let event = events.recv().await.expect("event");
+        let event = next_event(&mut events).await;
         assert_eq!(event.kind, EngineEventKind::LimitsChanged { limits });
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2432,7 +2592,7 @@ mod tests {
         engine.shutdown().await.expect("shutdown again");
         assert!(engine.backend().is_shutdown());
 
-        let event = events.recv().await.expect("shutdown event");
+        let event = next_event(&mut events).await;
         assert_eq!(event.kind, EngineEventKind::Shutdown);
         match events.recv().await {
             Err(crate::EventStreamError::Closed) => {}

@@ -6,9 +6,9 @@
 //! recognisable instead of guessed.
 
 use anon_engine_core::{
-    AddOutcome, AdvancedOptions, EngineError, EngineEvent, EngineEventKind, FileEntry,
-    PreviewSnapshot, PreviewStart, SessionLimits, Snapshot, TorrentLimits, TorrentSnapshot,
-    TorrentState, Tracker, TrackerStatus,
+    ActivityEvent, AddOutcome, AdvancedOptions, EngineError, EngineEvent, EngineEventKind,
+    FileEntry, PreviewSnapshot, PreviewStart, SessionLimits, Snapshot, TorrentLimits,
+    TorrentSnapshot, TorrentState, Tracker, TrackerStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -253,6 +253,8 @@ pub struct SnapshotDto {
     pub sequence: u64,
     pub limits: LimitsDto,
     pub tasks: Vec<TaskDto>,
+    /// Merged activity entries, oldest first.
+    pub activity: Vec<ActivityEvent>,
 }
 
 impl From<Snapshot> for SnapshotDto {
@@ -261,6 +263,7 @@ impl From<Snapshot> for SnapshotDto {
             sequence: snapshot.sequence,
             limits: LimitsDto::from(snapshot.limits),
             tasks: snapshot.tasks.into_iter().map(TaskDto::from).collect(),
+            activity: snapshot.activity,
         }
     }
 }
@@ -403,6 +406,9 @@ pub enum EventKindDto {
     TaskRemoved {
         task_id: String,
     },
+    ActivityChanged {
+        event: ActivityEvent,
+    },
     Shutdown,
     /// An event added to the engine later, forwarded without interpretation.
     Unknown,
@@ -459,6 +465,7 @@ impl From<EngineEventKind> for EventKindDto {
             EngineEventKind::TaskRemoved { task_id } => EventKindDto::TaskRemoved {
                 task_id: task_id.to_string(),
             },
+            EngineEventKind::ActivityChanged { event } => EventKindDto::ActivityChanged { event },
             EngineEventKind::Shutdown => EventKindDto::Shutdown,
             _ => EventKindDto::Unknown,
         }
