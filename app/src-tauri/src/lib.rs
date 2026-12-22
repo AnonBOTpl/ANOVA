@@ -798,30 +798,22 @@ async fn relocate_task(
         .map_err(IpcError::from)
 }
 
-/// System folder picker via the Windows shell dialog. No dialog plugin:
-/// one PowerShell call, `None` when the user cancels.
+/// System folder picker (tauri-plugin-dialog): the same native window the
+/// .torrent file input shows, `None` when the user cancels.
 #[tauri::command]
-async fn pick_directory(start: Option<String>) -> Result<Option<String>, IpcError> {
-    tokio::task::spawn_blocking(move || pick_directory_blocking(start))
+async fn pick_directory(
+    app: tauri::AppHandle,
+    start: Option<String>,
+) -> Result<Option<String>, IpcError> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut builder = app.dialog().file().set_title("Wybierz katalog");
+    if let Some(start) = start.filter(|path| Path::new(path).is_dir()) {
+        builder = builder.set_directory(start);
+    }
+    let picked = tokio::task::spawn_blocking(move || builder.blocking_pick_folder())
         .await
-        .map_err(|error| IpcError::new("engine", format!("folder picker failed: {error}")))?
-}
-
-fn pick_directory_blocking(start: Option<String>) -> Result<Option<String>, IpcError> {
-    let initial = start.unwrap_or_default().replace('\'', "");
-    let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms; \
-         $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; \
-         $dialog.Description = 'Wybierz katalog'; \
-         if ('{initial}' -and (Test-Path -LiteralPath '{initial}')) {{ $dialog.SelectedPath = '{initial}' }}; \
-         if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ $dialog.SelectedPath }}"
-    );
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", &script])
-        .output()
         .map_err(|error| IpcError::new("engine", format!("folder picker failed: {error}")))?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    Ok(if text.is_empty() { None } else { Some(text) })
+    Ok(picked.map(|path| path.to_string()))
 }
 
 #[tauri::command]
@@ -1023,6 +1015,7 @@ async fn emit_snapshot(handle: &tauri::AppHandle, engine: &EngineService<Libtorr
 /// Builds and runs the window. Called once from `main`.
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_dir = app.path().app_data_dir()?;
             fs::create_dir_all(&app_dir)?;
