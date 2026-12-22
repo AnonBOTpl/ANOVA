@@ -425,7 +425,7 @@ select,
 }
 
 .row.head {
-  height: 28px;
+  height: 24px;
   border-bottom: 1px solid var(--line2);
   background: var(--head);
   color: var(--dim);
@@ -438,6 +438,8 @@ select,
 .row.head > div {
   position: relative;
   padding: 0 10px;
+  border-right: 1px solid var(--dim);
+  line-height: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -454,9 +456,13 @@ select,
   right: 0;
   bottom: 0;
   z-index: 5;
-  width: 14px;
-  cursor: col-resize;
+  width: 16px;
+  cursor: ew-resize;
   touch-action: none;
+}
+
+.grip:hover {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .grip::after {
@@ -2056,8 +2062,12 @@ body.panel-resize {
   bottom: 0;
   z-index: 5;
   width: 16px;
-  cursor: col-resize;
+  cursor: ew-resize;
   touch-action: none;
+}
+
+.column-grip:hover {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .column-grip::after {
@@ -2077,6 +2087,15 @@ body.panel-resize {
 .tree-head-cell,
 .tree-head-name {
   height: 100%;
+}
+
+.tree-head > * {
+  border-right: 1px solid var(--dim);
+  padding-right: 6px;
+}
+
+.tree-head > *:last-child {
+  border-right: 0;
 }
 
 .twisty {
