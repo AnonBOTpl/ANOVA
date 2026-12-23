@@ -3,6 +3,6 @@ resolver = "3"
 members = ["crates/anon-engine-core", "crates/anon-engine-libtorrent", "src-tauri"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.11.1"
 edition = "2024"
 publish = false

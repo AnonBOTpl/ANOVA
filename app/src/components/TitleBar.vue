@@ -51,7 +51,15 @@ async function close(): Promise<void> {
   <header class="titlebar">
     <div class="titlebar-drag" data-tauri-drag-region aria-hidden="true"></div>
     <div class="brand">
-      <span class="mark">A</span>
+      <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+        <g fill="none" stroke-linecap="round">
+          <path d="M14.1 25.5 A19 19 0 0 1 49.9 25.5" stroke="var(--accent)" stroke-width="7" />
+          <path d="M49.9 38.5 A19 19 0 0 1 14.1 38.5" stroke="var(--down)" stroke-width="7" />
+          <path d="M23.6 24.9 A11 11 0 0 1 40.4 24.9" stroke="var(--down)" stroke-width="5" />
+          <path d="M40.4 39.1 A11 11 0 0 1 23.6 39.1" stroke="var(--accent)" stroke-width="5" />
+        </g>
+        <circle cx="32" cy="32" r="5.5" fill="var(--accent)" />
+      </svg>
       <span class="wordmark">ANOVA</span>
       <span class="brand-version">{{ version }}</span>
     </div>

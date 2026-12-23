@@ -485,7 +485,6 @@ fn stage_picked_torrent(bytes: &[u8], name: Option<&str>) -> Result<PathBuf, Ipc
 /// read it, whatever the outcome.
 fn resolve_input(
     magnet: Option<String>,
-    torrent_path: Option<String>,
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
 ) -> Result<(AddInput, Option<PathBuf>), IpcError> {
@@ -493,29 +492,27 @@ fn resolve_input(
         Some(bytes) => Some(stage_picked_torrent(bytes, torrent_name.as_deref())?),
         None => None,
     };
-    let sources = usize::from(magnet.is_some())
-        + usize::from(torrent_path.is_some())
-        + usize::from(staged.is_some());
+    // No torrentPath: the window sends picked files as bytes, so IPC
+    // never becomes "read any file on disk".
+    let sources = usize::from(magnet.is_some()) + usize::from(staged.is_some());
     if sources != 1 {
         if let Some(path) = &staged {
             let _ = fs::remove_file(path);
         }
         return Err(IpcError::new(
             "invalid_input",
-            "pass exactly one of magnet, torrentPath or torrentBytes",
+            "pass exactly one of magnet or torrentBytes",
         ));
     }
     let input = if let Some(magnet) = magnet {
         AddInput::Magnet(magnet)
-    } else if let Some(path) = torrent_path {
-        AddInput::TorrentFile(PathBuf::from(path))
     } else if let Some(path) = &staged {
         AddInput::TorrentFile(path.clone())
     } else {
         // `sources` above guarantees that one branch runs.
         return Err(IpcError::new(
             "invalid_input",
-            "pass exactly one of magnet, torrentPath or torrentBytes",
+            "pass exactly one of magnet or torrentBytes",
         ));
     };
     Ok((input, staged))
@@ -554,13 +551,12 @@ fn prepare_save_path(state: &AppState, save_path: Option<String>) -> Result<Path
 async fn add_to(
     state: &AppState,
     magnet: Option<String>,
-    torrent_path: Option<String>,
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
     save_path: Option<String>,
     advanced: AdvancedOptions,
 ) -> Result<AddOutcomeDto, IpcError> {
-    let (input, staged) = resolve_input(magnet, torrent_path, torrent_bytes, torrent_name)?;
+    let (input, staged) = resolve_input(magnet, torrent_bytes, torrent_name)?;
     let save_path = save_path
         .map(PathBuf::from)
         .unwrap_or_else(|| current_download_dir(state));
@@ -591,7 +587,6 @@ async fn add_to(
 async fn add(
     state: tauri::State<'_, AppState>,
     magnet: Option<String>,
-    torrent_path: Option<String>,
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
     save_path: Option<String>,
@@ -600,7 +595,6 @@ async fn add(
     add_to(
         state.inner(),
         magnet,
-        torrent_path,
         torrent_bytes,
         torrent_name,
         save_path,
@@ -612,12 +606,11 @@ async fn add(
 async fn start_preview_to(
     state: &AppState,
     magnet: Option<String>,
-    torrent_path: Option<String>,
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
     save_path: Option<String>,
 ) -> Result<PreviewStartDto, IpcError> {
-    let (input, staged) = resolve_input(magnet, torrent_path, torrent_bytes, torrent_name)?;
+    let (input, staged) = resolve_input(magnet, torrent_bytes, torrent_name)?;
     let save_path = prepare_save_path(state, save_path);
     let result = async {
         let save_path = save_path?;
@@ -639,7 +632,6 @@ async fn start_preview_to(
 async fn start_preview(
     state: tauri::State<'_, AppState>,
     magnet: Option<String>,
-    torrent_path: Option<String>,
     torrent_bytes: Option<Vec<u8>>,
     torrent_name: Option<String>,
     save_path: Option<String>,
@@ -647,7 +639,6 @@ async fn start_preview(
     start_preview_to(
         state.inner(),
         magnet,
-        torrent_path,
         torrent_bytes,
         torrent_name,
         save_path,
@@ -899,9 +890,38 @@ async fn set_file_priorities(
 /// Opens a downloaded file in its default application, or reveals it in
 /// Explorer. The path comes from the task's own file list joined with its
 /// save directory in the UI.
+/// True when `target` is `dir` itself or below it, comparing canonical
+/// paths component by component: a sibling folder whose name merely
+/// starts with the same text, a `..` escape and a junction pointing out
+/// all fail, because canonicalization resolves them first.
+fn path_within(dir: &Path, target: &Path) -> bool {
+    let (Ok(dir), Ok(target)) = (dir.canonicalize(), target.canonicalize()) else {
+        return false;
+    };
+    target.starts_with(&dir)
+}
+
 #[tauri::command]
-fn open_path(path: String, reveal: bool) -> Result<(), IpcError> {
+async fn open_path(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    reveal: bool,
+) -> Result<(), IpcError> {
     let target = std::path::Path::new(&path);
+    // The window only ever opens files from a task's own list; anything
+    // outside every task's save directory is refused, so a crafted path
+    // cannot turn this command into "open any file on disk".
+    let snapshot = state.engine.snapshot().await.map_err(IpcError::from)?;
+    if !snapshot
+        .tasks
+        .iter()
+        .any(|task| path_within(Path::new(&task.save_path), target))
+    {
+        return Err(IpcError::new(
+            "invalid_input",
+            "the path is outside every task's download folder",
+        ));
+    }
     if !target.exists() {
         return Err(IpcError::new(
             "not_found",
@@ -1142,11 +1162,6 @@ fn diagnostics(state: tauri::State<'_, AppState>) -> Diagnostics {
     diagnostics_of(state.inner())
 }
 
-#[tauri::command]
-async fn shutdown(state: tauri::State<'_, AppState>) -> Result<(), IpcError> {
-    state.engine.shutdown().await.map_err(IpcError::from)
-}
-
 /// Publishes the first snapshot, then relays engine events.
 ///
 /// The subscription is created before `restore`, so a task that fails to
@@ -1323,8 +1338,7 @@ pub fn run() {
             settings,
             set_download_dir,
             set_theme,
-            diagnostics,
-            shutdown
+            diagnostics
         ])
         .build(tauri::generate_context!())
         .expect("ANOVA could not create the window")
@@ -1348,6 +1362,27 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_within_rejects_escapes_and_lookalike_siblings() {
+        let dir = test_dir("path-within");
+        let save = dir.join("downloads");
+        let inside = save.join("film.mkv");
+        let sibling = dir.join("downloads-evil").join("film.mkv");
+        fs::create_dir_all(&save).expect("save dir");
+        fs::create_dir_all(sibling.parent().expect("sibling parent")).expect("sibling dir");
+        fs::write(&inside, b"x").expect("inside file");
+        fs::write(&sibling, b"x").expect("sibling file");
+
+        assert!(path_within(&save, &inside));
+        assert!(path_within(&save, &save));
+        assert!(!path_within(&save, &sibling), "lookalike sibling");
+        assert!(
+            !path_within(&save, &save.join("..").join("downloads-evil").join("film.mkv")),
+            "dot-dot escape"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn test_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -1422,8 +1457,7 @@ mod tests {
         let error = tauri::async_runtime::block_on(add_to(
             &state,
             Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned()),
-            Some(r"C:\example.torrent".to_owned()),
-            None,
+            Some(vec![1, 2, 3]),
             None,
             None,
             AdvancedOptions::default(),
@@ -1448,8 +1482,7 @@ mod tests {
         let ambiguous = tauri::async_runtime::block_on(start_preview_to(
             &state,
             Some(magnet.clone()),
-            Some(r"C:\example.torrent".to_owned()),
-            None,
+            Some(vec![1, 2, 3]),
             None,
             None,
         ))
@@ -1459,7 +1492,6 @@ mod tests {
         let empty = tauri::async_runtime::block_on(start_preview_to(
             &state,
             Some(magnet),
-            None,
             None,
             None,
             Some("   ".to_owned()),
@@ -1498,7 +1530,6 @@ mod tests {
         let start = tauri::async_runtime::block_on(start_preview_to(
             &state,
             Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned()),
-            None,
             None,
             None,
             None,
@@ -1626,7 +1657,6 @@ mod tests {
         let error = tauri::async_runtime::block_on(add_to(
             &state,
             Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned()),
-            None,
             None,
             None,
             Some(save_path.to_string_lossy().into_owned()),

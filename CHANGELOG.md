@@ -9,12 +9,29 @@ minor versions.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-23
+
+### Changed
+
+- The title bar mark is now a small galaxy drawn in the theme colours
+  instead of the letter A.
+
 ### Fixed
 
 - Pausing a busy download now stops it immediately. Peer connect and
   disconnect events no longer flood the activity log and the window's
   event queue, and closing the app during a download no longer spams
   the console with window errors.
+- Removing a task whose engine handle was already gone now deletes its
+  downloaded data too, instead of leaving the files behind.
+- Trackers with schemes ANOVA does not announce to (anything but http,
+  https, udp and ws/wss) are skipped with a note in Activity when they
+  come from a .torrent file or magnet link, and rejected when typed in.
+- Opening a file from the Files tab is confined to the tasks' download
+  folders, and the window runs under a strict content security policy.
+- A storage move the engine does not confirm within three minutes no
+  longer hangs the task forever; it reports that the move may still be
+  running and keeps the task locked until the engine answers.
 
 ## [0.11.0] - 2026-12-23
 

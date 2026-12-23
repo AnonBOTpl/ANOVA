@@ -769,11 +769,27 @@ impl<B: Backend> EngineService<B> {
                 })?
         };
         let key = entry.key;
-        let trackers = options
-            .trackers
-            .clone()
-            .unwrap_or_else(|| entry.trackers.clone());
-        validate_trackers(&trackers)?;
+        // A tracker list the user edited is validated strictly; one that
+        // arrived inside the .torrent or magnet only loses its bad
+        // entries, with a note in the activity log.
+        let trackers = match options.trackers.clone() {
+            Some(trackers) => {
+                validate_trackers(&trackers)?;
+                trackers
+            }
+            None => {
+                let (kept, dropped) = crate::dto::filter_trackers(entry.trackers.clone());
+                for url in dropped {
+                    self.record_activity(
+                        Some(preview_id),
+                        ActivityCategory::Tracker,
+                        ActivityLevel::Warning,
+                        format!("Pominięto tracker o niedozwolonym schemacie: {url}"),
+                    );
+                }
+                kept
+            }
+        };
         let files = self.backend.files(preview_id).await?;
         let selection = FileSelection {
             selected: options.selected.clone(),
@@ -1173,11 +1189,25 @@ impl<B: Backend> EngineService<B> {
                 state: None,
             });
         }
+        // Capture the file list first: a detached task cannot tell the
+        // engine to delete its payload, so the roots are removed here.
+        let files = if delete_data {
+            self.backend.files(task_id).await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         match self.backend.remove(task_id, delete_data).await {
             Ok(()) => {}
             // Restored from disk but never attached: there is nothing to detach
             // and the record must still go, or the task can never be removed.
-            Err(EngineError::NotFound { .. }) => {}
+            // The payload the user asked to delete is removed from the
+            // captured roots instead of being silently left behind.
+            Err(EngineError::NotFound { .. }) => {
+                if delete_data {
+                    let record = self.record(task_id)?;
+                    delete_payload_roots(&record.save_path, &files)?;
+                }
+            }
             Err(error) => return Err(error),
         }
         let record = self.registry.remove(task_id)?;
@@ -1317,9 +1347,29 @@ impl<B: Backend> EngineService<B> {
         // The move is only done when the engine says so. Until then the
         // record still names the old directory, which is also where the
         // data stays when the move fails.
-        let outcome = waiter_rx
-            .await
-            .unwrap_or_else(|_| Err("the engine stopped before confirming the move".to_owned()));
+        // A timeout does not mean the move failed: libtorrent may still
+        // be moving files. The move lock stays on, the task stays paused
+        // and the record keeps the old path until the storage alert
+        // arrives and the pump clears the entry.
+        let outcome = match tokio::time::timeout(
+            std::time::Duration::from_secs(180),
+            waiter_rx,
+        )
+        .await
+        {
+            Ok(result) => result
+                .unwrap_or_else(|_| Err("the engine stopped before confirming the move".to_owned())),
+            Err(_) => {
+                let message =
+                    "the engine has not confirmed the move yet; it may still be moving files"
+                        .to_owned();
+                self.publish(EngineEventKind::TaskMoveFailed {
+                    task_id: task_id.clone(),
+                    message: message.clone(),
+                });
+                return Err(EngineError::Engine { message });
+            }
+        };
         match outcome {
             Ok(reported) => {
                 let save_path = if reported.trim().is_empty() {
@@ -1687,7 +1737,22 @@ async fn forward_backend_events(
                     .and_then(|state| state.waiter.take());
                 match waiter {
                     Some(waiter) => {
-                        let _ = waiter.send(Ok(save_path));
+                        // A dropped receiver means the move call already
+                        // timed out; the lock it kept on ends here.
+                        if waiter.send(Ok(save_path.clone())).is_err() {
+                            moves
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .remove(&task_id);
+                            record(
+                                Some(&task_id),
+                                ActivityCategory::Task,
+                                ActivityLevel::Warning,
+                                format!(
+                                    "Przeniesienie danych potwierdzone po czasie: {save_path}"
+                                ),
+                            );
+                        }
                     }
                     None => record(
                         Some(&task_id),
@@ -1709,7 +1774,12 @@ async fn forward_backend_events(
                     .and_then(|state| state.waiter.take());
                 match waiter {
                     Some(waiter) => {
-                        let _ = waiter.send(Err(message));
+                        if waiter.send(Err(message)).is_err() {
+                            moves
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .remove(&task_id);
+                        }
                     }
                     None => record(
                         Some(&task_id),
@@ -1781,6 +1851,31 @@ async fn forward_backend_events(
 /// Top-level names the torrent's data has inside `save_path`: the folder of
 /// a multi-file torrent, or the file itself. These are what would collide
 /// at the destination.
+/// Deletes a detached task's payload: each torrent root below the save
+/// directory, nothing else. Roots come from torrent metadata, so a root
+/// that is not a single plain name is refused rather than followed.
+fn delete_payload_roots(save_path: &str, files: &[FileEntry]) -> Result<(), EngineError> {
+    for root in torrent_roots(files) {
+        if root == "." || root == ".." || root.contains(['/', '\\']) {
+            return Err(EngineError::Storage {
+                message: format!("refusing to delete suspicious torrent root {root}"),
+            });
+        }
+        let target = Path::new(save_path).join(&root);
+        let result = if target.is_dir() {
+            std::fs::remove_dir_all(&target)
+        } else if target.exists() {
+            std::fs::remove_file(&target)
+        } else {
+            Ok(())
+        };
+        result.map_err(|error| EngineError::Storage {
+            message: format!("could not delete {}: {error}", target.display()),
+        })?;
+    }
+    Ok(())
+}
+
 fn torrent_roots(files: &[FileEntry]) -> Vec<String> {
     let mut roots: Vec<String> = Vec::new();
     for file in files {
@@ -2238,6 +2333,31 @@ mod tests {
             downloaded: 0,
             pieces: Vec::new(),
         }
+    }
+
+    #[test]
+    fn detached_payload_roots_are_deleted_and_escapes_refused() {
+        let dir = temp_dir("engine-detached-delete");
+        let save = dir.join("downloads");
+        let root = save.join("Film");
+        std::fs::create_dir_all(&root).expect("root dir");
+        std::fs::write(root.join("film.mkv"), b"x").expect("payload");
+        std::fs::write(save.join("keep.txt"), b"x").expect("neighbour");
+
+        delete_payload_roots(
+            &save.to_string_lossy(),
+            &[file(0, "Film/film.mkv", 1)],
+        )
+        .expect("delete roots");
+        assert!(!root.exists(), "payload root deleted");
+        assert!(save.join("keep.txt").exists(), "neighbour untouched");
+
+        let escape = delete_payload_roots(
+            &save.to_string_lossy(),
+            &[file(0, "../outside.mkv", 1)],
+        );
+        assert!(escape.is_err(), "dot-dot root refused");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn awaiting_selection(total: u64) -> BackendStatus {

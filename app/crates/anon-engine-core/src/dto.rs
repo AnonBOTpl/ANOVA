@@ -194,9 +194,43 @@ pub enum TrackerUpdateKind {
 
 /// Rejects an empty URL and duplicate announce URLs. The engine accepts a
 /// tracker list as a set; keeping duplicates would make removal ambiguous.
+/// Schemes libtorrent can announce to. Anything else in a tracker list
+/// (file:, gopher:, a bare host) is refused or skipped, never dialed.
+pub fn tracker_scheme_allowed(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    ["http://", "https://", "udp://", "wss://", "ws://"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+}
+
+/// Drops trackers ANOVA must not announce to, returning what was dropped
+/// so the caller can log it. Used for lists that arrive inside a
+/// `.torrent` or magnet: one bad entry must not reject the whole task.
+pub fn filter_trackers(trackers: Vec<Tracker>) -> (Vec<Tracker>, Vec<String>) {
+    let mut kept = Vec::new();
+    let mut dropped = Vec::new();
+    for tracker in trackers {
+        if tracker_scheme_allowed(&tracker.url) {
+            kept.push(tracker);
+        } else {
+            dropped.push(tracker.url);
+        }
+    }
+    (kept, dropped)
+}
+
 pub fn validate_trackers(trackers: &[Tracker]) -> Result<(), EngineError> {
     let mut seen = HashSet::new();
     for tracker in trackers {
+        if !tracker_scheme_allowed(&tracker.url) {
+            return Err(EngineError::invalid_input(
+                "trackers",
+                format!(
+                    "tracker {} uses a scheme ANOVA does not announce to",
+                    tracker.url.trim()
+                ),
+            ));
+        }
         if tracker.url.trim().is_empty() {
             return Err(EngineError::invalid_input(
                 "trackers",
@@ -486,6 +520,27 @@ pub enum EngineEventKind {
 mod tests {
     use super::*;
     use crate::TorrentState;
+
+    #[test]
+    fn tracker_schemes_are_whitelisted_and_filtered() {
+        for good in [
+            "udp://tracker.example:80/announce",
+            "https://tracker.example/announce",
+            "wss://tracker.example/announce",
+        ] {
+            assert!(tracker_scheme_allowed(good), "{good}");
+        }
+        for bad in ["file:///etc/passwd", "gopher://x", "tracker.example", ""] {
+            assert!(!tracker_scheme_allowed(bad), "{bad}");
+        }
+        let (kept, dropped) = filter_trackers(vec![
+            Tracker::new("udp://ok.example:80", 0),
+            Tracker::new("file:///etc/passwd", 0),
+        ]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(dropped, vec!["file:///etc/passwd".to_owned()]);
+        assert!(validate_trackers(&[Tracker::new("file:///x", 0)]).is_err());
+    }
 
     fn snapshot(wanted_bytes: u64, wanted_done_bytes: u64) -> TorrentSnapshot {
         TorrentSnapshot {
