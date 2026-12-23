@@ -13,25 +13,27 @@ minor versions.
 
 ### Added
 
-- Polish/English interface: pick the language in settings, or let ANOVA
-  follow the system language. English is the fallback for anything not
-  yet translated.
-- A Windows installer (NSIS) with the new galaxy artwork; it installs
-  per user, no administrator rights needed.
-- New application icon.
-
-
-- Double-clicking a task opens its destination folder.
 - Magnet links open the standard add window immediately, with a metadata
   progress line and an "Add now" button that adds the task before metadata
   arrives; trackers pasted in the window help fetch the metadata.
 - Sequential download per task, from the task menu or the add window;
   pieces arrive in order so the start of a film can be previewed.
+- Polish/English interface: pick the language in settings, or let ANOVA
+  follow the system language. English is the fallback for anything not
+  yet translated.
+- Double-clicking a task opens its destination folder.
 - The Files tab progress bar shows which parts of a file are downloaded,
   not just a percentage.
-- The Remaining column shows the size still to download.
 - Categories with optional destination folders: assign from the task menu
   or the add window, filter by category pills, manage in settings.
+- A Windows installer (NSIS) with the new galaxy artwork; it installs
+  per user, no administrator rights needed.
+- New application icon.
+
+### Changed
+
+- The Remaining column now shows the size still to download instead of
+  the ETA, which is already shown in the task name line.
 
 ### Fixed
 
@@ -53,10 +55,10 @@ minor versions.
 - Move a task's data to another folder: the download keeps its state,
   pauses only for the move, and never overwrites files that are already
   at the destination.
-- Point a task at data that is already on disk ("Wskaż istniejące
-  dane…"): nothing is moved, the files found there are verified piece
+- Point a task at data that is already on disk ("Point to existing
+  data…"): nothing is moved, the files found there are verified piece
   by piece, and whatever is missing downloads again.
-- A system folder picker ("Przeglądaj…") for the destination folder,
+- A system folder picker ("Browse…") for the destination folder,
   the download folder in settings, and the destination when adding a
   task.
 - Copy a task's magnet link, and export its `.torrent` file to a chosen
