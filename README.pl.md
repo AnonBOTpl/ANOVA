@@ -36,12 +36,11 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
 
 ## 📸 Zrzuty ekranu
 
-<!-- TODO: zamienić placeholdery na prawdziwe zrzuty -->
-<!-- ![Okno główne](docs/screenshots/main-window.png) -->
-<!-- ![Okno dodawania](docs/screenshots/add-window.png) -->
-<!-- ![Zakładka Pliki](docs/screenshots/files-tab.png) -->
+![Okno główne](docs/screenshots/main-window-pl.png)
 
-_Zrzuty ekranu wkrótce._
+![Okno dodawania](docs/screenshots/add-window-pl.png)
+
+![Ustawienia](docs/screenshots/settings-pl.png)
 
 ## ✨ Funkcje
 

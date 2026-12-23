@@ -34,12 +34,11 @@ changed in each version.
 
 ## 📸 Screenshots
 
-<!-- TODO: replace placeholders with real screenshots -->
-<!-- ![Main window](docs/screenshots/main-window.png) -->
-<!-- ![Add torrent window](docs/screenshots/add-window.png) -->
-<!-- ![Files tab](docs/screenshots/files-tab.png) -->
+![Main window](docs/screenshots/main-window-en.png)
 
-_Screenshots coming soon._
+![Add torrent window](docs/screenshots/add-window-en.png)
+
+![Settings](docs/screenshots/settings-en.png)
 
 ## ✨ Features
 
