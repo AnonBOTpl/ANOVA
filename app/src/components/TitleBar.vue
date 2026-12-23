@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { onMounted, onUnmounted, ref } from "vue";
 import { currentWindow, hasTauri } from "../ipc";
 import { version } from "../../package.json";
@@ -86,8 +87,8 @@ async function close(): Promise<void> {
       <button
         type="button"
         class="caption-button close"
-        title="Zamknij"
-        aria-label="Zamknij"
+        :title="t('Zamknij')"
+        :aria-label="t('Zamknij')"
         :disabled="!available"
         @click="close"
       >

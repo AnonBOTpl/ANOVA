@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "./i18n";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import AddPanel from "./components/AddPanel.vue";
 import BottomPanel from "./components/BottomPanel.vue";
@@ -101,10 +102,10 @@ try {
 }
 
 const filterOptions: Array<{ id: TaskFilter; label: string }> = [
-  { id: "all", label: "Wszystkie" },
-  { id: "active", label: "Aktywne" },
-  { id: "done", label: "Ukończone" },
-  { id: "paused", label: "Wstrzymane" },
+  { id: "all", label: t("Wszystkie") },
+  { id: "active", label: t("Aktywne") },
+  { id: "done", label: t("Ukończone") },
+  { id: "paused", label: t("Wstrzymane") },
 ];
 const filter = ref<TaskFilter>("all");
 const categoryFilter = ref<string | null>(null);
@@ -173,7 +174,7 @@ const canPause = computed(() =>
   ),
 );
 const toggleEnabled = computed(() => canPause.value || canResume.value);
-const toggleLabel = computed(() => (canResume.value ? "Wznów" : "Wstrzymaj"));
+const toggleLabel = computed(() => (canResume.value ? t("Wznów") : t("Wstrzymaj")));
 const canRecheck = computed(() => {
   const task = selectedTask.value;
   if (!task || task.files.length === 0 || task.movingTo) return false;
@@ -847,7 +848,7 @@ onUnmounted(() => {
   <div class="app">
     <TitleBar />
     <header class="toolbar">
-      <div class="tools" role="toolbar" aria-label="Zadania">
+      <div class="tools" role="toolbar" :aria-label="t('Zadania')">
         <div class="add-menu">
           <button
             type="button"
@@ -856,9 +857,7 @@ onUnmounted(() => {
             :aria-expanded="addMenuOpen"
             @click="addMenuOpen = !addMenuOpen"
           >
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-            Dodaj
-            <span class="caret" aria-hidden="true">▾</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>{{ t("Dodaj") }}<span class="caret" aria-hidden="true">▾</span>
           </button>
           <div v-if="addMenuOpen" class="menu" role="menu">
             <button
@@ -906,9 +905,7 @@ onUnmounted(() => {
           type="button"
           :disabled="!selectedTask || busy"
           @click="cancelSelected"
-        >
-          Anuluj dodawanie
-        </button>
+        >{{ t("Anuluj dodawanie") }}</button>
         <span class="sep" aria-hidden="true"></span>
         <button
           type="button"
@@ -920,16 +917,14 @@ onUnmounted(() => {
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3 5h10M6 5V3h4v2M5 5l1 8h4l1-8" />
-          </svg>
-          Usuń
-        </button>
+          </svg>{{ t("Usuń") }}</button>
         <span class="spacer"></span>
         <button
           type="button"
           class="icon"
           :disabled="!available || busy || !settings"
-          title="Ustawienia"
-          aria-label="Ustawienia"
+          :title="t('Ustawienia')"
+          :aria-label="t('Ustawienia')"
           @click="settingsOpen = true"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -950,7 +945,7 @@ onUnmounted(() => {
           :aria-pressed="filter === entry.id"
           @click="filter = entry.id; categoryFilter = null"
         >
-          {{ entry.label }} <span class="count">{{ counts[entry.id] }}</span>
+          {{ t(entry.label) }} <span class="count">{{ counts[entry.id] }}</span>
         </button>
         <button
           v-for="entry in settings?.categories ?? []"
@@ -960,14 +955,14 @@ onUnmounted(() => {
           :aria-pressed="categoryFilter === entry.name"
           @click="categoryFilter = categoryFilter === entry.name ? null : entry.name"
         >
-          {{ entry.name }} <span class="count">{{ categoryCounts.get(entry.name) ?? 0 }}</span>
+          {{ t(entry.name) }} <span class="count">{{ categoryCounts.get(entry.name) ?? 0 }}</span>
         </button>
       </div>
       <input
         v-model="query"
         class="search"
         type="search"
-        placeholder="Szukaj zadań…"
+        :placeholder="t('Szukaj zadań…')"
         aria-label="Szukaj zadań"
       />
     </section>
@@ -1011,11 +1006,11 @@ onUnmounted(() => {
 
     <footer class="statusbar">
       <span class="status-counts">
-        Zadania: {{ tasks.length }}
+        {{ t("Zadania") }}: {{ tasks.length }}
         <template v-if="visibleTasks.length !== tasks.length">
           · widoczne: {{ visibleTasks.length }}
         </template>
-        · aktywne: {{ activeCount }}
+        · {{ t("Aktywne") }}: {{ activeCount }}
         <template v-if="selection.ids.length > 1">
           · zaznaczone: {{ selection.ids.length }}
         </template>
@@ -1029,7 +1024,7 @@ onUnmounted(() => {
         </span>
       </span>
       <div class="bar-limits" title="Globalny limit sesji; 0 oznacza brak limitu">
-        <span class="limits-label">Limity sesji</span>
+        <span class="limits-label">{{ t("Limity sesji") }}</span>
         <label>
           <span class="rate-down">↓</span>
           <input
@@ -1054,9 +1049,7 @@ onUnmounted(() => {
           />
           KiB/s
         </label>
-        <button type="button" :disabled="!available || busy" @click="applyBarLimits">
-          Zastosuj
-        </button>
+        <button type="button" :disabled="!available || busy" @click="applyBarLimits">{{ t("Zastosuj") }}</button>
       </div>
     </footer>
 
@@ -1116,7 +1109,7 @@ onUnmounted(() => {
         :disabled="!toggleEnabled"
         @click="toggleFromMenu"
       >
-        {{ canResume ? "Wznów" : "Wstrzymaj" }}
+        {{ canResume ? t("Wznów") : t("Wstrzymaj") }}
       </button>
       <div class="menu-sep" role="separator"></div>
       <button
@@ -1124,18 +1117,10 @@ onUnmounted(() => {
         role="menuitem"
         :disabled="!selectedTask?.savePath"
         @click="openFolderFromMenu"
-      >
-        Otwórz folder docelowy
-      </button>
-      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu(false)">
-        Zmień katalog docelowy…
-      </button>
-      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu(true)">
-        Wskaż istniejące dane…
-      </button>
-      <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">
-        Kopiuj nazwę
-      </button>
+      >{{ t("Otwórz folder docelowy") }}</button>
+      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu(false)">{{ t("Zmień katalog docelowy…") }}</button>
+      <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu(true)">{{ t("Wskaż istniejące dane…") }}</button>
+      <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">{{ t("Kopiuj nazwę") }}</button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="toggleSequentialFromMenu">
         {{ selectedTask?.sequential ? "✓ " : "" }}Pobieranie sekwencyjne
       </button>
@@ -1147,44 +1132,28 @@ onUnmounted(() => {
         :disabled="!selectedTask"
         @click="setCategoryFromMenu(entry.name)"
       >
-        {{ selectedTask?.category === entry.name ? "✓ " : "" }}Kategoria: {{ entry.name }}
+        {{ selectedTask?.category === entry.name ? "✓ " : "" }}{{ t("Kategoria") }}: {{ t(entry.name) }}
       </button>
-      <button type="button" role="menuitem" :disabled="!selectedTask" @click="newCategoryFromMenu">
-        Nowa kategoria…
-      </button>
+      <button type="button" role="menuitem" :disabled="!selectedTask" @click="newCategoryFromMenu">{{ t("Nowa kategoria…") }}</button>
       <button
         v-if="selectedTask?.category"
         type="button"
         role="menuitem"
         @click="setCategoryFromMenu(null)"
-      >
-        Bez kategorii
-      </button>
-      <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyMagnetFromMenu">
-        Kopiuj magnet
-      </button>
+      >{{ t("Bez kategorii") }}</button>
+      <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyMagnetFromMenu">{{ t("Kopiuj magnet") }}</button>
       <button
         type="button"
         role="menuitem"
         :disabled="!canMove"
         @click="exportTorrentFromMenu"
-      >
-        Eksportuj .torrent…
-      </button>
+      >{{ t("Eksportuj .torrent…") }}</button>
       <div class="menu-sep" role="separator"></div>
-      <button type="button" role="menuitem" :disabled="!canRecheck" @click="recheckFromMenu">
-        Wymuś ponowne sprawdzenie
-      </button>
-      <button type="button" role="menuitem" :disabled="!canReannounce" @click="reannounceFromMenu">
-        Wymuś reannounce trackerów
-      </button>
+      <button type="button" role="menuitem" :disabled="!canRecheck" @click="recheckFromMenu">{{ t("Wymuś ponowne sprawdzenie") }}</button>
+      <button type="button" role="menuitem" :disabled="!canReannounce" @click="reannounceFromMenu">{{ t("Wymuś reannounce trackerów") }}</button>
       <div class="menu-sep" role="separator"></div>
-      <button type="button" role="menuitem" @click="editTrackersFromMenu">
-        Edytuj trackery…
-      </button>
-      <button type="button" role="menuitem" class="danger" @click="removeFromMenu">
-        Usuń…
-      </button>
+      <button type="button" role="menuitem" @click="editTrackersFromMenu">{{ t("Edytuj trackery…") }}</button>
+      <button type="button" role="menuitem" class="danger" @click="removeFromMenu">{{ t("Usuń…") }}</button>
     </div>
 
     <TrackerEditor
@@ -1199,14 +1168,12 @@ onUnmounted(() => {
         <h2 id="move-title">{{ moveRelocate ? "Wskaż istniejące dane" : "Zmień katalog docelowy" }}</h2>
         <div class="form">
           <p class="confirm-text">
-            <template v-if="moveRelocate">
-              Zadanie <strong>{{ taskTitle(moveTask) }}</strong> wskaże dane już obecne
+            <template v-if="moveRelocate">{{ t("Zadanie") }}<strong>{{ taskTitle(moveTask) }}</strong> wskaże dane już obecne
               we wskazanym katalogu zamiast <strong>{{ moveTask.savePath }}</strong>.
               Pliki nie będą przenoszone; ich zawartość zostanie sprawdzona kawałek
               po kawałku, a brakujące części pobiorą się ponownie.
             </template>
-            <template v-else>
-              Dane zadania <strong>{{ taskTitle(moveTask) }}</strong> zostaną przeniesione
+            <template v-else>{{ t("Dane zadania") }}<strong>{{ taskTitle(moveTask) }}</strong> zostaną przeniesione
               z <strong>{{ moveTask.savePath }}</strong> do nowego katalogu.
             </template>
           </p>
@@ -1219,7 +1186,7 @@ onUnmounted(() => {
               aria-label="Nowy katalog docelowy"
               @keydown.enter="confirmMove"
             />
-            <button type="button" @click="browseMoveDir">Przeglądaj…</button>
+            <button type="button" @click="browseMoveDir">{{ t("Przeglądaj…") }}</button>
           </div>
           <p class="hint">
             <template v-if="moveRelocate">
@@ -1232,7 +1199,7 @@ onUnmounted(() => {
             </template>
           </p>
           <div class="dialog-actions">
-            <button type="button" @click="closeMove">Anuluj</button>
+            <button type="button" @click="closeMove">{{ t("Anuluj") }}</button>
             <button
               type="button"
               class="primary"
@@ -1254,29 +1221,21 @@ onUnmounted(() => {
         aria-labelledby="remove-title"
       >
         <h2 id="remove-title">
-          {{ removeTargets.length === 1 ? "Usuń zadanie" : "Usuń zadania" }}
+          {{ removeTargets.length === 1 ? t("Usuń zadanie") : "Usuń zadania" }}
         </h2>
         <div class="form">
           <p class="confirm-text">
-            <template v-if="removeTargets.length === 1">
-              Usunąć <strong>{{ taskTitle(removeTargets[0]) }}</strong> z listy?
+            <template v-if="removeTargets.length === 1">{{ t("Usunąć") }}<strong>{{ taskTitle(removeTargets[0]) }}</strong> z listy?
             </template>
-            <template v-else>
-              Usunąć <strong>{{ taskCountLabel(removeTargets.length) }}</strong> z listy?
+            <template v-else>{{ t("Usunąć") }}<strong>{{ taskCountLabel(removeTargets.length) }}</strong> z listy?
             </template>
           </p>
           <label class="check">
-            <input v-model="removeDeleteData" type="checkbox" :disabled="busy" />
-            Usuń też pobrane pliki
-          </label>
-          <p class="hint">
-            Bez tej opcji pliki zostaną na dysku. Usunięcia zadania nie można cofnąć.
-          </p>
+            <input v-model="removeDeleteData" type="checkbox" :disabled="busy" />{{ t("Usuń też pobrane pliki") }}</label>
+          <p class="hint">{{ t("Bez tej opcji pliki zostaną na dysku. Usunięcia zadania nie można cofnąć.") }}</p>
           <div class="dialog-actions">
-            <button type="button" :disabled="busy" @click="closeRemove">Anuluj</button>
-            <button type="button" class="danger" :disabled="busy" @click="confirmRemove">
-              Usuń
-            </button>
+            <button type="button" :disabled="busy" @click="closeRemove">{{ t("Anuluj") }}</button>
+            <button type="button" class="danger" :disabled="busy" @click="confirmRemove">{{ t("Usuń") }}</button>
           </div>
         </div>
       </div>

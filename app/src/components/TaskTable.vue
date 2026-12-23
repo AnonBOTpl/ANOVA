@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, onBeforeUnmount, ref } from "vue";
 import {
   formatBytes,
@@ -372,7 +373,7 @@ onBeforeUnmount(closeMenu);
 </script>
 
 <template>
-  <section class="tasks" aria-label="Zadania">
+  <section class="tasks" :aria-label="t('Zadania')">
     <div ref="scrollEl" class="table-scroll" @pointerdown="startMarquee">
     <div
       class="row head"
@@ -399,7 +400,7 @@ onBeforeUnmount(closeMenu);
         @click="toggleSort(def.key)"
         @pointerdown="startReorder(def, $event)"
       >
-        {{ def.label }}<span
+        {{ t(def.label) }}<span
           v-if="sortKey === def.key"
           class="sort-arrow"
           aria-hidden="true"
@@ -492,7 +493,7 @@ onBeforeUnmount(closeMenu);
       </div>
       <div v-if="tasks.length === 0" class="empty">
         <span class="empty-mark" aria-hidden="true">A</span>
-        <p class="empty-title">{{ total === 0 ? "Brak zadań" : "Nic tu nie ma" }}</p>
+        <p class="empty-title">{{ total === 0 ? "Brak zadań" : t("Nic tu nie ma") }}</p>
         <p class="empty-hint">
           {{
             total === 0
@@ -534,13 +535,11 @@ onBeforeUnmount(closeMenu);
         <span class="menu-check" aria-hidden="true">
           {{ columns.hidden.includes(def.key) ? "" : "✓" }}
         </span>
-        {{ def.label }}
+        {{ t(def.label) }}
       </button>
       <div class="menu-sep"></div>
       <button type="button" @click="resetColumns">
-        <span class="menu-check" aria-hidden="true"></span>
-        Przywróć domyślne
-      </button>
+        <span class="menu-check" aria-hidden="true"></span>{{ t("Przywróć domyślne") }}</button>
     </div>
   </section>
 </template>

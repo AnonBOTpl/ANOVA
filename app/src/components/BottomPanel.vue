@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, ref, watch } from "vue";
 import FileSelectionTree from "./FileSelectionTree.vue";
 import {
@@ -233,34 +234,26 @@ function applyLimits(): void {
 <template>
   <section class="bottom">
     <div class="tabs" role="tablist">
-      <button type="button" role="tab" :aria-selected="tab === 'files'" @click="tab = 'files'">
-        Pliki
-      </button>
-      <button type="button" role="tab" :aria-selected="tab === 'summary'" @click="tab = 'summary'">
-        Podsumowanie
-      </button>
+      <button type="button" role="tab" :aria-selected="tab === 'files'" @click="tab = 'files'">{{ t("Pliki") }}</button>
+      <button type="button" role="tab" :aria-selected="tab === 'summary'" @click="tab = 'summary'">{{ t("Podsumowanie") }}</button>
       <button
         type="button"
         role="tab"
         :aria-selected="tab === 'trackers'"
         @click="tab = 'trackers'"
-      >
-        Trackery
-        <span class="count">{{ task?.trackers.length ?? 0 }}</span>
+      >{{ t("Trackery") }}<span class="count">{{ task?.trackers.length ?? 0 }}</span>
       </button>
       <button
         type="button"
         role="tab"
         :aria-selected="tab === 'activity'"
         @click="tab = 'activity'"
-      >
-        Aktywność
-        <span v-if="activityAttention > 0" class="count">{{ activityAttention }}</span>
+      >{{ t("Aktywność") }}<span v-if="activityAttention > 0" class="count">{{ activityAttention }}</span>
       </button>
     </div>
 
     <div v-if="tab === 'files'" class="panel-scroll">
-      <p v-if="!task" class="empty">Wybierz zadanie w tabeli.</p>
+      <p v-if="!task" class="empty">{{ t("Wybierz zadanie w tabeli.") }}</p>
       <p v-else-if="task.files.length === 0" class="empty">
         Metadane jeszcze nie dotarły ({{ stateLabel(task.state) }}). Lista plików pojawi się po ich
         odebraniu; do tego czasu nic nie jest pobierane.
@@ -280,22 +273,22 @@ function applyLimits(): void {
     </div>
 
     <div v-else-if="tab === 'summary'" class="panel-scroll">
-      <p v-if="!task" class="empty">Wybierz zadanie w tabeli.</p>
+      <p v-if="!task" class="empty">{{ t("Wybierz zadanie w tabeli.") }}</p>
       <div v-else class="summary-grid">
-        <div class="summary-item"><span>Stan</span><b>{{ stateLabel(task.state) }}</b></div>
-        <div class="summary-item"><span>Postęp</span><b>{{ progressLabel(task) }}</b></div>
-        <div class="summary-item"><span>Rozmiar</span><b>{{ formatBytes(task.totalBytes) }}</b></div>
+        <div class="summary-item"><span>{{ t("Stan") }}</span><b>{{ stateLabel(task.state) }}</b></div>
+        <div class="summary-item"><span>{{ t("Postęp") }}</span><b>{{ progressLabel(task) }}</b></div>
+        <div class="summary-item"><span>{{ t("Rozmiar") }}</span><b>{{ formatBytes(task.totalBytes) }}</b></div>
         <div class="summary-item">
-          <span>Pozostało</span><b>{{ etaLabel(task) }}</b>
+          <span>{{ t("Pozostało") }}</span><b>{{ etaLabel(task) }}</b>
         </div>
         <div class="summary-item">
-          <span>Pobrano</span><b>{{ formatBytes(task.downloadedBytes) }}</b>
+          <span>{{ t("Pobrano") }}</span><b>{{ formatBytes(task.downloadedBytes) }}</b>
         </div>
         <div class="summary-item">
-          <span>Wysłano</span><b>{{ formatBytes(task.uploadedBytes) }}</b>
+          <span>{{ t("Wysłano") }}</span><b>{{ formatBytes(task.uploadedBytes) }}</b>
         </div>
         <div class="summary-item">
-          <span>Prędkości</span>
+          <span>{{ t("Prędkości") }}</span>
           <b>
             <span :class="['rate-down', { active: task.downloadRate > 0 }]">
               ↓ {{ formatSpeed(task.downloadRate) }}
@@ -324,17 +317,17 @@ function applyLimits(): void {
           </b>
         </div>
         <div class="summary-item">
-          <span>Wybrane</span>
+          <span>{{ t("Wybrane") }}</span>
           <b>{{ formatBytes(task.wantedDoneBytes) }} z {{ formatBytes(task.wantedBytes) }}</b>
         </div>
         <div class="summary-item wide">
-          <span>Katalog</span><b :title="task.savePath">{{ task.savePath }}</b>
+          <span>{{ t("Katalog") }}</span><b :title="task.savePath">{{ task.savePath }}</b>
         </div>
       </div>
     </div>
 
     <div v-else-if="tab === 'trackers'" class="panel-scroll">
-      <p v-if="!task" class="empty">Wybierz zadanie w tabeli.</p>
+      <p v-if="!task" class="empty">{{ t("Wybierz zadanie w tabeli.") }}</p>
       <div
         v-else
         ref="trackerPane"
@@ -351,7 +344,7 @@ function applyLimits(): void {
                 : ""
             }}
           </span>
-          <button type="button" @click="emit('edit-trackers')">Edytuj trackery…</button>
+          <button type="button" @click="emit('edit-trackers')">{{ t("Edytuj trackery…") }}</button>
         </div>
         <p v-if="trackerRows.length === 0" class="empty">
           Brak trackerów. To zadanie korzysta tylko z DHT, PEX lub peerów przekazanych przez
@@ -415,7 +408,7 @@ function applyLimits(): void {
 
     <div v-else class="activity-pane">
       <div class="activity-filters" role="group" aria-label="Filtry aktywności">
-        <span class="filter-group-label">Kategorie</span>
+        <span class="filter-group-label">{{ t("Kategorie") }}</span>
         <button
           v-for="category in ACTIVITY_CATEGORIES"
           :key="category.id"
@@ -424,10 +417,10 @@ function applyLimits(): void {
           :aria-pressed="activityCategories.has(category.id)"
           @click="toggleCategory(category.id)"
         >
-          {{ category.label }}
+          {{ t(category.label) }}
         </button>
         <span class="filter-sep" aria-hidden="true"></span>
-        <span class="filter-group-label">Poziomy</span>
+        <span class="filter-group-label">{{ t("Poziomy") }}</span>
         <button
           v-for="level in ACTIVITY_LEVELS"
           :key="level.id"
@@ -436,13 +429,11 @@ function applyLimits(): void {
           :aria-pressed="activityLevels.has(level.id)"
           @click="toggleLevel(level.id)"
         >
-          {{ level.label }}
+          {{ t(level.label) }}
         </button>
       </div>
       <div class="panel-scroll log">
-        <p v-if="activityShown.length === 0" class="empty">
-          Brak zdarzeń dla wybranych filtrów.
-        </p>
+        <p v-if="activityShown.length === 0" class="empty">{{ t("Brak zdarzeń dla wybranych filtrów.") }}</p>
         <div
           v-for="entry in activityShown"
           :key="entry.id"
@@ -457,7 +448,7 @@ function applyLimits(): void {
     </div>
 
     <div v-if="task" class="task-limits">
-      <span class="label">Limity zadania</span>
+      <span class="label">{{ t("Limity zadania") }}</span>
       <label>
         <span class="rate-down">↓</span>
         <input
@@ -482,8 +473,8 @@ function applyLimits(): void {
         />
         KiB/s
       </label>
-      <button type="button" @click="applyLimits">Zastosuj</button>
-      <span class="hint">0 = tylko limit sesji</span>
+      <button type="button" @click="applyLimits">{{ t("Zastosuj") }}</button>
+      <span class="hint">{{ t("0 = tylko limit sesji") }}</span>
     </div>
   </section>
 </template>

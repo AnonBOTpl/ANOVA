@@ -1,4 +1,5 @@
 import type { TaskDto, TorrentState, TrackerState } from "./types";
+import { t } from "./i18n.ts";
 
 const STATE_LABELS: Record<string, string> = {
   fetchingMetadata: "Pobieranie metadanych",
@@ -48,7 +49,7 @@ export function formatSpeed(bytesPerSecond: number): string {
 export function stateLabel(state: TorrentState | undefined): string {
   if (!state) return "Nieznany";
   if (state.type === "error") return `Błąd: ${state.message}`;
-  return STATE_LABELS[state.type] ?? state.type;
+  return t(STATE_LABELS[state.type] ?? state.type);
 }
 
 /** Row label: a move in flight outranks the torrent state. */

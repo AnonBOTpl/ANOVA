@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
 import { textToTrackers, trackersToText } from "../tracker-text";
@@ -57,8 +58,8 @@ function save(): void {
           {{ parsed.trackers.length }} trackerów · pusty tekst usuwa wszystkie wpisy.
         </p>
         <div class="dialog-actions">
-          <button type="button" @click="emit('close')">Anuluj</button>
-          <button type="submit" class="primary" :disabled="parsed.error !== null">Zapisz</button>
+          <button type="button" @click="emit('close')">{{ t("Anuluj") }}</button>
+          <button type="submit" class="primary" :disabled="parsed.error !== null">{{ t("Zapisz") }}</button>
         </div>
       </form>
     </DialogFrame>

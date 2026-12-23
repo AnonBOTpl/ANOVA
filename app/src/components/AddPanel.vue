@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
 import TrackerEditor from "./TrackerEditor.vue";
@@ -119,10 +120,10 @@ function toggleSection(section: "advanced" | "trackers" | "limits"): void {
 }
 const dialogTitle = computed(() =>
   phase.value === "preview"
-    ? "Wybierz pliki do pobrania"
+    ? t("Wybierz pliki do pobrania")
     : props.mode === "magnet"
-      ? "Dodaj magnet"
-      : "Dodaj plik .torrent",
+      ? t("Dodaj magnet")
+      : t("Dodaj plik .torrent"),
 );
 
 onMounted(() => {
@@ -490,7 +491,7 @@ function selectAll(): void {
   >
     <form v-if="phase === 'input'" @submit.prevent="start">
       <template v-if="mode === 'magnet'">
-        <label for="add-value">Adres magnet</label>
+        <label for="add-value">{{ t("Adres magnet") }}</label>
         <input
           id="add-value"
           ref="input"
@@ -509,9 +510,9 @@ function selectAll(): void {
           @change="pick"
         />
         <div class="file-row">
-          <button type="button" @click="fileInput?.click()">Wybierz plik .torrent…</button>
+          <button type="button" @click="fileInput?.click()">{{ t("Wybierz plik .torrent…") }}</button>
           <span class="file-name" :title="pickedName">{{ pickedName || "Nie wybrano pliku" }}</span>
-          <button v-if="pickedName" type="button" @click="clearPick">Wyczyść</button>
+          <button v-if="pickedName" type="button" @click="clearPick">{{ t("Wyczyść") }}</button>
         </div>
         <p v-if="pickError" class="pick-error">{{ pickError }}</p>
       </template>
@@ -519,28 +520,28 @@ function selectAll(): void {
       <p class="hint">Katalog pobierania: {{ downloadDir || "—" }}</p>
       <p v-if="error" class="pick-error">{{ error }}</p>
       <div class="dialog-actions">
-        <button type="button" @click="close">Anuluj</button>
+        <button type="button" @click="close">{{ t("Anuluj") }}</button>
         <button type="submit" class="primary" :disabled="busy || !sourceArgs()">
-          {{ busy ? "Pobieranie metadanych…" : "Dalej" }}
+          {{ busy ? t("Pobieranie metadanych…") : t("Dalej") }}
         </button>
       </div>
     </form>
 
     <div v-else class="form">
       <p class="preview-status">
-        {{ files.length > 0 ? `Metadane gotowe · ${stateLabel(preview?.state)}` : "Pobieranie metadanych…" }}
+        {{ files.length > 0 ? `${t("Metadane gotowe")} · ${stateLabel(preview?.state)}` : t("Pobieranie metadanych…") }}
         <span v-if="files.length === 0" class="hint">({{ stateLabel(preview?.state) }})</span>
       </p>
 
       <div class="fields">
-        <label for="add-category">Kategoria</label>
+        <label for="add-category">{{ t("Kategoria") }}</label>
         <select id="add-category" v-model="category" @change="onCategoryChange">
-          <option value="">Bez kategorii</option>
+          <option value="">{{ t("Bez kategorii") }}</option>
           <option v-for="entry in categories" :key="entry.name" :value="entry.name">
-            {{ entry.name }}
+            {{ t(entry.name) }}
           </option>
         </select>
-        <label for="add-destination">Katalog docelowy</label>
+        <label for="add-destination">{{ t("Katalog docelowy") }}</label>
         <input
           id="add-destination"
           v-model="destination"
@@ -548,7 +549,7 @@ function selectAll(): void {
           :placeholder="preview?.savePath || downloadDir || 'C:\\…'"
           autocomplete="off"
         />
-        <button type="button" @click="browseDestination">Przeglądaj…</button>
+        <button type="button" @click="browseDestination">{{ t("Przeglądaj…") }}</button>
       </div>
 
       <template v-if="phase === 'preview'">
@@ -565,13 +566,11 @@ function selectAll(): void {
           <div class="tree-head" role="presentation">
             <span></span>
             <span></span>
-            <button type="button" class="tree-sort" @click="sortBy('name')">
-              Nazwa<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
+            <button type="button" class="tree-sort" @click="sortBy('name')">{{ t("Nazwa") }}<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
                 treeSort.direction === "asc" ? "▲" : "▼"
               }}</span>
             </button>
-            <button type="button" class="tree-sort num" @click="sortBy('size')">
-              Rozmiar<span v-if="treeSort.key === 'size'" class="sort-arrow">{{
+            <button type="button" class="tree-sort num" @click="sortBy('size')">{{ t("Rozmiar") }}<span v-if="treeSort.key === 'size'" class="sort-arrow">{{
                 treeSort.direction === "asc" ? "▲" : "▼"
               }}</span>
             </button>
@@ -620,47 +619,37 @@ function selectAll(): void {
         </div>
 
         <div class="tree-actions">
-          <button type="button" @click="selectAll">Zaznacz wszystko</button>
-          <button type="button" @click="selected = []">Odznacz wszystko</button>
+          <button type="button" @click="selectAll">{{ t("Zaznacz wszystko") }}</button>
+          <button type="button" @click="selected = []">{{ t("Odznacz wszystko") }}</button>
           <span class="spacer"></span>
-          <span class="hint">wiersze: {{ highlighted.size }} · przeciągnij lub Ctrl+klik</span>
+          <span class="hint">{{ t("wiersze") }}: {{ highlighted.size }} · {{ t("przeciągnij lub Ctrl+klik") }}</span>
         </div>
 
         <div class="option-section">
           <button type="button" class="option-head" :aria-expanded="openSection === 'advanced'" @click="toggleSection('advanced')">
-            <span class="option-name">Zaawansowane</span>
+            <span class="option-name">{{ t("Zaawansowane") }}</span>
             <span class="option-value">{{ advancedSummary }}</span>
             <span class="option-chevron" aria-hidden="true">{{ openSection === "advanced" ? "▾" : "▸" }}</span>
           </button>
           <div v-if="openSection === 'advanced'" class="option-body">
           <label class="check">
-            <input v-model="advanced.superSeeding" type="checkbox" :disabled="busy" />
-            Seedowanie początkowe (initial seeding)
-          </label>
+            <input v-model="advanced.superSeeding" type="checkbox" :disabled="busy" />{{ t("Seedowanie początkowe (initial seeding)") }}</label>
           <label class="check">
-            <input v-model="advanced.sequential" type="checkbox" :disabled="busy" />
-            Pobieranie sekwencyjne (kawałki po kolei)
-          </label>
+            <input v-model="advanced.sequential" type="checkbox" :disabled="busy" />{{ t("Pobieranie sekwencyjne (kawałki po kolei)") }}</label>
           <label class="check">
-            <input v-model="advanced.disablePex" type="checkbox" :disabled="busy" />
-            Wyłącz Peer Exchange (PEX)
-          </label>
+            <input v-model="advanced.disablePex" type="checkbox" :disabled="busy" />{{ t("Wyłącz Peer Exchange (PEX)") }}</label>
           <label class="check">
-            <input v-model="advanced.disableDht" type="checkbox" :disabled="busy" />
-            Wyłącz DHT dla tego torrenta
-          </label>
+            <input v-model="advanced.disableDht" type="checkbox" :disabled="busy" />{{ t("Wyłącz DHT dla tego torrenta") }}</label>
           </div>
         </div>
         <div class="option-section">
           <button type="button" class="option-head" :aria-expanded="openSection === 'trackers'" @click="toggleSection('trackers')">
-            <span class="option-name">Trackery</span>
+            <span class="option-name">{{ t("Trackery") }}</span>
             <span class="option-value">{{ trackersSummary }}</span>
             <span class="option-chevron" aria-hidden="true">{{ openSection === "trackers" ? "▾" : "▸" }}</span>
           </button>
           <div v-if="openSection === 'trackers'" class="option-body">
-          <p v-if="trackers.length === 0" class="hint">
-            Brak trackerów w źródle. Możesz dodać własny announce URL.
-          </p>
+          <p v-if="trackers.length === 0" class="hint">{{ t("Brak trackerów w źródle. Możesz dodać własny announce URL.") }}</p>
           <ul v-else class="tracker-list">
             <li v-for="tracker in trackers" :key="tracker.url">
               <span class="tracker-url" :title="tracker.url">{{ tracker.url }}</span>
@@ -672,24 +661,20 @@ function selectAll(): void {
             class="small-button"
             :disabled="busy"
             @click="trackerEditorOpen = true"
-          >
-            Edytuj trackery…
-          </button>
-          <p class="hint">Otwiera osobną listę; można wkleić całą zawartość naraz.</p>
+          >{{ t("Edytuj trackery…") }}</button>
+          <p class="hint">{{ t("Otwiera osobną listę; można wkleić całą zawartość naraz.") }}</p>
           </div>
         </div>
 
         <div class="option-section">
           <button type="button" class="option-head" :aria-expanded="openSection === 'limits'" @click="toggleSection('limits')">
-            <span class="option-name">Limity zadania</span>
+            <span class="option-name">{{ t("Limity zadania") }}</span>
             <span class="option-value">{{ limitsSummary }}</span>
             <span class="option-chevron" aria-hidden="true">{{ openSection === "limits" ? "▾" : "▸" }}</span>
           </button>
           <div v-if="openSection === 'limits'" class="option-body">
           <div class="add-limits">
-            <label>
-              ↓ Pobieranie
-              <input
+            <label>{{ t("↓ Pobieranie") }}<input
                 v-model="limitDown"
                 type="number"
                 min="0"
@@ -699,9 +684,7 @@ function selectAll(): void {
               />
               KiB/s
             </label>
-            <label>
-              ↑ Wysyłanie
-              <input
+            <label>{{ t("↑ Wysyłanie") }}<input
                 v-model="limitUp"
                 type="number"
                 min="0"
@@ -711,37 +694,32 @@ function selectAll(): void {
               />
               KiB/s
             </label>
-            <span class="hint">0 = tylko limit sesji</span>
+            <span class="hint">{{ t("0 = tylko limit sesji") }}</span>
           </div>
           </div>
         </div>
 
         <label class="check">
-          <input v-model="paused" type="checkbox" />
-          Dodaj wstrzymane
-        </label>
+          <input v-model="paused" type="checkbox" />{{ t("Dodaj wstrzymane") }}</label>
         <p v-if="error" class="pick-error">{{ error }}</p>
         <div v-if="mode === 'magnet' && !metadataReady" class="metadata-progress">
-          <span>Pobieranie metadanych…</span>
+          <span>{{ t("Pobieranie metadanych…") }}</span>
           <span class="metadata-bar" aria-hidden="true"><span class="metadata-fill"></span></span>
         </div>
         <div class="dialog-actions dialog-footer">
           <span
             class="footer-summary"
             :title="destination || preview?.savePath || downloadDir || ''"
-          >
-            Wybrane <b>{{ selected.length }} z {{ files.length }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
+          >{{ t("Wybrane") }}<b>{{ selected.length }} z {{ files.length }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
             · {{ preview?.savePath || downloadDir || "—" }}
           </span>
-          <button type="button" :disabled="busy" @click="close">Anuluj</button>
+          <button type="button" :disabled="busy" @click="close">{{ t("Anuluj") }}</button>
           <button
             v-if="mode === 'magnet' && !metadataReady"
             type="button"
             :disabled="busy"
             @click="add(true)"
-          >
-            Dodaj teraz
-          </button>
+          >{{ t("Dodaj teraz") }}</button>
           <button type="button" class="primary" :disabled="busy || selected.length === 0" @click="add()">
             {{ busy ? "Dodawanie…" : "Dodaj do pobrania" }}
           </button>
@@ -751,7 +729,7 @@ function selectAll(): void {
       <template v-else>
         <p v-if="error" class="pick-error">{{ error }}</p>
         <div class="dialog-actions">
-          <button type="button" @click="close">Anuluj</button>
+          <button type="button" @click="close">{{ t("Anuluj") }}</button>
         </div>
       </template>
     </div>

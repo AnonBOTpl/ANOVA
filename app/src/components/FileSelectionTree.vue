@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { formatBytes } from "../format";
 import {
@@ -56,9 +57,9 @@ const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value))
 type FileColumnKey = "size" | "progress" | "priority";
 const FILE_COLUMN_KEYS: FileColumnKey[] = ["size", "progress", "priority"];
 const FILE_COLUMN_LABELS: Record<FileColumnKey, string> = {
-  size: "Rozmiar",
-  progress: "Postęp",
-  priority: "Priorytet",
+  size: t("Rozmiar"),
+  progress: t("Postęp"),
+  priority: t("Priorytet"),
 };
 const FILE_COLUMN_DEFAULTS: Record<FileColumnKey, number> = {
   size: 110,
@@ -505,8 +506,7 @@ function selectNone(): void {
         <span></span>
         <span></span>
         <span class="tree-head-name" @pointerdown="onNameCellPointerDown" @mousemove="onHeadMouseMove" @mouseleave="onHeadMouseLeave">
-          <button type="button" class="tree-sort" @click="sortBy('name')">
-            Nazwa<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
+          <button type="button" class="tree-sort" @click="sortBy('name')">{{ t("Nazwa") }}<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
               treeSort.direction === "asc" ? "↑" : "↓"
             }}</span>
           </button>
@@ -538,8 +538,7 @@ function selectNone(): void {
             <button type="button" class="column-grip" :aria-label="`Zmień szerokość kolumny ${FILE_COLUMN_LABELS[key]}`" @pointerdown="startFileResize(key, $event)" />
           </span>
         </template>
-        <button v-else type="button" class="tree-sort num" @click="sortBy('size')">
-          Rozmiar<span v-if="treeSort.key === 'size'" class="sort-arrow">{{
+        <button v-else type="button" class="tree-sort num" @click="sortBy('size')">{{ t("Rozmiar") }}<span v-if="treeSort.key === 'size'" class="sort-arrow">{{
             treeSort.direction === "asc" ? "↑" : "↓"
           }}</span>
         </button>
@@ -597,7 +596,7 @@ function selectNone(): void {
               </span>
               <span class="num">{{ progressPercent(row) }}%</span>
             </span>
-            <span v-else>{{ priorityLabel(row.priority) }}</span>
+            <span v-else>{{ t(priorityLabel(row.priority)) }}</span>
           </template>
         </template>
         <span v-else class="num">{{ formatBytes(row.size) }}</span>
@@ -607,10 +606,10 @@ function selectNone(): void {
     </div>
 
     <div class="tree-actions">
-      <button type="button" :disabled="disabled" @click="selectAll">Zaznacz wszystko</button>
-      <button type="button" :disabled="disabled" @click="selectNone">Odznacz wszystko</button>
+      <button type="button" :disabled="disabled" @click="selectAll">{{ t("Zaznacz wszystko") }}</button>
+      <button type="button" :disabled="disabled" @click="selectNone">{{ t("Odznacz wszystko") }}</button>
       <span class="spacer"></span>
-      <span class="hint">wiersze: {{ highlighted.size }} · przeciągnij lub Ctrl+klik</span>
+      <span class="hint">{{ t("wiersze") }}: {{ highlighted.size }} · {{ t("przeciągnij lub Ctrl+klik") }}</span>
     </div>
 
     <div
@@ -619,13 +618,13 @@ function selectNone(): void {
       :style="{ left: `${rowMenu.x}px`, top: `${rowMenu.y}px` }"
       role="menu"
     >
-      <button type="button" @click="applyOpen(false)">Otwórz</button>
-      <button type="button" @click="applyOpen(true)">Pokaż w Eksploratorze</button>
+      <button type="button" @click="applyOpen(false)">{{ t("Otwórz") }}</button>
+      <button type="button" @click="applyOpen(true)">{{ t("Pokaż w Eksploratorze") }}</button>
       <div class="menu-sep"></div>
-      <button type="button" @click="applyPriority(7)">Wysoki</button>
-      <button type="button" @click="applyPriority(4)">Normalny</button>
-      <button type="button" @click="applyPriority(1)">Niski</button>
-      <button type="button" @click="applyPriority(0)">Nie pobieraj</button>
+      <button type="button" @click="applyPriority(7)">{{ t("Wysoki") }}</button>
+      <button type="button" @click="applyPriority(4)">{{ t("Normalny") }}</button>
+      <button type="button" @click="applyPriority(1)">{{ t("Niski") }}</button>
+      <button type="button" @click="applyPriority(0)">{{ t("Nie pobieraj") }}</button>
     </div>
 
     <div
@@ -638,7 +637,7 @@ function selectNone(): void {
         {{ fileColumns.hidden.includes(key) ? "☐" : "☑" }} {{ FILE_COLUMN_LABELS[key] }}
       </button>
       <div class="menu-sep"></div>
-      <button type="button" @click="resetFileColumns">Przywróć domyślne</button>
+      <button type="button" @click="resetFileColumns">{{ t("Przywróć domyślne") }}</button>
     </div>
   </div>
 </template>

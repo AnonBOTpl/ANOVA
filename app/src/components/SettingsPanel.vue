@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, lang, setLang } from "../i18n";
 import { computed, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
 import { THEMES, themeById, type ThemeId } from "../theme";
@@ -77,7 +78,7 @@ function saveDownloadDir(): void {
 
 <template>
   <DialogFrame
-    title="Ustawienia"
+    :title="t('Ustawienia')"
     :width="660"
     :height="500"
     :min-width="420"
@@ -87,7 +88,7 @@ function saveDownloadDir(): void {
   >
     <div class="form">
       <div class="section">
-        <h3>Motyw</h3>
+        <h3>{{ t("Motyw") }}</h3>
         <div class="themes">
           <button
             v-for="entry in THEMES"
@@ -107,58 +108,63 @@ function saveDownloadDir(): void {
               <i :style="{ background: entry.tokens.text }"></i>
               <i :style="{ background: entry.tokens.warn }"></i>
             </span>
-            <span class="theme-name">{{ entry.label }}</span>
+            <span class="theme-name">{{ t(entry.label) }}</span>
           </button>
         </div>
         <p class="hint">{{ current.note }}</p>
       </div>
 
       <div class="section">
-        <h3>Limity sesji</h3>
+        <h3>{{ t("Limity sesji") }}</h3>
         <div class="fields">
-          <label for="limit-down">Pobieranie (KiB/s)</label>
+          <label for="limit-down">{{ t("Pobieranie (KiB/s)") }}</label>
           <input id="limit-down" v-model="downKiB" type="number" min="0" step="16" />
-          <label for="limit-up">Wysyłanie (KiB/s)</label>
+          <label for="limit-up">{{ t("Wysyłanie (KiB/s)") }}</label>
           <input id="limit-up" v-model="upKiB" type="number" min="0" step="16" />
-          <button type="button" @click="applyLimits">Zastosuj</button>
+          <button type="button" @click="applyLimits">{{ t("Zastosuj") }}</button>
         </div>
-        <p class="hint">0 oznacza brak limitu. Limit dotyczy całej sesji.</p>
+        <p class="hint">{{ t("0 oznacza brak limitu. Limit dotyczy całej sesji.") }}</p>
       </div>
 
       <div class="section">
-        <h3>Katalog pobierania</h3>
+        <h3>{{ t("Katalog pobierania") }}</h3>
         <div class="fields">
           <input
             v-model="downloadDir"
             class="grow"
             placeholder="C:\\…"
             autocomplete="off"
-            aria-label="Katalog pobierania"
+            :aria-label="t('Katalog pobierania')"
           />
-          <button type="button" @click="browseDownloadDir">Przeglądaj…</button>
-          <button type="button" @click="saveDownloadDir">Zapisz</button>
+          <button type="button" @click="browseDownloadDir">{{ t("Przeglądaj…") }}</button>
+          <button type="button" @click="saveDownloadDir">{{ t("Zapisz") }}</button>
         </div>
-        <p class="hint">
-          Nowe zadania trafiają tutaj; istniejące zachowują zapisaną ścieżkę.
-        </p>
+        <p class="hint">{{ t("Nowe zadania trafiają tutaj; istniejące zachowują zapisaną ścieżkę.") }}</p>
       </div>
 
       <div class="dialog-actions">
       </div>
       <div class="section">
-        <h3>Kategorie</h3>
+        <h3>{{ t("Język") }} / Language</h3>
+        <select :value="lang" @change="setLang(($event.target as HTMLSelectElement).value as 'pl' | 'en')">
+          <option value="pl">{{ t("Polski") }}</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <div class="section">
+        <h3>{{ t("Kategorie") }}</h3>
         <div v-for="entry in categories" :key="entry.name" style="display:flex;gap:6px;align-items:center">
-          <span style="min-width:90px">{{ entry.name }}</span>
-          <input v-model="entry.dir" class="grow" placeholder="Katalog kategorii (opcjonalnie)" @change="saveCategories" />
-          <button type="button" @click="browseCategoryDir(entry)">Przeglądaj…</button>
-          <button type="button" @click="removeCategory(entry.name)">Usuń</button>
+          <span style="min-width:90px">{{ t(entry.name) }}</span>
+          <input v-model="entry.dir" class="grow" :placeholder="t('Katalog kategorii (opcjonalnie)')" @change="saveCategories" />
+          <button type="button" @click="browseCategoryDir(entry)">{{ t("Przeglądaj…") }}</button>
+          <button type="button" @click="removeCategory(entry.name)">{{ t("Usuń") }}</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
-          <input v-model="newCategory" class="grow" placeholder="Nowa kategoria" @keyup.enter="addCategory" />
-          <button type="button" @click="addCategory">Dodaj</button>
+          <input v-model="newCategory" class="grow" :placeholder="t('Nowa kategoria')" @keyup.enter="addCategory" />
+          <button type="button" @click="addCategory">{{ t("Dodaj") }}</button>
         </div>
         <span class="version-note">ANOVA {{ version }}</span>
-        <button type="button" @click="emit('close')">Zamknij</button>
+        <button type="button" @click="emit('close')">{{ t("Zamknij") }}</button>
       </div>
     </div>
   </DialogFrame>
