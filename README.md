@@ -1,14 +1,47 @@
-# ANOVA
+<div align="center">
 
-ANOVA is a calm, modern BitTorrent client for Windows, built with Rust,
-Tauri 2 and Vue 3 on top of the libtorrent engine.
+# 🌌 ANOVA
 
-> **Status: 0.11.0, first public release.** Download the Windows installer
-> from the [Releases](https://github.com/AnonBOTpl/ANOVA/releases) page; it
-> installs per user, no administrator rights needed. Versions before 1.0.0
-> are pre-release, so behaviour may still change between minor versions.
+**A calm, modern BitTorrent client for Windows**
+Built with Rust, Tauri 2 and Vue 3 on top of the libtorrent engine.
 
-## Features
+[![Release](https://img.shields.io/github/v/release/AnonBOTpl/ANOVA?label=release&color=amber)](https://github.com/AnonBOTpl/ANOVA/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/AnonBOTpl/ANOVA/total?label=downloads&color=amber)](https://github.com/AnonBOTpl/ANOVA/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)](#download)
+[![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
+
+**[English](README.md) · [Polski](README.pl.md)**
+
+</div>
+
+## ⬇️ Download
+
+👉 **[Download the latest Windows installer](https://github.com/AnonBOTpl/ANOVA/releases/latest)**
+
+The installer (`ANOVA_<version>_x64-setup.exe`) installs per user — no
+administrator rights needed. See [CHANGELOG.md](CHANGELOG.md) for what
+changed in each version.
+
+> **SmartScreen note:** the installer is not code-signed yet, so Windows
+> SmartScreen may warn that it does not recognise the app. This is expected
+> for a new, unsigned installer. If you downloaded it from the official
+> Releases page above, choose **More info → Run anyway** to continue.
+
+> **Status: 0.11.0, first public release.** Versions before 1.0.0 are
+> pre-release, so behaviour may still change between minor versions.
+
+## 📸 Screenshots
+
+<!-- TODO: replace placeholders with real screenshots -->
+<!-- ![Main window](docs/screenshots/main-window.png) -->
+<!-- ![Add torrent window](docs/screenshots/add-window.png) -->
+<!-- ![Files tab](docs/screenshots/files-tab.png) -->
+
+_Screenshots coming soon._
+
+## ✨ Features
 
 - Add torrents from magnet links and `.torrent` files, with a preview of
   the contents and per-file selection before anything downloads. Magnet
@@ -50,7 +83,7 @@ Tauri 2 and Vue 3 on top of the libtorrent engine.
 ANOVA is a regular BitTorrent client: like other clients, it connects to
 peers directly and does not hide your IP address.
 
-## Roadmap
+## 🗺️ Roadmap
 
 Planned, not yet implemented:
 
@@ -58,7 +91,7 @@ Planned, not yet implemented:
 - A built-in torrent search.
 - Task priority that shares bandwidth between downloads.
 
-## Building from source
+## 🔨 Building from source
 
 ANOVA currently builds on **Windows only**. You need:
 
@@ -119,20 +152,20 @@ npm run dev:mock
 then open `http://127.0.0.1:5173/?mock=1`. The mock never activates inside
 the real app.
 
-## Versioning and changelog
+## 📦 Versioning and changelog
 
 ANOVA follows [Semantic Versioning](https://semver.org/). The version is
 bumped at release time, not per commit; changes collect under
 `Unreleased` between releases. See [CHANGELOG.md](CHANGELOG.md) for what
 changed in each version.
 
-## Contributing
+## 🤝 Contributing
 
 Issues and small pull requests are welcome; please keep changes focused and
-include tests where practical. There is no support SLA — this is a
-personal project.
+include tests where practical. See [CONTRIBUTING.md](CONTRIBUTING.md).
+There is no support SLA — this is a personal project.
 
-## License
+## 📄 License
 
 ANOVA is licensed under the [MIT License](LICENSE). Third-party components
 (libtorrent, the Rust bindings, Tauri, Vue and others) keep their own
