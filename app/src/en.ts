@@ -194,5 +194,14 @@ export default {
  "Plik .torrent": " .torrent file",
  "Chłodny, niebieskawy slate. Najspokojniejszy wieczorem; akcent jest o pół tonu żywszy, żeby zaznaczenie wiersza było widoczne.": "Cool bluish slate. Most calming in the evening; accent is half a tone livelier so row selection is visible.",
  "Ciepły, brunatny. Ostrzeżenie jest celowo bardziej żółte niż akcent, bo oba tony są z tej samej rodziny i inaczej zlewałyby się w jednym wierszu.": "Warm brown. Warning is intentionally more yellow than the accent, because both tones are from the same family and would otherwise blend in one row.",
- "zadań": "tasks"
+ "zadań": "tasks",
+ "Pobieranie ukończone": "Download completed",
+ "Ukończono plik": "File completed",
+ "Ukończono kawałek": "Piece completed",
+ "Połączono z peerem": "Connected to peer",
+ "Rozłączono peera": "Disconnected peer",
+ "Błąd pliku": "File error",
+ "Ostrzeżenie wydajności": "Performance warning",
+ "Usunięto zadanie": "Task removed",
+ "Zadanie już było na liście": "Task already on list"
 };
