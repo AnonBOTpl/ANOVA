@@ -458,7 +458,7 @@ onBeforeUnmount(closeMenu);
           <div v-else-if="def.key === 'size'" class="cell num size">
             <span>{{ task.totalBytes ? formatBytes(task.totalBytes) : "—" }}</span>
             <small v-if="task.wantedBytes && task.wantedBytes !== task.totalBytes">
-              wybrane {{ formatBytes(task.wantedBytes) }}
+              {{ t("wybrane") }} {{ formatBytes(task.wantedBytes) }}
             </small>
           </div>
           <div v-else-if="def.key === 'progress'" class="cell num progress-value">
