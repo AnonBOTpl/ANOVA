@@ -269,5 +269,22 @@ export default {
  "Zmień szerokość kolumny Nazwa": "Change column width: Name",
  "zaznaczone": "selected",
  "Nazwa nowej kategorii:": "New category name:",
- "Plik .torrent…": ".torrent file…"
+ "Plik .torrent…": ".torrent file…",
+ "Sprawdzono dane na dysku": "Checked data on disk",
+ "Zmapowano port (UPnP/NAT-PMP)": "Mapped port (UPnP/NAT-PMP)",
+ "Dodano zadanie": "Task added",
+ "Wstrzymano zadanie": "Task paused",
+ "Wznowiono zadanie": "Task resumed",
+ "Pobrano metadane": "Metadata downloaded",
+ "Przenoszenie danych do": "Moving data to",
+ "Przeniesiono dane do": "Data moved to",
+ "dodano": "added",
+ "katalog pobierania": "download folder",
+ "okno": "window",
+ "motyw": "theme",
+ "przenoszenie": "moving",
+ "schowek": "clipboard",
+ "skopiowano magnet": "copied magnet",
+ "wyeksportowano .torrent": "exported .torrent",
+ "eksport .torrent": ".torrent export"
 };
