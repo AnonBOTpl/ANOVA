@@ -3,21 +3,26 @@
 ANOVA is a calm, modern BitTorrent client for Windows, built with Rust,
 Tauri 2 and Vue 3 on top of the libtorrent engine.
 
-> **Status: pre-release (0.9.0).** There is no installer yet and no
-> downloadable build. Version 1.0.0 will be the first installable release.
-> Until then ANOVA is built from source (see below), and behaviour may
-> still change between minor versions.
-
-<!-- Screenshots: add images under docs/screenshots/ and reference them here,
-     e.g. ![Main window](docs/screenshots/main-window.png)
-     ![Tracker status](docs/screenshots/trackers.png) -->
+> **Status: 0.11.0, first public release.** Download the Windows installer
+> from the [Releases](https://github.com/AnonBOTpl/ANOVA/releases) page; it
+> installs per user, no administrator rights needed. Versions before 1.0.0
+> are pre-release, so behaviour may still change between minor versions.
 
 ## Features
 
 - Add torrents from magnet links and `.torrent` files, with a preview of
-  the contents and per-file selection before anything downloads.
+  the contents and per-file selection before anything downloads. Magnet
+  links open the standard add window immediately, with a metadata progress
+  line and an "Add now" button; trackers pasted in the window help fetch
+  the metadata.
+- Polish/English interface: pick the language in settings, or let ANOVA
+  follow the system language.
 - Pause and resume tasks; downloads survive restarts, including resume
   data, so they continue where they left off.
+- Sequential download per task, so the start of a film can be previewed
+  before the whole file arrives.
+- Categories with optional destination folders, assigned from the task
+  menu or the add window, with category filter pills.
 - Global and per-torrent download/upload limits. Per-torrent limits can be
   set right in the add dialog.
 - Live tracker status: every tracker shows whether it works, warns or
@@ -25,11 +30,19 @@ Tauri 2 and Vue 3 on top of the libtorrent engine.
   available. Trackers are sorted by state and can be removed in bulk.
   ANOVA announces to every tracker tier, so a pasted public tracker list
   contributes peers from all of its entries, not just the first one.
+- Detailed activity log with categories, levels and filters; repeated
+  events merge into one entry instead of flooding the log.
+- Move a task's data to another folder, or point a task at data that is
+  already on disk and let ANOVA verify it.
+- Per-file download priorities and per-file progress in the Files tab,
+  where the progress bar shows which parts of a file are downloaded.
+- Copy a task's magnet link and export its `.torrent` file from the task
+  menu.
 - Multi-select tasks with Ctrl/Shift click or by dragging a frame, then
   pause, resume or remove them together.
-- Customisable task columns: reorder by dragging headers, choose visible
-  columns with a right-click, resize by dragging edges. The layout is
-  remembered between runs.
+- Customisable columns across the app: reorder by dragging headers, choose
+  visible columns with a right-click, resize by dragging edges. The layout
+  is remembered between runs.
 - Colour themes, with a warm graphite and amber default and a readable
   light theme.
 - Context menu with recheck and reannounce, and tracker editing.
@@ -41,11 +54,9 @@ peers directly and does not hide your IP address.
 
 Planned, not yet implemented:
 
-- Installer and the first public release (1.0.0).
-- More detailed activity events.
-- Changing a task's download folder after adding it.
-- Force start, queue ordering, categories/tags, exporting `.torrent` files
-  and copying magnet links, and per-file priorities.
+- More interface languages beyond Polish and English.
+- A built-in torrent search.
+- Task priority that shares bandwidth between downloads.
 
 ## Building from source
 
@@ -75,11 +86,11 @@ kept out of git. The build scripts expect that directory to exist:
   `build-binding.ps1`), but they were written for the author's machine and
   are not yet a turnkey setup for a fresh clone.
 
-Making the engine dependencies reproducible from a clean checkout is a
-prerequisite for the first public release. Until then, building ANOVA
-requires recreating that `deps/` directory yourself, which is neither
-quick nor documented end to end. The first engine build also takes a long
-time, because libtorrent and its dependencies compile from source.
+Until the engine dependencies are reproducible from a clean checkout,
+building ANOVA requires recreating that `deps/` directory yourself, which
+is neither quick nor documented end to end. The first engine build also
+takes a long time, because libtorrent and its dependencies compile from
+source. For most people the installer from the Releases page is the way in.
 
 ### Commands
 
@@ -92,9 +103,9 @@ app.bat build
 ```
 
 `app.bat` modes include `build` (debug), `release` (optimised binary),
-`test`, `test-core`, `test-engine`, `test-shell`, `test-web`, `fmt` and
-`clippy`. Run `app.bat help` for the full list. Each run writes a log
-under `app/logs/`.
+`installer` (NSIS setup), `test`, `test-core`, `test-engine`, `test-shell`,
+`test-web`, `fmt` and `clippy`. Run `app.bat help` for the full list. Each
+run writes a log under `app/logs/`.
 
 The frontend alone (no Rust, no engine) can be previewed in a browser with
 mock data:
@@ -117,11 +128,12 @@ changed in each version.
 
 ## Contributing
 
-ANOVA is pre-release and developed in the open only from the first public
-release onwards. Once the repository is public, issues and small pull
-requests are welcome; please keep changes focused and include tests where
-practical. There is no support SLA — this is a personal project.
+Issues and small pull requests are welcome; please keep changes focused and
+include tests where practical. There is no support SLA — this is a
+personal project.
 
 ## License
 
-License to be decided before the first public release.
+ANOVA is licensed under the [MIT License](LICENSE). Third-party components
+(libtorrent, the Rust bindings, Tauri, Vue and others) keep their own
+licenses; see [THIRD-PARTY.md](app/src-tauri/THIRD-PARTY.md).
