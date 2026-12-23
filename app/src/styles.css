@@ -2068,17 +2068,26 @@ body.panel-resize {
 }
 
 .file-progress-bar {
+  display: flex;
   flex: 1;
-  height: 4px;
-  border-radius: 2px;
+  height: 12px;
+  border-radius: 3px;
   background: var(--line2);
   overflow: hidden;
+}
+
+.file-progress-bar .bucket {
+  flex: 1 1 0;
+  height: 100%;
+}
+
+.file-progress-bar .bucket.filled {
+  background: var(--accent);
 }
 
 .file-progress-bar > span {
   display: block;
   height: 100%;
-  background: var(--accent);
 }
 
 .priority-cell {
@@ -2320,3 +2329,11 @@ body.dialog-resizing {
   display: flex;
   align-items: center;
 }
+.file-progress-fill.piece {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 3px;
+}
+
+.file-progress-fill {

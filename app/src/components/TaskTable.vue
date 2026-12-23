@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
 import {
-  etaLabel,
   formatBytes,
   formatSpeed,
   progressLabel,
@@ -467,7 +466,7 @@ onBeforeUnmount(closeMenu);
           <div v-else-if="def.key === 'state'" class="cell state">
             <span :class="['badge', stateTone(task.state)]"><i></i>{{ taskStateLabel(task) }}</span>
           </div>
-          <div v-else-if="def.key === 'eta'" class="cell num">{{ etaLabel(task) }}</div>
+          <div v-else-if="def.key === 'eta'" class="cell num">{{ task.wantedBytes ? formatBytes(Math.max(0, task.wantedBytes - task.wantedDoneBytes)) : "-" }}</div>
           <div v-else-if="def.key === 'downloaded'" class="cell num">
             {{ formatBytes(task.downloadedBytes) }}
           </div>

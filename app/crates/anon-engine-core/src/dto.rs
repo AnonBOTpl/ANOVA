@@ -28,6 +28,9 @@ pub enum AddInput {
 pub struct AdvancedOptions {
     /// Advertise whole pieces instead of downloading while seeding.
     pub super_seeding: bool,
+    /// Download pieces in order (preview the start of a film).
+    #[serde(default)]
+    pub sequential: bool,
     /// Disable Peer Exchange for this torrent.
     pub disable_pex: bool,
     /// Disable DHT for this torrent.
@@ -299,6 +302,8 @@ pub struct FileEntry {
     pub priority: u8,
     /// Bytes of this file already downloaded (piece granularity).
     pub downloaded: u64,
+    /// Owned piece ranges as permille (0-1000) of the file, for the bar.
+    pub pieces: Vec<(u16, u16)>,
 }
 
 /// One file's non-default download priority, as persisted in the record.
@@ -347,6 +352,8 @@ pub struct TorrentSnapshot {
     /// `None` when no move is in flight. `save_path` still names the old
     /// directory until the move succeeds.
     pub moving_to: Option<String>,
+    /// Sequential (in-order) piece download for this task.
+    pub sequential: bool,
     pub paused: bool,
     pub files: Vec<FileEntry>,
     pub downloaded_bytes: u64,
@@ -485,6 +492,7 @@ mod tests {
             state: TorrentState::Downloading,
             save_path: "C:\\downloads".to_owned(),
             moving_to: None,
+            sequential: false,
             paused: false,
             files: Vec::new(),
             downloaded_bytes: wanted_done_bytes,

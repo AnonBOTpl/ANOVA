@@ -13,6 +13,7 @@ export interface TreeRow {
   /** Download priority; a folder is -1 when its files differ. */
   priority: number;
   downloaded: number;
+  pieces: [number, number][];
   /** Full path inside the torrent; folders carry their own path. */
   path: string;
 }
@@ -101,6 +102,7 @@ export function buildFileTree(files: FileDto[], sort: TreeSort = DEFAULT_SORT): 
       indices: [file.index],
       priority: file.priority,
       downloaded: file.downloaded,
+      pieces: file.pieces ?? [],
       path: file.path,
     });
   }
@@ -146,6 +148,7 @@ function buildRows(
       indices: built.indices,
       priority: built.priority,
       downloaded: built.downloaded,
+      pieces: [],
       path: child.path,
     });
     rows.push(...built.rows);

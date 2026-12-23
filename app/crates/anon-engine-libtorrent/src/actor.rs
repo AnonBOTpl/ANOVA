@@ -885,13 +885,16 @@ fn cancel_add(
 }
 
 fn advanced_mask() -> TorrentFlags {
-    TorrentFlags::SUPER_SEEDING | TorrentFlags::DISABLE_PEX | TorrentFlags::DISABLE_DHT
+    TorrentFlags::SUPER_SEEDING | TorrentFlags::DISABLE_PEX | TorrentFlags::DISABLE_DHT | TorrentFlags::SEQUENTIAL_DOWNLOAD
 }
 
 fn advanced_flags(advanced: AdvancedOptions) -> TorrentFlags {
     let mut flags = TorrentFlags::empty();
     if advanced.super_seeding {
         flags |= TorrentFlags::SUPER_SEEDING;
+    }
+    if advanced.sequential {
+        flags |= TorrentFlags::SEQUENTIAL_DOWNLOAD;
     }
     if advanced.disable_pex {
         flags |= TorrentFlags::DISABLE_PEX;
@@ -910,6 +913,21 @@ fn set_advanced(
 ) -> Result<(), EngineError> {
     let handle = find_handle(session, keys, task_id)?;
     handle.set_flags(advanced_flags(advanced).bits(), advanced_mask().bits());
+    // The sequential flag alone is only a preference; piece deadlines are
+    // libtorrent's time-critical mechanism and actually pull the start of
+    // the file first, which is what previewing a film needs.
+    if advanced.sequential {
+        if let Ok(Some(info)) = handle.torrent_file() {
+            let pieces = info.num_pieces();
+            for piece in 0..pieces {
+                if !handle.have_piece(piece) {
+                    handle.set_piece_deadline(piece, piece.saturating_mul(100), 0);
+                }
+            }
+        }
+    } else {
+        handle.clear_piece_deadlines();
+    }
     Ok(())
 }
 
@@ -1072,6 +1090,7 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
         // Per-file progress from the piece map: count owned pieces in the
         // file's range. Edge pieces are shared, so this is piece-granular,
         // which is exactly what a progress bar needs.
+        let mut pieces: Vec<(u16, u16)> = Vec::new();
         let downloaded = if size == 0 {
             0
         } else {
@@ -1081,9 +1100,36 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
                 .map(|request| request.piece);
             match (first, last) {
                 (Some(first), Some(last)) => {
-                    let owned = (first..=last)
-                        .filter(|piece| handle.have_piece(*piece))
-                        .count() as u64;
+                    // Aggregate into at most 100 buckets: this is a
+                    // visualisation, not an exact piece simulation.
+                    let total = (last - first + 1) as u64;
+                    let mut owned = 0u64;
+                    let mut buckets = [false; 100];
+                    for piece in first..=last {
+                        if handle.have_piece(piece) {
+                            owned += 1;
+                            let bucket =
+                                ((piece - first) as u64 * 100 / total).min(99) as usize;
+                            buckets[bucket] = true;
+                        }
+                    }
+                    let mut run_start: Option<usize> = None;
+                    for (bucket, filled) in buckets.iter().enumerate() {
+                        if *filled && run_start.is_none() {
+                            run_start = Some(bucket);
+                        } else if !*filled {
+                            if let Some(start) = run_start.take() {
+                                pieces.push(((start * 10) as u16, (bucket * 10) as u16));
+                            }
+                        }
+                    }
+                    if let Some(start) = run_start {
+                        pieces.push(((start * 10) as u16, 1000));
+                    }
+                    if owned >= total {
+                        pieces.clear();
+                        pieces.push((0, 1000));
+                    }
                     (owned * piece_length).min(size)
                 }
                 _ => 0,
@@ -1096,6 +1142,7 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
             selected: handle.file_priority(index).value() != 0,
             priority: handle.file_priority(index).value(),
             downloaded,
+            pieces,
         });
     }
     Ok(files)

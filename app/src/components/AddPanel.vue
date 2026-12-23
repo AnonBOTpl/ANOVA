@@ -56,6 +56,7 @@ const treeSort = ref<TreeSort>({ key: "name", direction: "asc" });
 const paused = ref(false);
 const advanced = ref<AdvancedOptionsDto>({
   superSeeding: false,
+  sequential: false,
   disablePex: false,
   disableDht: false,
 });
@@ -167,7 +168,7 @@ function resetPreviewState(): void {
   highlighted.value = new Set();
   collapsed.value = new Set();
   treeSort.value = { key: "name", direction: "asc" };
-  advanced.value = { superSeeding: false, disablePex: false, disableDht: false };
+  advanced.value = { superSeeding: false, sequential: false, disablePex: false, disableDht: false };
   limitDown.value = "0";
   limitUp.value = "0";
   trackers.value = [];
@@ -619,6 +620,10 @@ function selectAll(): void {
           <label class="check">
             <input v-model="advanced.superSeeding" type="checkbox" :disabled="busy" />
             Seedowanie początkowe (initial seeding)
+          </label>
+          <label class="check">
+            <input v-model="advanced.sequential" type="checkbox" :disabled="busy" />
+            Pobieranie sekwencyjne (kawałki po kolei)
           </label>
           <label class="check">
             <input v-model="advanced.disablePex" type="checkbox" :disabled="busy" />

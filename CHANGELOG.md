@@ -15,11 +15,20 @@ minor versions. Version 1.0.0 will be the first installable release.
 - Magnet links open the standard add window immediately, with a metadata
   progress line and an "Add now" button that adds the task before metadata
   arrives; trackers pasted in the window help fetch the metadata.
+- Sequential download per task, from the task menu or the add window;
+  pieces arrive in order so the start of a film can be previewed.
+- The Files tab progress bar shows which parts of a file are downloaded,
+  not just a percentage.
+- The Remaining column shows the size still to download.
 
 ### Fixed
 
 - Double-clicking a file in the Files tab opens it again (the selection
   frame was swallowing the double click).
+- A destination folder chosen in the add window is now honoured by the
+  engine too; data no longer lands in the default folder while the task
+  points elsewhere.
+- Opening a task folder goes inside the torrent's own top folder.
 
 ## [0.10.0] - 2026-12-22
 

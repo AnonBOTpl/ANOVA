@@ -326,7 +326,17 @@ async fn open_task_folder_of(state: &AppState, task_id: &str) -> Result<(), IpcE
         .iter()
         .find(|task| task.task_id == task_id)
         .ok_or_else(|| IpcError::new("not_found", "the task is not in the snapshot"))?;
-    let path = PathBuf::from(&task.save_path);
+    // A torrent with its own top folder lands inside it; open that folder
+    // rather than its parent.
+    let mut path = PathBuf::from(&task.save_path);
+    if let Some(first) = task.files.first() {
+        if let Some((root, _)) = first.path.split_once(['/', '\\']) {
+            let inner = path.join(root);
+            if inner.is_dir() {
+                path = inner;
+            }
+        }
+    }
     if !path.is_dir() {
         return Err(IpcError::new(
             "storage",
@@ -718,6 +728,20 @@ async fn commit_preview(
     request: CommitPreviewDto,
 ) -> Result<AddOutcomeDto, IpcError> {
     commit_preview_to(state.inner(), request).await
+}
+
+#[tauri::command]
+async fn set_sequential(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    sequential: bool,
+) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .set_sequential(&task_id, sequential)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1218,6 +1242,7 @@ pub fn run() {
             preview_status,
             cancel_preview,
             set_preview_trackers,
+            set_sequential,
             commit_preview,
             set_trackers,
             open_task_folder,

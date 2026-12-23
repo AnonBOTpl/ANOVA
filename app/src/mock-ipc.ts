@@ -21,6 +21,7 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "taskId" | "state">): Ta
   return {
     savePath: "C:\\Users\\Admin\\Downloads",
     movingTo: null,
+    sequential: false,
     paused: false,
     files: [],
     downloadedBytes: 0,
@@ -133,7 +134,7 @@ const tasks: TaskDto[] = [
     state: { type: "paused" },
     paused: true,
     files: [
-      { index: 0, path: "archiwum-zdjec/rodzina-2024.zip", size: 2 * GiB, selected: true, priority: 4, downloaded: 2 * GiB },
+      { index: 0, path: "archiwum-zdjec/rodzina-2024.zip", size: 2 * GiB, selected: true, priority: 4, downloaded: 2 * GiB, pieces: [[0, 380], [420, 510]] },
       { index: 1, path: "archiwum-zdjec/filmy.zip", size: 4 * GiB, selected: false, priority: 0, downloaded: 0 },
     ],
     totalBytes: 6 * GiB,
@@ -354,6 +355,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return undefined as T;
     }
+    case "set_sequential":
     case "set_preview_trackers":
     case "open_task_folder":
     case "open_path":

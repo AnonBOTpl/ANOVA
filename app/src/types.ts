@@ -26,6 +26,8 @@ export interface FileDto {
   /** 0 = do not download, 1 = low, 4 = normal, 7 = high. */
   priority: number;
   downloaded: number;
+  /** Owned ranges as permille of the file. */
+  pieces?: [number, number][];
 }
 
 export interface TaskDto {
@@ -34,6 +36,7 @@ export interface TaskDto {
   savePath: string;
   /** Destination while data is moving; null when settled. */
   movingTo: string | null;
+  sequential: boolean;
   paused: boolean;
   files: FileDto[];
   downloadedBytes: number;
@@ -136,6 +139,7 @@ export interface AddOutcomeDto {
 /** Per-torrent switches sent when a preview is committed. */
 export interface AdvancedOptionsDto {
   superSeeding: boolean;
+  sequential: boolean;
   disablePex: boolean;
   disableDht: boolean;
 }

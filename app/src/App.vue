@@ -614,6 +614,16 @@ async function openTaskFolder(taskId: string): Promise<void> {
   });
 }
 
+async function toggleSequentialFromMenu(): Promise<void> {
+  const task = selectedTask.value;
+  closeContextMenu();
+  if (!task) return;
+  await invoke("set_sequential", { taskId: task.taskId, sequential: !task.sequential }).catch(
+    () => {},
+  );
+  await refresh();
+}
+
 async function openFolderFromMenu(): Promise<void> {
   const menu = contextMenu.value;
   if (!menu) return;
@@ -1076,6 +1086,9 @@ onUnmounted(() => {
       </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">
         Kopiuj nazwę
+      </button>
+      <button type="button" role="menuitem" :disabled="!selectedTask" @click="toggleSequentialFromMenu">
+        {{ selectedTask?.sequential ? "✓ " : "" }}Pobieranie sekwencyjne
       </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyMagnetFromMenu">
         Kopiuj magnet

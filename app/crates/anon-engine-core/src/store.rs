@@ -373,6 +373,7 @@ mod tests {
         let mut record = record(&id);
         record.advanced = AdvancedOptions {
             super_seeding: true,
+            sequential: false,
             disable_pex: true,
             disable_dht: true,
         };

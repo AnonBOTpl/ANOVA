@@ -55,6 +55,13 @@ pub trait TorrentEngine {
 
     fn cancel_add<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
+    /// Toggles sequential (in-order) piece download for a task.
+    fn set_sequential<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        sequential: bool,
+    ) -> EngineFuture<'a, ()>;
+
     fn pause<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
     fn resume<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
@@ -788,7 +795,7 @@ impl<B: Backend> EngineService<B> {
             preview_id.clone(),
             key,
             source.clone(),
-            save_path,
+            save_path.clone(),
             options.paused,
         );
         record.selected_files = options.selected.clone();
@@ -807,6 +814,15 @@ impl<B: Backend> EngineService<B> {
             self.backend
                 .set_trackers(preview_id, trackers.clone())
                 .await?;
+            // The preview handle was added with the default save path;
+            // a different destination chosen in the dialog must move the
+            // handle too, or data lands in the old directory while the
+            // record points at the new one.
+            if save_path != entry.save_path {
+                self.backend
+                    .move_storage(preview_id, save_path.clone(), true)
+                    .await?;
+            }
             self.backend
                 .set_advanced(preview_id, options.advanced)
                 .await?;
@@ -868,6 +884,21 @@ impl<B: Backend> EngineService<B> {
             task_id: preview_id.clone(),
             is_duplicate: false,
         })
+    }
+
+    async fn set_sequential_impl(
+        &self,
+        task_id: &TaskId,
+        sequential: bool,
+    ) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        let record = self.registry.record(task_id).ok_or_else(|| EngineError::NotFound {
+            task_id: task_id.clone(),
+        })?;
+        let mut advanced = record.advanced;
+        advanced.sequential = sequential;
+        self.backend.set_advanced(task_id, advanced).await?;
+        self.registry.set_advanced(task_id, advanced)
     }
 
     async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
@@ -1462,6 +1493,7 @@ impl<B: Backend> EngineService<B> {
                     ),
                     save_path: record.save_path.clone(),
                     moving_to: moving_to.clone(),
+                    sequential: record.advanced.sequential,
                     paused: record.paused,
                     files: self.backend.files(&record.task_id).await?,
                     downloaded_bytes: status.downloaded_bytes,
@@ -1485,6 +1517,7 @@ impl<B: Backend> EngineService<B> {
                     state: TorrentState::NotRunning,
                     save_path: record.save_path.clone(),
                     moving_to,
+                    sequential: record.advanced.sequential,
                     paused: record.paused,
                     files: Vec::new(),
                     downloaded_bytes: 0,
@@ -2026,6 +2059,14 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
         Box::pin(self.cancel_add_impl(task_id))
     }
 
+    fn set_sequential<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        sequential: bool,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(self.set_sequential_impl(task_id, sequential))
+    }
+
     fn pause<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {
         Box::pin(self.pause_impl(task_id))
     }
@@ -2170,6 +2211,7 @@ mod tests {
             selected: true,
             priority: 4,
             downloaded: 0,
+            pieces: Vec::new(),
         }
     }
 
@@ -2255,6 +2297,7 @@ mod tests {
         };
         let advanced = AdvancedOptions {
             super_seeding: true,
+            sequential: false,
             disable_pex: true,
             disable_dht: true,
         };
@@ -2497,6 +2540,7 @@ mod tests {
         let engine = service(&dir, backend).await;
         let advanced = AdvancedOptions {
             super_seeding: true,
+            sequential: false,
             disable_pex: false,
             disable_dht: true,
         };
@@ -2530,6 +2574,7 @@ mod tests {
         let dir = temp_dir("engine-restore-advanced");
         let advanced = AdvancedOptions {
             super_seeding: true,
+            sequential: false,
             disable_pex: true,
             disable_dht: false,
         };

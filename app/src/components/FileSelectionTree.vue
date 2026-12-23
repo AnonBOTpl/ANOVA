@@ -308,6 +308,14 @@ function onRowDoubleClick(row: TreeRow): void {
   if (props.priorities) emit("open", row, false);
 }
 
+function bucketFilled(row: TreeRow, bucket: number): boolean {
+  if (row.pieces.length === 0) {
+    return bucket < progressPercent(row);
+  }
+  const start = bucket * 10;
+  return row.pieces.some(([from, to]) => from < start + 10 && to > start);
+}
+
 function progressPercent(row: TreeRow): number {
   if (row.size <= 0) return 100;
   return Math.min(100, Math.floor((row.downloaded / row.size) * 100));
@@ -582,8 +590,9 @@ function selectNone(): void {
             <span v-else-if="key === 'progress'" class="file-progress">
               <span class="file-progress-bar">
                 <span
-                  class="file-progress-fill"
-                  :style="{ width: `${progressPercent(row)}%` }"
+                  v-for="bucket in 100"
+                  :key="bucket"
+                  :class="['bucket', { filled: bucketFilled(row, bucket - 1) }]"
                 ></span>
               </span>
               <span class="num">{{ progressPercent(row) }}%</span>

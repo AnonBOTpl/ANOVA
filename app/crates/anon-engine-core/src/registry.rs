@@ -278,6 +278,28 @@ impl TaskRegistry {
 
     /// Persists per-torrent caps. Idempotent, so applying the same values does
     /// not rewrite the file.
+    pub fn set_advanced(
+        &self,
+        task_id: &TaskId,
+        advanced: crate::AdvancedOptions,
+    ) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.advanced == advanced {
+            return Ok(());
+        }
+        record.advanced = advanced;
+        state.store.update(record)
+    }
+
     pub fn set_limits(&self, task_id: &TaskId, limits: TorrentLimits) -> Result<(), EngineError> {
         let mut state = self.lock();
         let mut record = state
