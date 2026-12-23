@@ -5,11 +5,21 @@ All notable changes to ANOVA are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and ANOVA follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions before 1.0.0 are pre-release: behaviour may still change between
-minor versions. Version 1.0.0 will be the first installable release.
+minor versions.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
 ### Added
+
+- Polish/English interface: pick the language in settings, or let ANOVA
+  follow the system language. English is the fallback for anything not
+  yet translated.
+- A Windows installer (NSIS) with the new galaxy artwork; it installs
+  per user, no administrator rights needed.
+- New application icon.
+
 
 - Double-clicking a task opens its destination folder.
 - Magnet links open the standard add window immediately, with a metadata
