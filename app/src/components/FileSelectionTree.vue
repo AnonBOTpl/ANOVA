@@ -430,6 +430,8 @@ function finishTreeDrag(): void {
   document.body.classList.remove("marquee-select");
 }
 
+let lastRowClick: { key: string; time: number } | null = null;
+
 function onTreePointerUp(event: PointerEvent): void {
   const state = treeDrag;
   const list = treeList.value;
@@ -439,7 +441,22 @@ function onTreePointerUp(event: PointerEvent): void {
   if (state.moved) return;
   if (state.rowKey) {
     const row = tree.value.find((entry) => entry.key === state.rowKey);
-    if (row) selectRow(row, event.ctrlKey || event.metaKey);
+    if (row) {
+      selectRow(row, event.ctrlKey || event.metaKey);
+      // Pointer capture on the list retargets the native dblclick away
+      // from the row, so a double click is detected here instead.
+      const now = performance.now();
+      if (
+        props.priorities &&
+        lastRowClick?.key === row.key &&
+        now - lastRowClick.time < 400
+      ) {
+        lastRowClick = null;
+        emit("open", row, false);
+      } else {
+        lastRowClick = { key: row.key, time: now };
+      }
+    }
   } else {
     highlighted.value = new Set();
   }

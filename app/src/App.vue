@@ -608,6 +608,12 @@ async function reannounceFromMenu(): Promise<void> {
   });
 }
 
+async function openTaskFolder(taskId: string): Promise<void> {
+  await run("open_task_folder", async () => {
+    await invoke("open_task_folder", { taskId });
+  });
+}
+
 async function openFolderFromMenu(): Promise<void> {
   const menu = contextMenu.value;
   if (!menu) return;
@@ -921,6 +927,7 @@ onUnmounted(() => {
       @row-click="onRowClick"
       @marquee="onMarquee"
       @menu="openTaskMenu"
+      @open-folder="openTaskFolder"
     />
 
     <div

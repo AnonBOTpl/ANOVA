@@ -44,6 +44,7 @@ const emit = defineEmits<{
   (event: "rowClick", taskId: string, orderedIds: string[], modifiers: ClickModifiers): void;
   (event: "marquee", hitIds: string[], base: SelectionState, additive: boolean): void;
   (event: "menu", taskId: string, x: number, y: number): void;
+  (event: "openFolder", taskId: string): void;
 }>();
 
 // v3 stores order + visibility + widths; v2 stored widths only.
@@ -429,6 +430,7 @@ onBeforeUnmount(closeMenu);
         tabindex="0"
         :aria-selected="selectedIds.includes(task.taskId)"
         @click="onRowClick(task.taskId, $event)"
+        @dblclick="emit('openFolder', task.taskId)"
         @keydown.enter="onRowKey(task.taskId)"
         @keydown.space.prevent="onRowKey(task.taskId)"
         @contextmenu.prevent="emit('menu', task.taskId, $event.clientX, $event.clientY)"
