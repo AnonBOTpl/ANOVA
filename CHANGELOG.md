@@ -9,6 +9,15 @@ minor versions. Version 1.0.0 will be the first installable release.
 
 ## [Unreleased]
 
+### Added
+
+- Double-clicking a task opens its destination folder.
+
+### Fixed
+
+- Double-clicking a file in the Files tab opens it again (the selection
+  frame was swallowing the double click).
+
 ## [0.10.0] - 2026-12-22
 
 ### Added
