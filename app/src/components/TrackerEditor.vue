@@ -33,7 +33,7 @@ function save(): void {
 <template>
   <Teleport to="body">
     <DialogFrame
-      title="Trackery zadania"
+      :title="t('Trackery zadania')"
       :width="620"
       :height="520"
       :min-width="420"

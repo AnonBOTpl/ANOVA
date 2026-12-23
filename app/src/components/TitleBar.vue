@@ -59,8 +59,8 @@ async function close(): Promise<void> {
       <button
         type="button"
         class="caption-button"
-        title="Minimalizuj"
-        aria-label="Minimalizuj"
+        :title="t('Minimalizuj')"
+        :aria-label="t('Minimalizuj')"
         :disabled="!available"
         @click="minimize"
       >
@@ -71,8 +71,8 @@ async function close(): Promise<void> {
       <button
         type="button"
         class="caption-button"
-        :title="maximized ? 'Przywróć' : 'Maksymalizuj'"
-        :aria-label="maximized ? 'Przywróć' : 'Maksymalizuj'"
+        :title="maximized ? t('Przywróć') : t('Maksymalizuj')"
+        :aria-label="maximized ? t('Przywróć') : t('Maksymalizuj')"
         :disabled="!available"
         @click="toggleMaximize"
       >
