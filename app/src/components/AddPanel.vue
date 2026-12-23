@@ -104,15 +104,15 @@ const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value))
 const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
 const advancedSummary = computed(() => {
   const count = [advanced.value.superSeeding, advanced.value.disablePex, advanced.value.disableDht].filter(Boolean).length;
-  return count === 0 ? t("domyślne") : `${count} ${count === 1 ? t("opcja włączona") : "opcje włączone"}`;
+  return count === 0 ? t("domyślne") : `${count} ${count === 1 ? t("opcja włączona") : t("opcje włączone")}`;
 });
 const trackersSummary = computed(() =>
-  trackers.value.length === 0 ? t("brak w źródle") : `${trackers.value.length} ${trackers.value.length === 1 ? "tracker" : "trackerów"}`,
+  trackers.value.length === 0 ? t("brak w źródle") : `${trackers.value.length} ${trackers.value.length === 1 ? "tracker" : t("trackerów")}`,
 );
 const limitsSummary = computed(() => {
   const down = Number(limitDown.value) || 0;
   const up = Number(limitUp.value) || 0;
-  if (down === 0 && up === 0) return "bez limitów zadania";
+  if (down === 0 && up === 0) return t("bez limitów zadania");
   return `↓ ${down === 0 ? "∞" : down} · ↑ ${up === 0 ? "∞" : up} KiB/s`;
 });
 function toggleSection(section: "advanced" | "trackers" | "limits"): void {
@@ -194,7 +194,7 @@ async function pick(event: Event): Promise<void> {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length === 0) {
-      pickError.value = "Ten plik jest pusty.";
+      pickError.value = t("Ten plik jest pusty.");
       return;
     }
     pickedBytes.value = Array.from(bytes);
@@ -203,7 +203,7 @@ async function pick(event: Event): Promise<void> {
     // picker directly instead of asking the user to confirm the same file again.
     if (props.mode === "torrent") await start();
   } catch (caught) {
-    pickError.value = `Nie udało się odczytać pliku: ${String(caught)}`;
+    pickError.value = `${t("Nie udało się odczytać pliku")}: ${String(caught)}`;
   }
 }
 
@@ -511,13 +511,13 @@ function selectAll(): void {
         />
         <div class="file-row">
           <button type="button" @click="fileInput?.click()">{{ t("Wybierz plik .torrent…") }}</button>
-          <span class="file-name" :title="pickedName">{{ pickedName || "Nie wybrano pliku" }}</span>
+          <span class="file-name" :title="pickedName">{{ pickedName || t("Nie wybrano pliku") }}</span>
           <button v-if="pickedName" type="button" @click="clearPick">{{ t("Wyczyść") }}</button>
         </div>
         <p v-if="pickError" class="pick-error">{{ pickError }}</p>
       </template>
 
-      <p class="hint">Katalog pobierania: {{ downloadDir || "—" }}</p>
+      <p class="hint">{{ t("Katalog pobierania:") }} {{ downloadDir || "—" }}</p>
       <p v-if="error" class="pick-error">{{ error }}</p>
       <div class="dialog-actions">
         <button type="button" @click="close">{{ t("Anuluj") }}</button>
@@ -591,7 +591,7 @@ function selectAll(): void {
               type="button"
               class="twisty"
               :aria-expanded="!isCollapsed(row)"
-              :aria-label="`${isCollapsed(row) ? 'Rozwiń' : 'Zwiń'} ${row.name}`"
+              :aria-label="`${isCollapsed(row) ? t('Rozwiń') : t('Zwiń')} ${row.name}`"
               @click.stop="toggleCollapse(row)"
             >
               {{ isCollapsed(row) ? "▸" : "▾" }}
@@ -690,7 +690,7 @@ function selectAll(): void {
                 min="0"
                 step="16"
                 :disabled="busy"
-                aria-label="Limit wysyłania zadania w KiB/s"
+                :aria-label="t('Limit wysyłania zadania w KiB/s')"
               />
               KiB/s
             </label>
@@ -710,7 +710,7 @@ function selectAll(): void {
           <span
             class="footer-summary"
             :title="destination || preview?.savePath || downloadDir || ''"
-          >{{ t("Wybrane") }}<b>{{ selected.length }} z {{ files.length }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
+          >{{ t("Wybrane") }}<b>{{ selected.length }} {{ t("z") }} {{ files.length }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
             · {{ preview?.savePath || downloadDir || "—" }}
           </span>
           <button type="button" :disabled="busy" @click="close">{{ t("Anuluj") }}</button>

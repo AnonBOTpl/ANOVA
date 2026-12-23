@@ -42,20 +42,19 @@ function save(): void {
     >
       <form class="tracker-editor" @submit.prevent="save">
         <p class="hint">
-          Jeden announce URL w linii. Pusta linia rozpoczyna kolejną warstwę (tier). Możesz
-          wkleić całą listę naraz.
+          {{ t("Jeden announce URL w linii. Pusta linia rozpoczyna kolejną warstwę (tier). Możesz wkleić całą listę naraz.") }}
         </p>
         <textarea
           v-model="text"
           class="tracker-editor-text"
           spellcheck="false"
           autocomplete="off"
-          aria-label="Lista trackerów"
+          :aria-label="t('Lista trackerów')"
           placeholder="udp://tracker.example:6969/announce&#10;https://tracker.example/announce"
         ></textarea>
         <p v-if="parsed.error" class="pick-error">{{ parsed.error }}</p>
         <p v-else class="hint">
-          {{ parsed.trackers.length }} trackerów · pusty tekst usuwa wszystkie wpisy.
+          {{ parsed.trackers.length }} {{ t("trackerów") }} · {{ t("pusty tekst usuwa wszystkie wpisy.") }}
         </p>
         <div class="dialog-actions">
           <button type="button" @click="emit('close')">{{ t("Anuluj") }}</button>

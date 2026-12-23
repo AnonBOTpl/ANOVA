@@ -510,7 +510,7 @@ function selectNone(): void {
               treeSort.direction === "asc" ? "↑" : "↓"
             }}</span>
           </button>
-          <button v-if="priorities" type="button" class="column-grip" aria-label="Zmień szerokość kolumny Nazwa" @pointerdown="startNameResize" />
+          <button v-if="priorities" type="button" class="column-grip" :aria-label="t('Zmień szerokość kolumny Nazwa')" @pointerdown="startNameResize" />
         </span>
         <template v-if="priorities">
           <span
@@ -535,7 +535,7 @@ function selectNone(): void {
                 treeSort.direction === "asc" ? "↑" : "↓"
               }}</span>
             </button>
-            <button type="button" class="column-grip" :aria-label="`Zmień szerokość kolumny ${FILE_COLUMN_LABELS[key]}`" @pointerdown="startFileResize(key, $event)" />
+            <button type="button" class="column-grip" :aria-label="`${t('Zmień szerokość kolumny')} ${t(FILE_COLUMN_LABELS[key])}`" @pointerdown="startFileResize(key, $event)" />
           </span>
         </template>
         <button v-else type="button" class="tree-sort num" @click="sortBy('size')">{{ t("Rozmiar") }}<span v-if="treeSort.key === 'size'" class="sort-arrow">{{
@@ -561,7 +561,7 @@ function selectNone(): void {
           type="button"
           class="twisty"
           :aria-expanded="!isCollapsed(row)"
-          :aria-label="`${isCollapsed(row) ? 'Rozwiń' : 'Zwiń'} ${row.name}`"
+          :aria-label="`${isCollapsed(row) ? t('Rozwiń') : t('Zwiń')} ${row.name}`"
           @click.stop="toggleCollapse(row)"
         >
           {{ isCollapsed(row) ? "▸" : "▾" }}

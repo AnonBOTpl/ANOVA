@@ -379,7 +379,7 @@ onBeforeUnmount(closeMenu);
       class="row head"
       role="row"
       :style="{ gridTemplateColumns: gridTemplate }"
-      title="Kliknij, aby sortować · przeciągnij, aby zmienić kolejność · prawy klik: widoczne kolumny"
+      :title="t('Kliknij, aby sortować · przeciągnij, aby zmienić kolejność · prawy klik: widoczne kolumny')"
       @contextmenu.prevent="openMenu"
     >
       <div
@@ -396,7 +396,7 @@ onBeforeUnmount(closeMenu);
         ]"
         role="columnheader"
         :aria-sort="ariaSort(def.key)"
-        :title="def.title ?? `Sortuj według: ${def.label}`"
+        :title="def.title ? t(def.title) : `${t('Sortuj według')}: ${t(def.label)}`"
         @click="toggleSort(def.key)"
         @pointerdown="startReorder(def, $event)"
       >
@@ -409,7 +409,7 @@ onBeforeUnmount(closeMenu);
           class="grip"
           role="separator"
           aria-orientation="vertical"
-          title="Przeciągnij, aby zmienić szerokość kolumny"
+          :title="t('Przeciągnij, aby zmienić szerokość kolumny')"
           @pointerdown.stop="startResize(def, $event)"
           @click.stop
         ></span>
@@ -452,7 +452,7 @@ onBeforeUnmount(closeMenu);
               :aria-valuenow="task.progress === null ? undefined : Math.round(task.progress * 100)"
               aria-valuemin="0"
               aria-valuemax="100"
-              :aria-label="`Postęp: ${progressLabel(task)}`"
+              :aria-label="`${t('Postęp')}: ${progressLabel(task)}`"
             ><i :style="{ width: progressWidth(task) }"></i></span>
           </div>
           <div v-else-if="def.key === 'size'" class="cell num size">
@@ -498,7 +498,7 @@ onBeforeUnmount(closeMenu);
           {{
             total === 0
               ? t("Dodaj magnet albo plik .torrent przyciskiem Dodaj u góry.")
-              : "Żadne zadanie nie pasuje do tego filtra albo wyszukiwania."
+              : t("Żadne zadanie nie pasuje do tego filtra albo wyszukiwania.")
           }}
         </p>
       </div>

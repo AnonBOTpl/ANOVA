@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { TrackerState, TrackerStatusDto } from "./types";
 
 /** One row of the Trackers tab: a configured tracker joined with its
@@ -45,5 +46,5 @@ export function trackerCountLabel(count: number): string {
   if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
     return `${count} trackery`;
   }
-  return `${count} trackerów`;
+  return `${count} ${t("trackerów")}`;
 }

@@ -255,8 +255,7 @@ function applyLimits(): void {
     <div v-if="tab === 'files'" class="panel-scroll">
       <p v-if="!task" class="empty">{{ t("Wybierz zadanie w tabeli.") }}</p>
       <p v-else-if="task.files.length === 0" class="empty">
-        Metadane jeszcze nie dotarły ({{ stateLabel(task.state) }}). Lista plików pojawi się po ich
-        odebraniu; do tego czasu nic nie jest pobierane.
+        {{ t("Metadane jeszcze nie dotarły") }} ({{ stateLabel(task.state) }}). {{ t("Lista plików pojawi się po ich odebraniu; do tego czasu nic nie jest pobierane.") }}
       </p>
       <FileSelectionTree
         v-else
@@ -338,17 +337,16 @@ function applyLimits(): void {
       >
         <div class="tracker-head">
           <span class="hint">
-            {{ task.trackers.length }} trackerów dla tego zadania{{
+            {{ task.trackers.length }} {{ t("trackerów dla tego zadania") }}{{
               trackerSelection.ids.length > 1
-                ? ` · zaznaczone: ${trackerSelection.ids.length}`
+                ? ` · ${t("zaznaczone")}: ${trackerSelection.ids.length}`
                 : ""
             }}
           </span>
           <button type="button" @click="emit('edit-trackers')">{{ t("Edytuj trackery…") }}</button>
         </div>
         <p v-if="trackerRows.length === 0" class="empty">
-          Brak trackerów. To zadanie korzysta tylko z DHT, PEX lub peerów przekazanych przez
-          magnet.
+          {{ t("Brak trackerów. To zadanie korzysta tylko z DHT, PEX lub peerów przekazanych przez magnet.") }}
         </p>
         <ul v-else class="tracker-detail-list">
           <li
@@ -374,7 +372,7 @@ function applyLimits(): void {
                 v-if="row.status?.message"
                 :class="['tracker-message', trackerStateTone(row.status?.state)]"
               >
-                {{ row.status.message }}
+                {{ t(row.status.message) }}
               </span>
             </span>
             <span :class="['tracker-state', trackerStateTone(row.status?.state)]">
@@ -400,14 +398,14 @@ function applyLimits(): void {
           @click.stop
         >
           <button type="button" role="menuitem" class="danger" @click="removeSelectedTrackers">
-            Usuń {{ trackerCountLabel(trackerSelection.ids.length) }}
+            {{ t("Usuń") }} {{ trackerCountLabel(trackerSelection.ids.length) }}
           </button>
         </div>
       </div>
     </div>
 
     <div v-else class="activity-pane">
-      <div class="activity-filters" role="group" aria-label="Filtry aktywności">
+      <div class="activity-filters" role="group" :aria-label="t('Filtry aktywności')">
         <span class="filter-group-label">{{ t("Kategorie") }}</span>
         <button
           v-for="category in ACTIVITY_CATEGORIES"
@@ -441,7 +439,7 @@ function applyLimits(): void {
         >
           <span class="activity-time">{{ activityTimeLabel(entry.lastAt) }}</span>
           <span :class="['activity-cat', entry.category]">{{ categoryLabel(entry.category) }}</span>
-          <span class="activity-text">{{ entry.message }}</span>
+          <span class="activity-text">{{ t(entry.message) }}</span>
           <span v-if="entry.count > 1" class="activity-count">×{{ entry.count }}</span>
         </div>
       </div>
@@ -469,7 +467,7 @@ function applyLimits(): void {
           @input="limitUpDirty = true"
           min="0"
           step="16"
-          aria-label="Limit wysyłania zadania w KiB/s"
+          :aria-label="t('Limit wysyłania zadania w KiB/s')"
         />
         KiB/s
       </label>

@@ -48,7 +48,7 @@ export function formatSpeed(bytesPerSecond: number): string {
 
 export function stateLabel(state: TorrentState | undefined): string {
   if (!state) return "Nieznany";
-  if (state.type === "error") return `Błąd: ${state.message}`;
+  if (state.type === "error") return `${t("Błąd")}: ${t(state.message)}`;
   return t(STATE_LABELS[state.type] ?? state.type);
 }
 
@@ -85,11 +85,11 @@ export function trackerStateTone(state: TrackerState | undefined): StateTone {
 export function agoLabel(updatedAt: number, nowSeconds: number): string {
   if (!updatedAt) return "—";
   const seconds = Math.max(0, nowSeconds - updatedAt);
-  if (seconds < 45) return "przed chwilą";
+  if (seconds < 45) return t("przed chwilą");
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min temu`;
+  if (minutes < 60) return `${minutes} ${t("min temu")}`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} godz. temu`;
+  if (hours < 24) return `${hours} ${t("godz. temu")}`;
   return `${Math.round(hours / 24)} dni temu`;
 }
 
@@ -154,8 +154,8 @@ function peerWord(peers: number): string {
   if (peers === 1) return "peer";
   const lastTwo = peers % 100;
   const last = peers % 10;
-  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return "peery";
-  return "peerów";
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return t("peery");
+  return t("peerów");
 }
 
 /**

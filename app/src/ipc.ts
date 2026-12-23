@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 // Typed access to the Tauri bridge. `withGlobalTauri` is on, so the window
 // talks to Rust through `window.__TAURI__` without an npm package.
 
@@ -65,7 +66,7 @@ export function isMockPreview(): boolean {
 function bridge(): TauriBridge {
   const api = window.__TAURI__;
   if (!api) {
-    throw new Error("Ta strona działa tylko w oknie ANOVA (brak window.__TAURI__).");
+    throw new Error(t("Ta strona działa tylko w oknie ANOVA (brak window.__TAURI__)."));
   }
   return api;
 }

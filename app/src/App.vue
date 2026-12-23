@@ -276,7 +276,7 @@ function onAdded(outcome: AddOutcomeDto): void {
 
 function onAlreadyAdded(taskId: string): void {
   addMode.value = null;
-  pushLog(`już dodane ${taskId.slice(0, 12)}`);
+  pushLog(`${t("już dodane")} ${taskId.slice(0, 12)}`);
   selection.value = selectOnly(taskId);
   scheduleRefresh();
 }
@@ -308,7 +308,7 @@ async function cancelSelected(): Promise<void> {
 function requestRemove(): void {
   if (selectedTasks.value.length === 0) return;
   if (selectedTasks.value.some((task) => task.movingTo)) {
-    pushLog("usuń: zadanie jest w trakcie przenoszenia", true);
+    pushLog(t("usuń: zadanie jest w trakcie przenoszenia"), true);
     return;
   }
   removeTargets.value = [...selectedTasks.value];
@@ -386,7 +386,7 @@ async function openFile(
     const percent = Math.round((downloaded / size) * 100);
     if (
       !window.confirm(
-        `Ten plik wykonywalny jest pobrany w ${percent}%. Uruchomienie niekompletnego pliku może się nie udać albo zachować nieprzewidywalnie. Otworzyć mimo to?`,
+        `${t("Ten plik wykonywalny jest pobrany w")} ${percent}%. ${t("Uruchomienie niekompletnego pliku może się nie udać albo zachować nieprzewidywalnie. Otworzyć mimo to?")}`,
       )
     ) {
       return;
@@ -686,7 +686,7 @@ async function browseMoveDir(): Promise<void> {
   const picked = await invoke<string | null>("pick_directory", {
     start: moveDir.value || moveTask.value?.savePath || null,
   }).catch((error: unknown) => {
-    pushLog(`wybór katalogu: ${describeError(error)}`, true);
+    pushLog(`${t("wybór katalogu")}: ${describeError(error)}`, true);
     return null;
   });
   if (picked) moveDir.value = picked;
@@ -733,12 +733,12 @@ async function copyNameFromMenu(): Promise<void> {
   closeContextMenu();
   if (!task) return;
   if (!navigator.clipboard) {
-    pushLog("schowek: niedostępny", true);
+    pushLog(t("schowek: niedostępny"), true);
     return;
   }
   try {
     await navigator.clipboard.writeText(taskTitle(task));
-    pushLog(`skopiowano nazwę: ${taskTitle(task)}`);
+    pushLog(`${t("skopiowano nazwę")}: ${taskTitle(task)}`);
   } catch (error) {
     pushLog(`schowek: ${describeError(error)}`, true);
   }
@@ -751,7 +751,7 @@ async function copyMagnetFromMenu(): Promise<void> {
   closeContextMenu();
   if (!task) return;
   if (!navigator.clipboard) {
-    pushLog("schowek: niedostępny", true);
+    pushLog(t("schowek: niedostępny"), true);
     return;
   }
   try {
@@ -887,7 +887,7 @@ onUnmounted(() => {
           type="button"
           :disabled="!toggleEnabled || busy"
           :title="
-            (canResume ? 'Wznów zaznaczone' : 'Wstrzymaj zaznaczone') +
+            (canResume ? t('Wznów zaznaczone') : t('Wstrzymaj zaznaczone')) +
             (selection.ids.length > 1 ? ` (${selection.ids.length})` : '')
           "
           @click="toggleTask"
@@ -911,7 +911,7 @@ onUnmounted(() => {
           type="button"
           :disabled="selection.ids.length === 0 || busy"
           :title="
-            'Usuń zaznaczone' + (selection.ids.length > 1 ? ` (${selection.ids.length})` : '')
+            t('Usuń zaznaczone') + (selection.ids.length > 1 ? ` (${selection.ids.length})` : '')
           "
           @click="requestRemove"
         >
@@ -936,7 +936,7 @@ onUnmounted(() => {
     </header>
 
     <section class="taskbar" aria-label="Filtry i limity">
-      <div class="filters" role="group" aria-label="Filtr zadań">
+      <div class="filters" role="group" :aria-label="t('Filtr zadań')">
         <button
           v-for="entry in filterOptions"
           :key="entry.id"
@@ -963,7 +963,7 @@ onUnmounted(() => {
         class="search"
         type="search"
         :placeholder="t('Szukaj zadań…')"
-        aria-label="Szukaj zadań"
+        :aria-label="t('Szukaj zadań')"
       />
     </section>
 
@@ -987,8 +987,8 @@ onUnmounted(() => {
       class="panel-splitter"
       role="separator"
       aria-orientation="horizontal"
-      aria-label="Zmień wysokość dolnego panelu"
-      title="Przeciągnij, aby zmienić wysokość panelu"
+      :aria-label="t('Zmień wysokość dolnego panelu')"
+      :title="t('Przeciągnij, aby zmienić wysokość panelu')"
       @pointerdown="startPanelResize"
     ></div>
     <BottomPanel
@@ -1045,7 +1045,7 @@ onUnmounted(() => {
             @input="limitUpDirty = true"
             min="0"
             step="16"
-            aria-label="Limit wysyłania w KiB/s"
+            :aria-label="t('Limit wysyłania w KiB/s')"
           />
           KiB/s
         </label>
@@ -1168,13 +1168,12 @@ onUnmounted(() => {
         <h2 id="move-title">{{ moveRelocate ? t("Wskaż istniejące dane") : t("Zmień katalog docelowy") }}</h2>
         <div class="form">
           <p class="confirm-text">
-            <template v-if="moveRelocate">{{ t("Zadanie") }}<strong>{{ taskTitle(moveTask) }}</strong> wskaże dane już obecne
-              we wskazanym katalogu zamiast <strong>{{ moveTask.savePath }}</strong>.
-              Pliki nie będą przenoszone; ich zawartość zostanie sprawdzona kawałek
-              po kawałku, a brakujące części pobiorą się ponownie.
+            <template v-if="moveRelocate">{{ t("Zadanie") }}<strong>{{ taskTitle(moveTask) }}</strong> {{ t("wskaże dane już obecne") }}
+              {{ t("we wskazanym katalogu zamiast") }} <strong>{{ moveTask.savePath }}</strong>.
+              {{ t("Pliki nie będą przenoszone; ich zawartość zostanie sprawdzona kawałek po kawałku, a brakujące części pobiorą się ponownie.") }}
             </template>
-            <template v-else>{{ t("Dane zadania") }}<strong>{{ taskTitle(moveTask) }}</strong> zostaną przeniesione
-              z <strong>{{ moveTask.savePath }}</strong> do nowego katalogu.
+            <template v-else>{{ t("Dane zadania") }}<strong>{{ taskTitle(moveTask) }}</strong> {{ t("zostaną przeniesione") }}
+              {{ t("z") }} <strong>{{ moveTask.savePath }}</strong> {{ t("do nowego katalogu.") }}
             </template>
           </p>
           <div class="fields">
@@ -1183,19 +1182,17 @@ onUnmounted(() => {
               class="grow"
               placeholder="C:\\…"
               autocomplete="off"
-              aria-label="Nowy katalog docelowy"
+              :aria-label="t('Nowy katalog docelowy')"
               @keydown.enter="confirmMove"
             />
             <button type="button" @click="browseMoveDir">{{ t("Przeglądaj…") }}</button>
           </div>
           <p class="hint">
             <template v-if="moveRelocate">
-              Katalog musi już istnieć. Dane w obecnym miejscu zostaną nietknięte.
+              {{ t("Katalog musi już istnieć. Dane w obecnym miejscu zostaną nietknięte.") }}
             </template>
             <template v-else>
-              Aktywne zadanie zostanie na czas przenoszenia wstrzymane i wznowione po
-              zakończeniu. Jeśli cel już istnieje, przeniesienie zostanie odrzucone,
-              a dane zostaną w obecnym miejscu.
+              {{ t("Aktywne zadanie zostanie na czas przenoszenia wstrzymane i wznowione po zakończeniu.") }} {{ t("Jeśli cel już istnieje, przeniesienie zostanie odrzucone, a dane zostaną w obecnym miejscu.") }}
             </template>
           </p>
           <div class="dialog-actions">
@@ -1225,9 +1222,9 @@ onUnmounted(() => {
         </h2>
         <div class="form">
           <p class="confirm-text">
-            <template v-if="removeTargets.length === 1">{{ t("Usunąć") }}<strong>{{ taskTitle(removeTargets[0]) }}</strong> z listy?
+            <template v-if="removeTargets.length === 1">{{ t("Usunąć") }}<strong>{{ taskTitle(removeTargets[0]) }}</strong> {{ t("z listy?") }}
             </template>
-            <template v-else>{{ t("Usunąć") }}<strong>{{ taskCountLabel(removeTargets.length) }}</strong> z listy?
+            <template v-else>{{ t("Usunąć") }}<strong>{{ taskCountLabel(removeTargets.length) }}</strong> {{ t("z listy?") }}
             </template>
           </p>
           <label class="check">

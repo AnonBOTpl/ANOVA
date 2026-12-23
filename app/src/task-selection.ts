@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 // Multi-selection model for the task list. Pure functions so the click,
 // range and marquee rules can be unit-tested without the DOM.
 
@@ -113,5 +114,5 @@ export function taskCountLabel(count: number): string {
   if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
     return `${count} zadania`;
   }
-  return `${count} zadań`;
+  return `${count} ${t("zadań")}`;
 }

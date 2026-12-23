@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { TrackerDto } from "./types";
 
 /**
@@ -40,7 +41,7 @@ export function textToTrackers(text: string): ParsedTrackers {
       blankPending = false;
     }
     if (seen.has(url)) {
-      return { trackers: [], error: `Tracker ${url} występuje więcej niż raz.` };
+      return { trackers: [], error: `Tracker ${url} ${t("występuje więcej niż raz.")}` };
     }
     seen.add(url);
     trackers.push({ url, tier });
