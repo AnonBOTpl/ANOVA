@@ -9,6 +9,13 @@ minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- Pausing a busy download now stops it immediately. Peer connect and
+  disconnect events no longer flood the activity log and the window's
+  event queue, and closing the app during a download no longer spams
+  the console with window errors.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added

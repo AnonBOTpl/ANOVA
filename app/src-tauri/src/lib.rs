@@ -36,6 +36,10 @@ use tauri::{Emitter, Manager};
 const SNAPSHOT_EVENT: &str = "engine-snapshot";
 /// One versioned envelope per engine event.
 const EVENT_CHANNEL: &str = "engine-event";
+/// Cleared when the window starts closing: emitting into a destroyed
+/// window floods the console with PostMessage errors, and nobody is
+/// left to read the events anyway.
+static EVENTS_OPEN: AtomicBool = AtomicBool::new(true);
 
 /// Palettes the window can apply. This list is the validation source: the
 /// window's `theme.ts` carries the same ids, and a value outside both is
@@ -1159,6 +1163,9 @@ fn forward_events(
         loop {
             match stream.recv().await {
                 Ok(event) => {
+                    if !EVENTS_OPEN.load(Ordering::SeqCst) {
+                        break;
+                    }
                     let _ = handle.emit(EVENT_CHANNEL, EventEnvelope::from(event));
                 }
                 Err(EventStreamError::Lagged(_)) => emit_snapshot(&handle, &engine).await,
@@ -1169,6 +1176,9 @@ fn forward_events(
 }
 
 async fn emit_snapshot(handle: &tauri::AppHandle, engine: &EngineService<LibtorrentBackend>) {
+    if !EVENTS_OPEN.load(Ordering::SeqCst) {
+        return;
+    }
     match engine.snapshot().await {
         Ok(snapshot) => {
             let _ = handle.emit(SNAPSHOT_EVENT, SnapshotDto::from(snapshot));
@@ -1321,6 +1331,7 @@ pub fn run() {
         .run(|handle, event| {
             // Closing the window must close the engine, not abandon it.
             if let tauri::RunEvent::Exit = event {
+                EVENTS_OPEN.store(false, Ordering::SeqCst);
                 let state = handle.state::<AppState>();
                 // The counters are read before the session closes: afterwards
                 // libtorrent no longer reports this run's bytes.

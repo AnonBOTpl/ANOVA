@@ -250,6 +250,16 @@ fn activity_for(
             format!("{text}: {}", detail.trim())
         }
     };
+    // Peer connect/disconnect and piece-finished alerts arrive hundreds of
+    // times a minute on a busy torrent; as activity events they flooded the
+    // UI event queue and delayed user commands such as pause. Peer bans
+    // stay: they are warnings, not noise.
+    if matches!(
+        kind,
+        T::PeerConnect | T::PeerDisconnected | T::PieceFinished
+    ) {
+        return None;
+    }
     Some(match kind {
         T::TorrentFinished => (
             ActivityCategory::Task,
