@@ -22,6 +22,8 @@ pub struct BackendAddRequest {
     /// no file list when it is added, so the adapter defers this until the
     /// metadata alert instead of failing the restore.
     pub selected: Vec<u32>,
+    /// Select every file once metadata exists (added without metadata).
+    pub select_all: bool,
     /// Non-default priorities for selected files, applied with the selection.
     pub priorities: Vec<FilePriority>,
     /// Start the torrent paused. A preview must pass `false`: pausing also

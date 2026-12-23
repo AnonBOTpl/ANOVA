@@ -354,6 +354,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return undefined as T;
     }
+    case "set_preview_trackers":
     case "open_task_folder":
     case "open_path":
       return undefined as T;

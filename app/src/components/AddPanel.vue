@@ -90,6 +90,7 @@ let settled = false;
 let unmounted = false;
 
 const files = computed(() => preview.value?.files ?? []);
+const metadataReady = computed(() => files.value.length > 0);
 const tree = computed(() => buildFileTree(files.value, treeSort.value));
 const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value));
 const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
@@ -290,8 +291,9 @@ async function browseDestination(): Promise<void> {
   if (picked) destination.value = picked;
 }
 
-async function add(): Promise<void> {
-  if (!previewId || selected.value.length === 0 || busy.value) return;
+async function add(now = false): Promise<void> {
+  if (!previewId || busy.value) return;
+  if (!now && selected.value.length === 0) return;
   const id = previewId;
   busy.value = true;
   error.value = "";
@@ -330,6 +332,10 @@ async function add(): Promise<void> {
 function saveTrackers(next: TrackerDto[]): void {
   trackers.value = next;
   trackerEditorOpen.value = false;
+  // Trackers pasted before metadata arrives help fetch it.
+  if (previewId && !metadataReady.value) {
+    void invoke("set_preview_trackers", { previewId, trackers: next }).catch(() => {});
+  }
 }
 
 function isCollapsed(row: TreeRow): boolean {
@@ -528,7 +534,7 @@ function selectAll(): void {
         <button type="button" @click="browseDestination">Przeglądaj…</button>
       </div>
 
-      <template v-if="tree.length > 0">
+      <template v-if="phase === 'preview'">
         <div
           ref="treeList"
           class="file-tree"
@@ -694,6 +700,10 @@ function selectAll(): void {
           Dodaj wstrzymane
         </label>
         <p v-if="error" class="pick-error">{{ error }}</p>
+        <div v-if="mode === 'magnet' && !metadataReady" class="metadata-progress">
+          <span>Pobieranie metadanych…</span>
+          <span class="metadata-bar" aria-hidden="true"><span class="metadata-fill"></span></span>
+        </div>
         <div class="dialog-actions dialog-footer">
           <span
             class="footer-summary"
@@ -703,7 +713,15 @@ function selectAll(): void {
             · {{ preview?.savePath || downloadDir || "—" }}
           </span>
           <button type="button" :disabled="busy" @click="close">Anuluj</button>
-          <button type="button" class="primary" :disabled="busy || selected.length === 0" @click="add">
+          <button
+            v-if="mode === 'magnet' && !metadataReady"
+            type="button"
+            :disabled="busy"
+            @click="add(true)"
+          >
+            Dodaj teraz
+          </button>
+          <button type="button" class="primary" :disabled="busy || selected.length === 0" @click="add()">
             {{ busy ? "Dodawanie…" : "Dodaj do pobrania" }}
           </button>
         </div>

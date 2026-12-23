@@ -699,6 +699,20 @@ async fn commit_preview_to(
 }
 
 #[tauri::command]
+async fn set_preview_trackers(
+    state: tauri::State<'_, AppState>,
+    preview_id: String,
+    trackers: Vec<Tracker>,
+) -> Result<(), IpcError> {
+    let preview_id = parse_task_id(&preview_id)?;
+    state
+        .engine
+        .set_preview_trackers(&preview_id, trackers)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
 async fn commit_preview(
     state: tauri::State<'_, AppState>,
     request: CommitPreviewDto,
@@ -1203,6 +1217,7 @@ pub fn run() {
             start_preview,
             preview_status,
             cancel_preview,
+            set_preview_trackers,
             commit_preview,
             set_trackers,
             open_task_folder,

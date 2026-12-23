@@ -39,6 +39,13 @@ pub trait TorrentEngine {
 
     fn cancel_preview<'a>(&'a self, preview_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
+    /// Applies trackers to a preview handle so they help fetch metadata.
+    fn set_preview_trackers<'a>(
+        &'a self,
+        preview_id: &'a TaskId,
+        trackers: Vec<Tracker>,
+    ) -> EngineFuture<'a, ()>;
+
     /// Turns a preview into a durable task without adding the torrent again.
     fn commit_preview<'a>(
         &'a self,
@@ -417,6 +424,7 @@ impl<B: Backend> EngineService<B> {
             source,
             save_path,
             selected: options.selected,
+            select_all: false,
             priorities: Vec::new(),
             paused: options.paused,
             advanced: options.advanced,
@@ -563,6 +571,7 @@ impl<B: Backend> EngineService<B> {
                 // The adapter applies this once metadata exists; for a magnet
                 // that is later than the add itself.
                 selected: record.selected_files.clone(),
+                select_all: record.select_all_when_metadata,
                 priorities: record.file_priorities.clone(),
                 paused: record.paused,
                 advanced: record.advanced,
@@ -630,6 +639,7 @@ impl<B: Backend> EngineService<B> {
             // No selection and not paused: metadata must arrive, payload must
             // not. Pausing here would also stop the metadata exchange.
             selected: Vec::new(),
+            select_all: false,
             priorities: Vec::new(),
             paused: false,
             advanced: AdvancedOptions::default(),
@@ -693,6 +703,16 @@ impl<B: Backend> EngineService<B> {
             downloaded_bytes: status.downloaded_bytes,
             total_bytes: status.total_bytes,
         })
+    }
+
+    async fn set_preview_trackers_impl(
+        &self,
+        preview_id: &TaskId,
+        trackers: Vec<Tracker>,
+    ) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        validate_trackers(&trackers)?;
+        self.backend.set_trackers(preview_id, trackers).await
     }
 
     async fn cancel_preview_impl(&self, preview_id: &TaskId) -> Result<(), EngineError> {
@@ -772,6 +792,7 @@ impl<B: Backend> EngineService<B> {
             options.paused,
         );
         record.selected_files = options.selected.clone();
+        record.select_all_when_metadata = files.is_empty() && options.selected.is_empty();
         record.advanced = options.advanced;
         record.trackers = Some(trackers.clone());
         record.limits = options.limits;
@@ -1983,6 +2004,14 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 
     fn cancel_preview<'a>(&'a self, preview_id: &'a TaskId) -> EngineFuture<'a, ()> {
         Box::pin(self.cancel_preview_impl(preview_id))
+    }
+
+    fn set_preview_trackers<'a>(
+        &'a self,
+        preview_id: &'a TaskId,
+        trackers: Vec<Tracker>,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(self.set_preview_trackers_impl(preview_id, trackers))
     }
 
     fn commit_preview<'a>(

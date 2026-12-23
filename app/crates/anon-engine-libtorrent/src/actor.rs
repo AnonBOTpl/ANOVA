@@ -354,7 +354,7 @@ fn session_wide(kind: rbtorrent::AlertType) -> bool {
 fn relay_alerts(
     batch: Result<rbtorrent::Batch<'_, '_>, rbtorrent::Error>,
     keys: &HashMap<TaskId, TorrentKey>,
-    pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>)>,
+    pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>, bool)>,
     sink: Option<&UnboundedSender<BackendEvent>>,
 ) {
     let Ok(batch) = batch else {
@@ -416,7 +416,12 @@ fn relay_alerts(
             if let Ok(files) = collect_files(&handle) {
                 // A saved selection could not be applied before the file list
                 // existed; now it can.
-                if let Some((selected, priorities)) = pending.remove(&task_id) {
+                if let Some((selected, priorities, select_all)) = pending.remove(&task_id) {
+                    let selected = if select_all {
+                        files.iter().map(|file| file.index).collect()
+                    } else {
+                        selected
+                    };
                     let _ = apply_selection(&task_id, &handle, &selected);
                     let _ = apply_priorities(&handle, &priorities);
                 }
@@ -608,7 +613,7 @@ fn task_for(keys: &HashMap<TaskId, TorrentKey>, hashes: rbtorrent::InfoHash) -> 
 /// readable and inside clippy's argument limit.
 struct ActorState {
     keys: HashMap<TaskId, TorrentKey>,
-    pending: HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>)>,
+    pending: HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>, bool)>,
     sink: Option<UnboundedSender<BackendEvent>>,
     limits: LimitController,
     resume_dir: Option<PathBuf>,
@@ -818,7 +823,7 @@ async fn add(
     alerts: &mut rbtorrent::Alerts<'_>,
     session: &Session,
     keys: &mut HashMap<TaskId, TorrentKey>,
-    pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>)>,
+    pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>, bool)>,
     job: AddJob,
     sink: Option<&UnboundedSender<BackendEvent>>,
     resume_dir: Option<&Path>,
@@ -840,8 +845,8 @@ async fn add(
             result = &mut add => {
                 result.map_err(map_engine_error)?;
                 keys.insert(task_id.clone(), key);
-                if !selected.is_empty() {
-                    let applied = match find_handle(session, keys, &task_id) {
+                if !selected.is_empty() || request.select_all {
+                    let applied = !request.select_all && match find_handle(session, keys, &task_id) {
                         Ok(handle) => {
                             apply_selection(&task_id, &handle, &selected).is_ok()
                                 && apply_priorities(&handle, &priorities).is_ok()
@@ -851,7 +856,7 @@ async fn add(
                     if !applied {
                         // A magnet has no file list yet; the metadata alert
                         // applies this instead of dropping the choice.
-                        pending.insert(task_id, (selected, priorities));
+                        pending.insert(task_id, (selected, priorities, request.select_all));
                     }
                 }
                 return Ok(());

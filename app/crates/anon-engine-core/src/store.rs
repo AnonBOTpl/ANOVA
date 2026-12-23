@@ -50,6 +50,10 @@ pub struct TaskRecord {
     /// Older files have no such field and read as "nothing selected".
     #[serde(default)]
     pub selected_files: Vec<u32>,
+    /// Added from a magnet before metadata arrived: select every file
+    /// once the file list exists.
+    #[serde(default)]
+    pub select_all_when_metadata: bool,
     /// Non-default download priorities (1 low, 7 high); selection stays
     /// the source of truth for 0. Older files read as all-normal.
     #[serde(default)]
@@ -81,6 +85,7 @@ impl TaskRecord {
             save_path,
             paused,
             selected_files: Vec::new(),
+            select_all_when_metadata: false,
             file_priorities: Vec::new(),
             advanced: AdvancedOptions::default(),
             limits: TorrentLimits::default(),

@@ -12,6 +12,9 @@ minor versions. Version 1.0.0 will be the first installable release.
 ### Added
 
 - Double-clicking a task opens its destination folder.
+- Magnet links open the standard add window immediately, with a metadata
+  progress line and an "Add now" button that adds the task before metadata
+  arrives; trackers pasted in the window help fetch the metadata.
 
 ### Fixed
 
