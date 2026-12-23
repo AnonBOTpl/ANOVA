@@ -22,6 +22,7 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "taskId" | "state">): Ta
     savePath: "C:\\Users\\Admin\\Downloads",
     movingTo: null,
     sequential: false,
+    category: null,
     paused: false,
     files: [],
     downloadedBytes: 0,
@@ -188,6 +189,7 @@ const tasks: TaskDto[] = [
 let settings: SettingsDto = {
   limits: { downloadBytesPerSec: 0, uploadBytesPerSec: 0 },
   downloadDir: "C:\\Users\\Admin\\Downloads",
+  categories: [{ name: "Filmy", dir: "D:\\Filmy" }, { name: "Muzyka", dir: "" }],
   theme: "grafit",
 };
 
@@ -354,6 +356,15 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         }
       }
       return undefined as T;
+    }
+    case "set_category": {
+      const task = tasks.find((entry) => entry.taskId === args?.taskId);
+      if (task) task.category = (args?.category as string | null) ?? null;
+      return undefined as T;
+    }
+    case "set_categories": {
+      settings = { ...settings, categories: (args?.categories as SettingsDto["categories"]) ?? [] };
+      return structuredClone(settings) as T;
     }
     case "set_sequential":
     case "set_preview_trackers":

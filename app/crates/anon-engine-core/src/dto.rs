@@ -354,6 +354,7 @@ pub struct TorrentSnapshot {
     pub moving_to: Option<String>,
     /// Sequential (in-order) piece download for this task.
     pub sequential: bool,
+    pub category: Option<String>,
     pub paused: bool,
     pub files: Vec<FileEntry>,
     pub downloaded_bytes: u64,
@@ -493,6 +494,7 @@ mod tests {
             save_path: "C:\\downloads".to_owned(),
             moving_to: None,
             sequential: false,
+            category: None,
             paused: false,
             files: Vec::new(),
             downloaded_bytes: wanted_done_bytes,

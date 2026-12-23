@@ -15,6 +15,7 @@ const emit = defineEmits<{
   (event: "theme", id: string): void;
   (event: "limits", limits: { downloadBps: number; uploadBps: number }): void;
   (event: "download-dir", path: string): void;
+  (event: "categories", categories: SettingsDto["categories"]): void;
 }>();
 
 const downloadDir = ref(props.settings.downloadDir);
@@ -35,6 +36,36 @@ async function browseDownloadDir(): Promise<void> {
     start: downloadDir.value || null,
   }).catch(() => null);
   if (picked) downloadDir.value = picked;
+}
+
+const categories = ref(props.settings.categories.map((entry) => ({ ...entry })));
+const newCategory = ref("");
+
+function saveCategories(): void {
+  emit("categories", categories.value.filter((entry) => entry.name.trim()));
+}
+
+function addCategory(): void {
+  const name = newCategory.value.trim();
+  if (!name || categories.value.some((entry) => entry.name === name)) return;
+  categories.value.push({ name, dir: "" });
+  newCategory.value = "";
+  saveCategories();
+}
+
+function removeCategory(name: string): void {
+  categories.value = categories.value.filter((entry) => entry.name !== name);
+  saveCategories();
+}
+
+async function browseCategoryDir(entry: { dir: string }): Promise<void> {
+  const picked = await invoke<string | null>("pick_directory", {
+    start: entry.dir || null,
+  }).catch(() => null);
+  if (picked) {
+    entry.dir = picked;
+    saveCategories();
+  }
 }
 
 function saveDownloadDir(): void {
@@ -113,6 +144,19 @@ function saveDownloadDir(): void {
       </div>
 
       <div class="dialog-actions">
+      </div>
+      <div class="section">
+        <h3>Kategorie</h3>
+        <div v-for="entry in categories" :key="entry.name" style="display:flex;gap:6px;align-items:center">
+          <span style="min-width:90px">{{ entry.name }}</span>
+          <input v-model="entry.dir" class="grow" placeholder="Katalog kategorii (opcjonalnie)" @change="saveCategories" />
+          <button type="button" @click="browseCategoryDir(entry)">Przeglądaj…</button>
+          <button type="button" @click="removeCategory(entry.name)">Usuń</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input v-model="newCategory" class="grow" placeholder="Nowa kategoria" @keyup.enter="addCategory" />
+          <button type="button" @click="addCategory">Dodaj</button>
+        </div>
         <span class="version-note">ANOVA {{ version }}</span>
         <button type="button" @click="emit('close')">Zamknij</button>
       </div>

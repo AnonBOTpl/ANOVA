@@ -62,6 +62,12 @@ pub trait TorrentEngine {
         sequential: bool,
     ) -> EngineFuture<'a, ()>;
 
+    fn set_category<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        category: Option<String>,
+    ) -> EngineFuture<'a, ()>;
+
     fn pause<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
 
     fn resume<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()>;
@@ -901,6 +907,15 @@ impl<B: Backend> EngineService<B> {
         self.registry.set_advanced(task_id, advanced)
     }
 
+    async fn set_category_impl(
+        &self,
+        task_id: &TaskId,
+        category: Option<String>,
+    ) -> Result<(), EngineError> {
+        self.ensure_running()?;
+        self.registry.set_category(task_id, category)
+    }
+
     async fn cancel_add_impl(&self, task_id: &TaskId) -> Result<(), EngineError> {
         self.ensure_running()?;
         self.ensure_not_moving(task_id, "cancel_add")?;
@@ -1494,6 +1509,7 @@ impl<B: Backend> EngineService<B> {
                     save_path: record.save_path.clone(),
                     moving_to: moving_to.clone(),
                     sequential: record.advanced.sequential,
+                    category: record.category.clone(),
                     paused: record.paused,
                     files: self.backend.files(&record.task_id).await?,
                     downloaded_bytes: status.downloaded_bytes,
@@ -1518,6 +1534,7 @@ impl<B: Backend> EngineService<B> {
                     save_path: record.save_path.clone(),
                     moving_to,
                     sequential: record.advanced.sequential,
+                    category: record.category.clone(),
                     paused: record.paused,
                     files: Vec::new(),
                     downloaded_bytes: 0,
@@ -2065,6 +2082,14 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
         sequential: bool,
     ) -> EngineFuture<'a, ()> {
         Box::pin(self.set_sequential_impl(task_id, sequential))
+    }
+
+    fn set_category<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        category: Option<String>,
+    ) -> EngineFuture<'a, ()> {
+        Box::pin(self.set_category_impl(task_id, category))
     }
 
     fn pause<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, ()> {

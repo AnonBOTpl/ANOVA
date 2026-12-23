@@ -205,6 +205,7 @@ pub struct TaskDto {
     /// `savePath` still names the old directory until the move succeeds.
     pub moving_to: Option<String>,
     pub sequential: bool,
+    pub category: Option<String>,
     pub paused: bool,
     pub files: Vec<FileDto>,
     pub downloaded_bytes: u64,
@@ -239,6 +240,7 @@ impl From<TorrentSnapshot> for TaskDto {
             save_path: task.save_path,
             moving_to: task.moving_to,
             sequential: task.sequential,
+            category: task.category.clone(),
             paused: task.paused,
             files: task.files.into_iter().map(FileDto::from).collect(),
             downloaded_bytes: task.downloaded_bytes,
@@ -658,6 +660,7 @@ mod tests {
             save_path: "C:\\downloads".to_owned(),
             moving_to: Some("D:\\archive".to_owned()),
             sequential: false,
+            category: None,
             paused: false,
             files: Vec::new(),
             downloaded_bytes: 0,

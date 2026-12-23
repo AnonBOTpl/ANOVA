@@ -37,6 +37,7 @@ export interface TaskDto {
   /** Destination while data is moving; null when settled. */
   movingTo: string | null;
   sequential: boolean;
+  category: string | null;
   paused: boolean;
   files: FileDto[];
   downloadedBytes: number;
@@ -115,9 +116,15 @@ export interface SnapshotDto {
 }
 
 /** `settings.json` as returned by the `settings` command. */
+export interface CategoryDto {
+  name: string;
+  dir: string;
+}
+
 export interface SettingsDto {
   limits: { downloadBytesPerSec: number; uploadBytesPerSec: number };
   downloadDir: string;
+  categories: CategoryDto[];
   /** One of the ids in `theme.ts`; the shell rejects anything else. */
   theme: string;
 }

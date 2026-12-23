@@ -107,6 +107,7 @@ const filterOptions: Array<{ id: TaskFilter; label: string }> = [
   { id: "paused", label: "Wstrzymane" },
 ];
 const filter = ref<TaskFilter>("all");
+const categoryFilter = ref<string | null>(null);
 const query = ref("");
 const limitDown = ref("0");
 const limitUp = ref("0");
@@ -133,7 +134,18 @@ const activeCount = computed(() => tasks.value.filter(isActiveTask).length);
 /** Counts always describe the whole list, never the filtered view. */
 const counts = computed(() => countTasks(tasks.value));
 
-const visibleTasks = computed(() => filterTasks(tasks.value, filter.value, query.value));
+const visibleTasks = computed(() =>
+  filterTasks(tasks.value, filter.value, query.value).filter(
+    (task) => !categoryFilter.value || task.category === categoryFilter.value,
+  ),
+);
+const categoryCounts = computed(() => {
+  const map = new Map<string, number>();
+  for (const task of tasks.value) {
+    if (task.category) map.set(task.category, (map.get(task.category) ?? 0) + 1);
+  }
+  return map;
+});
 
 const totalDownRate = computed(() => totalRates(tasks.value).download);
 const totalUpRate = computed(() => totalRates(tasks.value).upload);
@@ -438,6 +450,12 @@ watch(
   { immediate: true },
 );
 
+async function saveCategories(categories: SettingsDto["categories"]): Promise<void> {
+  await run("set_categories", async () => {
+    settings.value = await invoke<SettingsDto>("set_categories", { categories });
+  });
+}
+
 async function saveDownloadDir(path: string): Promise<void> {
   await run("set_download_dir", async () => {
     settings.value = await invoke<SettingsDto>("set_download_dir", { path });
@@ -622,6 +640,25 @@ async function toggleSequentialFromMenu(): Promise<void> {
     () => {},
   );
   await refresh();
+}
+
+async function setCategoryFromMenu(category: string | null): Promise<void> {
+  const task = selectedTask.value;
+  closeContextMenu();
+  if (!task) return;
+  await invoke("set_category", { taskId: task.taskId, category }).catch(() => {});
+  await refresh();
+}
+
+async function newCategoryFromMenu(): Promise<void> {
+  const name = window.prompt("Nazwa nowej kategorii:")?.trim();
+  if (!name || !settings.value) return;
+  if (!settings.value.categories.some((entry) => entry.name === name)) {
+    settings.value = await invoke<SettingsDto>("set_categories", {
+      categories: [...settings.value.categories, { name, dir: "" }],
+    }).catch(() => settings.value);
+  }
+  await setCategoryFromMenu(name);
 }
 
 async function openFolderFromMenu(): Promise<void> {
@@ -911,9 +948,19 @@ onUnmounted(() => {
           type="button"
           :class="{ on: filter === entry.id }"
           :aria-pressed="filter === entry.id"
-          @click="filter = entry.id"
+          @click="filter = entry.id; categoryFilter = null"
         >
           {{ entry.label }} <span class="count">{{ counts[entry.id] }}</span>
+        </button>
+        <button
+          v-for="entry in settings?.categories ?? []"
+          :key="entry.name"
+          type="button"
+          :class="{ on: categoryFilter === entry.name }"
+          :aria-pressed="categoryFilter === entry.name"
+          @click="categoryFilter = categoryFilter === entry.name ? null : entry.name"
+        >
+          {{ entry.name }} <span class="count">{{ categoryCounts.get(entry.name) ?? 0 }}</span>
         </button>
       </div>
       <input
@@ -1033,6 +1080,7 @@ onUnmounted(() => {
       v-if="addMode"
       :mode="addMode ?? 'magnet'"
       :download-dir="settings?.downloadDir ?? ''"
+      :categories="settings?.categories ?? []"
       :initial-file="initialTorrentFile"
       @close="
         addMode = null;
@@ -1050,6 +1098,7 @@ onUnmounted(() => {
       @theme="chooseTheme"
       @limits="applyLimits"
       @download-dir="saveDownloadDir"
+      @categories="saveCategories"
     />
 
     <div
@@ -1089,6 +1138,27 @@ onUnmounted(() => {
       </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="toggleSequentialFromMenu">
         {{ selectedTask?.sequential ? "✓ " : "" }}Pobieranie sekwencyjne
+      </button>
+      <button
+        v-for="entry in settings?.categories ?? []"
+        :key="entry.name"
+        type="button"
+        role="menuitem"
+        :disabled="!selectedTask"
+        @click="setCategoryFromMenu(entry.name)"
+      >
+        {{ selectedTask?.category === entry.name ? "✓ " : "" }}Kategoria: {{ entry.name }}
+      </button>
+      <button type="button" role="menuitem" :disabled="!selectedTask" @click="newCategoryFromMenu">
+        Nowa kategoria…
+      </button>
+      <button
+        v-if="selectedTask?.category"
+        type="button"
+        role="menuitem"
+        @click="setCategoryFromMenu(null)"
+      >
+        Bez kategorii
       </button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyMagnetFromMenu">
         Kopiuj magnet

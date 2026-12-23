@@ -63,9 +63,18 @@ fn default_theme() -> String {
 /// Persisted application settings, kept beside the engine state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub name: String,
+    pub dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub limits: SessionLimits,
     pub download_dir: String,
+    #[serde(default)]
+    pub categories: Vec<Category>,
     /// Palette id from [`THEMES`]; missing in older files, hence the default.
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -87,6 +96,7 @@ impl Settings {
         let settings = Settings {
             limits: SessionLimits::unlimited(),
             download_dir: default_download_dir.to_string_lossy().into_owned(),
+            categories: Vec::new(),
             theme: default_theme(),
         };
         let Ok(contents) = fs::read(path) else {
@@ -745,6 +755,20 @@ async fn set_sequential(
 }
 
 #[tauri::command]
+async fn set_category(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    category: Option<String>,
+) -> Result<(), IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    state
+        .engine
+        .set_category(&task_id, category)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
 async fn set_trackers(
     state: tauri::State<'_, AppState>,
     task_id: String,
@@ -1083,6 +1107,26 @@ fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<Setting
     set_theme_of(state.inner(), theme)
 }
 
+fn set_categories_of(state: &AppState, categories: Vec<Category>) -> Result<Settings, IpcError> {
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    settings.categories = categories;
+    settings
+        .save(&state.settings_path)
+        .map_err(IpcError::from)?;
+    Ok(settings.clone())
+}
+
+#[tauri::command]
+fn set_categories(
+    state: tauri::State<'_, AppState>,
+    categories: Vec<Category>,
+) -> Result<Settings, IpcError> {
+    set_categories_of(state.inner(), categories)
+}
+
 fn diagnostics_of(state: &AppState) -> Diagnostics {
     Diagnostics {
         warnings: state.startup.clone(),
@@ -1243,6 +1287,8 @@ pub fn run() {
             cancel_preview,
             set_preview_trackers,
             set_sequential,
+            set_category,
+            set_categories,
             commit_preview,
             set_trackers,
             open_task_folder,
@@ -1326,6 +1372,7 @@ mod tests {
             settings: Mutex::new(Settings {
                 limits,
                 download_dir: download.to_string_lossy().into_owned(),
+                categories: Vec::new(),
                 theme: default_theme(),
             }),
             totals_path: dir.join("totals.json"),

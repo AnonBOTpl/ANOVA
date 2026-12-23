@@ -20,6 +20,8 @@ minor versions. Version 1.0.0 will be the first installable release.
 - The Files tab progress bar shows which parts of a file are downloaded,
   not just a percentage.
 - The Remaining column shows the size still to download.
+- Categories with optional destination folders: assign from the task menu
+  or the add window, filter by category pills, manage in settings.
 
 ### Fixed
 

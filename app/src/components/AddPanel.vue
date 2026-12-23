@@ -29,6 +29,7 @@ import type {
 const props = defineProps<{
   mode: "magnet" | "torrent";
   downloadDir: string;
+  categories: { name: string; dir: string }[];
   initialFile?: { name: string; bytes: number[] } | null;
 }>();
 
@@ -49,6 +50,11 @@ const phase = ref<"input" | "preview">("input");
 const preview = ref<PreviewDto | null>(null);
 /** Destination override; empty keeps the preview's download folder. */
 const destination = ref("");
+const category = ref("");
+function onCategoryChange(): void {
+  const entry = props.categories.find((item) => item.name === category.value);
+  if (entry?.dir) destination.value = entry.dir;
+}
 const selected = ref<number[]>([]);
 const highlighted = ref<Set<string>>(new Set());
 const collapsed = ref<Set<string>>(new Set());
@@ -315,6 +321,9 @@ async function add(now = false): Promise<void> {
       limits,
     };
     const outcome = await invoke<AddOutcomeDto>("commit_preview", { request });
+    if (category.value) {
+      await invoke("set_category", { taskId: outcome.taskId, category: category.value }).catch(() => {});
+    }
     settled = true;
     stopPolling();
     emit("added", outcome);
@@ -524,6 +533,13 @@ function selectAll(): void {
       </p>
 
       <div class="fields">
+        <label for="add-category">Kategoria</label>
+        <select id="add-category" v-model="category" @change="onCategoryChange">
+          <option value="">Bez kategorii</option>
+          <option v-for="entry in categories" :key="entry.name" :value="entry.name">
+            {{ entry.name }}
+          </option>
+        </select>
         <label for="add-destination">Katalog docelowy</label>
         <input
           id="add-destination"

@@ -300,6 +300,28 @@ impl TaskRegistry {
         state.store.update(record)
     }
 
+    pub fn set_category(
+        &self,
+        task_id: &TaskId,
+        category: Option<String>,
+    ) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.category == category {
+            return Ok(());
+        }
+        record.category = category;
+        state.store.update(record)
+    }
+
     pub fn set_limits(&self, task_id: &TaskId, limits: TorrentLimits) -> Result<(), EngineError> {
         let mut state = self.lock();
         let mut record = state
