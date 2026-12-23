@@ -190,8 +190,8 @@ export default {
  "wiersze": "rows",
  "przeciągnij lub Ctrl+klik": "drag or Ctrl+click",
  "Dodawanie…": "Adding…",
- "plik .torrent": " .torrent file",
- "Plik .torrent": " .torrent file",
+ "plik .torrent": ".torrent file",
+ "Plik .torrent": ".torrent file",
  "Chłodny, niebieskawy slate. Najspokojniejszy wieczorem; akcent jest o pół tonu żywszy, żeby zaznaczenie wiersza było widoczne.": "Cool bluish slate. Most calming in the evening; accent is half a tone livelier so row selection is visible.",
  "Ciepły, brunatny. Ostrzeżenie jest celowo bardziej żółte niż akcent, bo oba tony są z tej samej rodziny i inaczej zlewałyby się w jednym wierszu.": "Warm brown. Warning is intentionally more yellow than the accent, because both tones are from the same family and would otherwise blend in one row.",
  "zadań": "tasks",
@@ -268,5 +268,6 @@ export default {
  "Leechowie w swarmie, którzy nie ukończyli pobierania": "Leechers in the swarm who have not finished downloading",
  "Zmień szerokość kolumny Nazwa": "Change column width: Name",
  "zaznaczone": "selected",
- "Nazwa nowej kategorii:": "New category name:"
+ "Nazwa nowej kategorii:": "New category name:",
+ "Plik .torrent…": ".torrent file…"
 };

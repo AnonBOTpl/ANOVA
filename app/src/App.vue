@@ -878,7 +878,7 @@ onUnmounted(() => {
                 torrentFileInput?.click();
               "
             >
-              Plik .torrent…
+              {{ t("Plik .torrent…") }}
             </button>
           </div>
         </div>
@@ -1122,7 +1122,7 @@ onUnmounted(() => {
       <button type="button" role="menuitem" :disabled="!canMove" @click="moveFromMenu(true)">{{ t("Wskaż istniejące dane…") }}</button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="copyNameFromMenu">{{ t("Kopiuj nazwę") }}</button>
       <button type="button" role="menuitem" :disabled="!selectedTask" @click="toggleSequentialFromMenu">
-        {{ selectedTask?.sequential ? "✓ " : "" }}Pobieranie sekwencyjne
+        {{ selectedTask?.sequential ? "✓ " : "" }}{{ t("Pobieranie sekwencyjne") }}
       </button>
       <button
         v-for="entry in settings?.categories ?? []"

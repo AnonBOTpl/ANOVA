@@ -438,7 +438,7 @@ function applyLimits(): void {
           :class="['line', entry.level]"
         >
           <span class="activity-time">{{ activityTimeLabel(entry.lastAt) }}</span>
-          <span :class="['activity-cat', entry.category]">{{ categoryLabel(entry.category) }}</span>
+          <span :class="['activity-cat', entry.category]">{{ t(categoryLabel(entry.category)) }}</span>
           <span class="activity-text">{{ t(entry.message) }}</span>
           <span v-if="entry.count > 1" class="activity-count">×{{ entry.count }}</span>
         </div>
