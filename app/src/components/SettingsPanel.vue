@@ -111,7 +111,7 @@ function saveDownloadDir(): void {
             <span class="theme-name">{{ t(entry.label) }}</span>
           </button>
         </div>
-        <p class="hint">{{ current.note }}</p>
+        <p class="hint">{{ t(current.note) }}</p>
       </div>
 
       <div class="section">

@@ -1165,7 +1165,7 @@ onUnmounted(() => {
 
     <div v-if="moveTask" class="overlay">
       <div class="dialog confirm" role="dialog" aria-modal="true" aria-labelledby="move-title">
-        <h2 id="move-title">{{ moveRelocate ? "Wskaż istniejące dane" : "Zmień katalog docelowy" }}</h2>
+        <h2 id="move-title">{{ moveRelocate ? t("Wskaż istniejące dane") : t("Zmień katalog docelowy") }}</h2>
         <div class="form">
           <p class="confirm-text">
             <template v-if="moveRelocate">{{ t("Zadanie") }}<strong>{{ taskTitle(moveTask) }}</strong> wskaże dane już obecne
@@ -1206,7 +1206,7 @@ onUnmounted(() => {
               :disabled="!moveDir.trim() || moveDir.trim() === moveTask.savePath"
               @click="confirmMove"
             >
-              {{ moveRelocate ? "Wskaż i sprawdź" : "Przenieś dane" }}
+              {{ moveRelocate ? t("Wskaż i sprawdź") : t("Przenieś dane") }}
             </button>
           </div>
         </div>
@@ -1221,7 +1221,7 @@ onUnmounted(() => {
         aria-labelledby="remove-title"
       >
         <h2 id="remove-title">
-          {{ removeTargets.length === 1 ? t("Usuń zadanie") : "Usuń zadania" }}
+          {{ removeTargets.length === 1 ? t("Usuń zadanie") : t("Usuń zadania") }}
         </h2>
         <div class="form">
           <p class="confirm-text">

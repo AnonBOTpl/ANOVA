@@ -104,10 +104,10 @@ const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value))
 const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
 const advancedSummary = computed(() => {
   const count = [advanced.value.superSeeding, advanced.value.disablePex, advanced.value.disableDht].filter(Boolean).length;
-  return count === 0 ? "domyślne" : `${count} ${count === 1 ? "opcja włączona" : "opcje włączone"}`;
+  return count === 0 ? t("domyślne") : `${count} ${count === 1 ? t("opcja włączona") : "opcje włączone"}`;
 });
 const trackersSummary = computed(() =>
-  trackers.value.length === 0 ? "brak w źródle" : `${trackers.value.length} ${trackers.value.length === 1 ? "tracker" : "trackerów"}`,
+  trackers.value.length === 0 ? t("brak w źródle") : `${trackers.value.length} ${trackers.value.length === 1 ? "tracker" : "trackerów"}`,
 );
 const limitsSummary = computed(() => {
   const down = Number(limitDown.value) || 0;
@@ -721,7 +721,7 @@ function selectAll(): void {
             @click="add(true)"
           >{{ t("Dodaj teraz") }}</button>
           <button type="button" class="primary" :disabled="busy || selected.length === 0" @click="add()">
-            {{ busy ? "Dodawanie…" : "Dodaj do pobrania" }}
+            {{ busy ? t("Dodawanie…") : t("Dodaj do pobrania") }}
           </button>
         </div>
       </template>

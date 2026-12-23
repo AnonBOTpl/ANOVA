@@ -8,7 +8,7 @@ export default {
  "Błędy": "Errors",
  "Dalej": "Next",
  "Dodaj": "Add",
- "Dodaj magnet": "Add magnet link",
+ "Dodaj magnet": "Add magnet",
  "Dodaj plik .torrent": "Add .torrent file",
  "Dodaj teraz": "Add now",
  "Działa": "Working",
@@ -71,7 +71,7 @@ export default {
  "Wstrzymane": "Paused",
  "Wszystkie": "All",
  "Wybierz katalog": "Choose folder",
- "Wybierz pliki do pobrania": "Choose files to download",
+ "Wybierz pliki do pobrania": "Select files to download",
  "Wysoki": "High",
  "Wysyłanie": "Uploading",
  "Wysłane": "Uploaded",
@@ -188,5 +188,10 @@ export default {
  "PEERY": "PEERS",
  "Peery": "Peers",
  "wiersze": "rows",
- "przeciągnij lub Ctrl+klik": "drag or Ctrl+click"
+ "przeciągnij lub Ctrl+klik": "drag or Ctrl+click",
+ "Dodawanie…": "Adding…",
+ "plik .torrent": " .torrent file",
+ "Plik .torrent": " .torrent file",
+ "Chłodny, niebieskawy slate. Najspokojniejszy wieczorem; akcent jest o pół tonu żywszy, żeby zaznaczenie wiersza było widoczne.": "Cool bluish slate. Most calming in the evening; accent is half a tone livelier so row selection is visible.",
+ "Ciepły, brunatny. Ostrzeżenie jest celowo bardziej żółte niż akcent, bo oba tony są z tej samej rodziny i inaczej zlewałyby się w jednym wierszu.": "Warm brown. Warning is intentionally more yellow than the accent, because both tones are from the same family and would otherwise blend in one row."
 };

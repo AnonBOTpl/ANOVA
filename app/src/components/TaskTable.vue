@@ -493,11 +493,11 @@ onBeforeUnmount(closeMenu);
       </div>
       <div v-if="tasks.length === 0" class="empty">
         <span class="empty-mark" aria-hidden="true">A</span>
-        <p class="empty-title">{{ total === 0 ? "Brak zadań" : t("Nic tu nie ma") }}</p>
+        <p class="empty-title">{{ total === 0 ? t("Brak zadań") : t("Nic tu nie ma") }}</p>
         <p class="empty-hint">
           {{
             total === 0
-              ? "Dodaj magnet albo plik .torrent przyciskiem Dodaj u góry."
+              ? t("Dodaj magnet albo plik .torrent przyciskiem Dodaj u góry.")
               : "Żadne zadanie nie pasuje do tego filtra albo wyszukiwania."
           }}
         </p>
