@@ -21,7 +21,7 @@ MUTED = (168, 162, 150)
 
 
 def font(size, bold=False):
-    names = ["seguisb.ttf", "segoeuib.ttf", "arialbd.ttf"] if bold else ["segoeui.ttf", "arial.ttf"]
+    names = ["arialbd.ttf"] if bold else ["arial.ttf"]  # Segoe renders tofu boxes via PIL on this Windows
     for name in names:
         p = Path("C:/Windows/Fonts") / name
         if p.exists():

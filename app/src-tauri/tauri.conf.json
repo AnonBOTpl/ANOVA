@@ -58,8 +58,12 @@
           "English",
           "Polish"
         ],
-        "displayLanguageSelector": true
+        "displayLanguageSelector": true,
+        "customLanguageFiles": {
+          "Polish": "nsis/Polish.nsh"
+        }
       }
-    }
+    },
+    "licenseFile": "LICENSE.txt"
   }
 }
