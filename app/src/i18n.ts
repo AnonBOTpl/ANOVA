@@ -14,5 +14,9 @@ export function setLang(next: Lang): void {
 /** Key is the Polish source text; fallback chain: chosen -> en -> pl -> key. */
 export function t(key: string): string {
   if (lang.value === "pl") return key;
-  return (en as Record<string, string>)[key] ?? key;
+  const dict = en as Record<string, string>;
+  if (dict[key]) return dict[key];
+  const sep = key.indexOf(": ");
+  if (sep > 0 && dict[key.slice(0, sep)]) return dict[key.slice(0, sep)] + key.slice(sep);
+  return key;
 }

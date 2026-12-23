@@ -267,5 +267,6 @@ export default {
  "Seedy zgłaszane przez swarm": "Seeds reported by the swarm",
  "Leechowie w swarmie, którzy nie ukończyli pobierania": "Leechers in the swarm who have not finished downloading",
  "Zmień szerokość kolumny Nazwa": "Change column width: Name",
- "zaznaczone": "selected"
+ "zaznaczone": "selected",
+ "Nazwa nowej kategorii:": "New category name:"
 };

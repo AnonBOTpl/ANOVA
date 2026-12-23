@@ -652,7 +652,7 @@ async function setCategoryFromMenu(category: string | null): Promise<void> {
 }
 
 async function newCategoryFromMenu(): Promise<void> {
-  const name = window.prompt("Nazwa nowej kategorii:")?.trim();
+  const name = window.prompt(t("Nazwa nowej kategorii:"))?.trim();
   if (!name || !settings.value) return;
   if (!settings.value.categories.some((entry) => entry.name === name)) {
     settings.value = await invoke<SettingsDto>("set_categories", {
