@@ -56,7 +56,7 @@ export default {
  "Seedowanie": "Seeding",
  "Sprawdzanie": "Checking",
  "Sprawdź ponownie": "Force recheck",
- "Stan": "State",
+ "Stan": "Status",
  "Szczegóły": "Details",
  "Szukaj": "Search",
  "Trackery": "Trackers",
@@ -193,5 +193,6 @@ export default {
  "plik .torrent": " .torrent file",
  "Plik .torrent": " .torrent file",
  "Chłodny, niebieskawy slate. Najspokojniejszy wieczorem; akcent jest o pół tonu żywszy, żeby zaznaczenie wiersza było widoczne.": "Cool bluish slate. Most calming in the evening; accent is half a tone livelier so row selection is visible.",
- "Ciepły, brunatny. Ostrzeżenie jest celowo bardziej żółte niż akcent, bo oba tony są z tej samej rodziny i inaczej zlewałyby się w jednym wierszu.": "Warm brown. Warning is intentionally more yellow than the accent, because both tones are from the same family and would otherwise blend in one row."
+ "Ciepły, brunatny. Ostrzeżenie jest celowo bardziej żółte niż akcent, bo oba tony są z tej samej rodziny i inaczej zlewałyby się w jednym wierszu.": "Warm brown. Warning is intentionally more yellow than the accent, because both tones are from the same family and would otherwise blend in one row.",
+ "zadań": "tasks"
 };
