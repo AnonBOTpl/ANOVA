@@ -400,7 +400,7 @@ onBeforeUnmount(closeMenu);
         @click="toggleSort(def.key)"
         @pointerdown="startReorder(def, $event)"
       >
-        {{ t(def.label) }}<span
+        <template v-if="def.key === 'downRate' || def.key === 'upRate'">{{ t(def.label).replace(/[↓↑]\s*$/, "").trim() }} <span :class="def.key === 'downRate' ? 'head-arrow-down' : 'head-arrow-up'" aria-hidden="true">{{ def.key === 'downRate' ? "↓" : "↑" }}</span></template><template v-else>{{ t(def.label) }}</template><span
           v-if="sortKey === def.key"
           class="sort-arrow"
           aria-hidden="true"

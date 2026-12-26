@@ -35,8 +35,8 @@ export const COLUMN_DEFS: ColumnDef[] = [
   },
   { key: "downloaded", label: "Pobrane", defaultWidth: 84, numeric: true },
   { key: "uploaded", label: "Wysłane", defaultWidth: 84, numeric: true },
-  { key: "downRate", label: "Pręd. ↓", defaultWidth: 74, numeric: true, title: "Prędkość pobierania" },
-  { key: "upRate", label: "Pręd. ↑", defaultWidth: 74, numeric: true, title: "Prędkość wysyłania" },
+  { key: "downRate", label: "Pobieranie ↓", defaultWidth: 104, minWidth: 96, numeric: true, title: "Prędkość pobierania" },
+  { key: "upRate", label: "Wysyłanie ↑", defaultWidth: 104, minWidth: 96, numeric: true, title: "Prędkość wysyłania" },
   { key: "seeds", label: "Seed", defaultWidth: 64, maxWidth: 120, numeric: true, title: "Seedy zgłaszane przez swarm" },
   { key: "peers", label: "Peery", defaultWidth: 64, maxWidth: 120, numeric: true, title: "Połączone peery" },
   {

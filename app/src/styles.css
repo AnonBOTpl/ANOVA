@@ -746,6 +746,14 @@ body.column-drag {
   font-weight: 600;
 }
 
+.head-arrow-down {
+  color: var(--down);
+}
+
+.head-arrow-up {
+  color: var(--up);
+}
+
 .cell.rate-down.active {
   color: var(--down);
 }
