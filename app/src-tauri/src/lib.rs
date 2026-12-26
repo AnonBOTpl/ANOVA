@@ -90,6 +90,20 @@ pub struct Settings {
     /// Ask GitHub once at startup whether a newer release exists.
     #[serde(default = "default_check_updates")]
     pub check_updates: bool,
+    /// Last window geometry (physical pixels), restored at startup so a
+    /// maximized window does not come back small after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowGeometry>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub x: i32,
+    pub y: i32,
+    pub maximized: bool,
 }
 
 fn default_check_updates() -> bool {
@@ -120,6 +134,7 @@ impl Settings {
             theme: default_theme(),
             close_to_tray: default_close_to_tray(),
             check_updates: default_check_updates(),
+            window: None,
         };
         let Ok(contents) = fs::read(path) else {
             return LoadedSettings {
@@ -1337,6 +1352,61 @@ async fn emit_snapshot(handle: &tauri::AppHandle, engine: &EngineService<Libtorr
     }
 }
 
+fn restore_window_geometry(window: &tauri::WebviewWindow, geometry: Option<WindowGeometry>) {
+    let Some(geometry) = geometry else { return };
+    if geometry.width < 400 || geometry.height < 300 {
+        return;
+    }
+    let _ = window.set_size(tauri::PhysicalSize::new(geometry.width, geometry.height));
+    let _ = window.set_position(tauri::PhysicalPosition::new(geometry.x, geometry.y));
+    if geometry.maximized {
+        let _ = window.maximize();
+    }
+}
+
+/// Persists size/position/maximized into settings.json. Resize and move
+/// events arrive in bursts while dragging, so writes are throttled;
+/// closing always writes. A maximized window keeps its last normal
+/// geometry, so unmaximizing after a restart lands where it should.
+fn save_window_geometry(window: &tauri::Window, force: bool) {
+    use std::sync::atomic::AtomicU64;
+    static LAST_SAVE: AtomicU64 = AtomicU64::new(0);
+    let now = now_millis() as u64;
+    if !force && now.saturating_sub(LAST_SAVE.load(Ordering::SeqCst)) < 500 {
+        return;
+    }
+    LAST_SAVE.store(now, Ordering::SeqCst);
+    let maximized = window.is_maximized().unwrap_or(false);
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let state = window.state::<AppState>();
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let previous = settings.window;
+    let geometry = if maximized {
+        match previous {
+            Some(old) => WindowGeometry { maximized: true, ..old },
+            None => return,
+        }
+    } else {
+        let (Ok(size), Ok(position)) = (window.inner_size(), window.outer_position()) else {
+            return;
+        };
+        WindowGeometry {
+            width: size.width,
+            height: size.height,
+            x: position.x,
+            y: position.y,
+            maximized: false,
+        }
+    };
+    settings.window = Some(geometry);
+    let _ = settings.save(&state.settings_path);
+}
+
 /// Builds and runs the window. Called once from `main`.
 pub fn run() {
     tauri::Builder::default()
@@ -1428,6 +1498,9 @@ pub fn run() {
                 warnings.push(format!("task {task_id} stays not running: {error}"));
             }
 
+            if let Some(window) = app.get_webview_window("main") {
+                restore_window_geometry(&window, settings.window);
+            }
             app.manage(AppState {
                 engine: Arc::clone(&engine),
                 settings_path,
@@ -1446,7 +1519,14 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            match event {
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                    save_window_geometry(window, false);
+                }
+                _ => {}
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                save_window_geometry(window, true);
                 let state = window.state::<AppState>();
                 let hide = state
                     .settings
@@ -1579,6 +1659,7 @@ mod tests {
                 theme: default_theme(),
             close_to_tray: default_close_to_tray(),
             check_updates: default_check_updates(),
+            window: None,
             }),
             totals_path: dir.join("totals.json"),
             totals: Mutex::new(Totals::default()),
