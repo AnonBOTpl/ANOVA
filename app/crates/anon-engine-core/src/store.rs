@@ -56,6 +56,10 @@ pub struct TaskRecord {
     pub select_all_when_metadata: bool,
     #[serde(default)]
     pub category: Option<String>,
+    /// Display name from metadata, persisted so a restart names every
+    /// task immediately, selected or not. Older files read as unknown.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Non-default download priorities (1 low, 7 high); selection stays
     /// the source of truth for 0. Older files read as all-normal.
     #[serde(default)]
@@ -89,6 +93,7 @@ impl TaskRecord {
             selected_files: Vec::new(),
             select_all_when_metadata: false,
             category: None,
+            name: None,
             file_priorities: Vec::new(),
             advanced: AdvancedOptions::default(),
             limits: TorrentLimits::default(),

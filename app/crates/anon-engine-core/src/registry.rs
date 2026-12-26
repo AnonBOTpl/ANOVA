@@ -322,6 +322,24 @@ impl TaskRegistry {
         state.store.update(record)
     }
 
+    pub fn set_name(&self, task_id: &TaskId, name: String) -> Result<(), EngineError> {
+        let mut state = self.lock();
+        let mut record = state
+            .store
+            .records()
+            .iter()
+            .find(|record| &record.task_id == task_id)
+            .cloned()
+            .ok_or_else(|| EngineError::NotFound {
+                task_id: task_id.clone(),
+            })?;
+        if record.name.as_deref() == Some(name.as_str()) {
+            return Ok(());
+        }
+        record.name = Some(name);
+        state.store.update(record)
+    }
+
     pub fn set_limits(&self, task_id: &TaskId, limits: TorrentLimits) -> Result<(), EngineError> {
         let mut state = self.lock();
         let mut record = state

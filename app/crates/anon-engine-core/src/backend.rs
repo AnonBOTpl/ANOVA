@@ -45,6 +45,9 @@ pub struct BackendAddRequest {
 /// A point-in-time report from the engine about one torrent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendStatus {
+    /// Torrent name from metadata; `None` until metadata exists. Lets
+    /// snapshots name every task without fetching its file list.
+    pub name: Option<String>,
     pub state: EngineState,
     /// Pause state as the engine sees it; the user's intent is kept separately.
     pub paused: bool,

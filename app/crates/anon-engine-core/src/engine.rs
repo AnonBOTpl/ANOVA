@@ -1600,12 +1600,25 @@ impl<B: Backend> EngineService<B> {
             } else {
                 Vec::new()
             };
-            let name = self
-                .names
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&record.task_id)
-                .cloned();
+            // Name from the engine status (metadata), the in-memory cache,
+            // or the persisted record: after a restart an unselected task
+            // must not fall back to showing its hash.
+            let name = status
+                .as_ref()
+                .and_then(|status| status.name.clone())
+                .or_else(|| {
+                    self.names
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get(&record.task_id)
+                        .cloned()
+                })
+                .or_else(|| record.name.clone());
+            if let Some(name) = &name {
+                if record.name.as_deref() != Some(name.as_str()) {
+                    let _ = self.registry.set_name(&record.task_id, name.clone());
+                }
+            }
             let task = match status {
                 Some(status) => TorrentSnapshot {
                     task_id: record.task_id.clone(),
@@ -2442,6 +2455,7 @@ mod tests {
 
     fn awaiting_selection(total: u64) -> BackendStatus {
         BackendStatus {
+            name: None,
             state: EngineState::AwaitingSelection,
             paused: false,
             error: None,
@@ -2993,6 +3007,7 @@ mod tests {
         let dir = temp_dir("engine-cancel-payload");
         let backend = FakeBackend::new(key(15));
         backend.set_status(Some(BackendStatus {
+            name: None,
             state: EngineState::Downloading,
             paused: false,
             error: None,
@@ -3394,6 +3409,7 @@ mod tests {
         let dir = temp_dir("engine-pause");
         let backend = FakeBackend::new(key(7));
         backend.set_status(Some(BackendStatus {
+            name: None,
             state: EngineState::Downloading,
             paused: false,
             error: None,
@@ -3509,6 +3525,7 @@ mod tests {
             file(1, "bundle/file-b.bin", 2_097_152),
         ]);
         backend.set_status(Some(BackendStatus {
+            name: None,
             state: EngineState::DownloadingMetadata,
             paused: false,
             error: None,
@@ -4120,6 +4137,7 @@ mod tests {
         let dir = temp_dir("engine-state");
         let backend = FakeBackend::new(key(15));
         backend.set_status(Some(BackendStatus {
+            name: None,
             state: EngineState::Downloading,
             paused: false,
             error: None,

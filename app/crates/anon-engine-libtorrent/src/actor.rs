@@ -1288,6 +1288,10 @@ fn status(
     // just to answer these two questions stalled the actor.
     let info = handle.torrent_file().map_err(map_engine_error)?;
     let has_metadata = info.is_some();
+    let name = info
+        .as_ref()
+        .map(|info| info.name().into_owned())
+        .filter(|name| !name.is_empty());
     let any_selected = info.is_some_and(|info| {
         info.files()
             .any(|file| handle.file_priority(file.index()).value() != 0)
@@ -1308,6 +1312,7 @@ fn status(
         reported
     };
     Ok(Some(BackendStatus {
+        name,
         state,
         paused: handle.is_paused(),
         error: status.error().map(|error| error.to_string()),
