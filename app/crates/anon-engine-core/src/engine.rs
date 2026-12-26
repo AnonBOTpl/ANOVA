@@ -1650,6 +1650,10 @@ impl<B: Backend> EngineService<B> {
                     total_bytes: status.total_bytes,
                     wanted_bytes: status.wanted_bytes,
                     wanted_done_bytes: status.wanted_done_bytes,
+                    added_at_ms: record.created_at_ms,
+                    info_hash: record.info_hash_v1.clone().or_else(|| record.info_hash_v2.clone()),
+                    piece_count: status.piece_count,
+                    piece_length: status.piece_length,
                 },
                 // Restored from disk but not attached: the adapter says so
                 // instead of pretending the torrent runs.
@@ -1676,6 +1680,10 @@ impl<B: Backend> EngineService<B> {
                     total_bytes: 0,
                     wanted_bytes: 0,
                     wanted_done_bytes: 0,
+                    added_at_ms: record.created_at_ms,
+                    info_hash: record.info_hash_v1.clone().or_else(|| record.info_hash_v2.clone()),
+                    piece_count: 0,
+                    piece_length: 0,
                 },
             };
             tasks.push(task);
@@ -2469,6 +2477,8 @@ mod tests {
             total_bytes: total,
             wanted_bytes: 0,
             wanted_done_bytes: 0,
+            piece_count: 0,
+            piece_length: 0,
         }
     }
 
@@ -3021,6 +3031,8 @@ mod tests {
             total_bytes: 1_000_000,
             wanted_bytes: 1_000_000,
             wanted_done_bytes: 4096,
+            piece_count: 0,
+            piece_length: 0,
         }));
         let engine = service(&dir, backend).await;
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
@@ -3423,6 +3435,8 @@ mod tests {
             total_bytes: 0,
             wanted_bytes: 0,
             wanted_done_bytes: 0,
+            piece_count: 0,
+            piece_length: 0,
         }));
         let engine = service(&dir, backend).await;
         engine.backend().clear_calls();
@@ -3539,6 +3553,8 @@ mod tests {
             total_bytes: 6_291_456,
             wanted_bytes: 0,
             wanted_done_bytes: 0,
+            piece_count: 0,
+            piece_length: 0,
         }));
         let engine = service(&dir, backend).await;
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");
@@ -4151,6 +4167,8 @@ mod tests {
             total_bytes: 4096,
             wanted_bytes: 4096,
             wanted_done_bytes: 512,
+            piece_count: 0,
+            piece_length: 0,
         }));
         let engine = service(&dir, backend).await;
         let outcome = engine.add(magnet(), options(&dir)).await.expect("add");

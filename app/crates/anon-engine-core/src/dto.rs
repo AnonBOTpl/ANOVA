@@ -419,6 +419,12 @@ pub struct TorrentSnapshot {
     pub wanted_bytes: u64,
     /// Bytes of the wanted subset already written to disk.
     pub wanted_done_bytes: u64,
+    /// When the task was added, unix millis from the durable record.
+    pub added_at_ms: u64,
+    /// Info-hash hex (v1 preferred, else v2) from the record.
+    pub info_hash: Option<String>,
+    pub piece_count: u32,
+    pub piece_length: u64,
 }
 
 impl TorrentSnapshot {
@@ -569,6 +575,10 @@ mod tests {
             total_bytes: 6_291_456,
             wanted_bytes,
             wanted_done_bytes,
+            added_at_ms: 0,
+            info_hash: None,
+            piece_count: 0,
+            piece_length: 0,
         }
     }
 

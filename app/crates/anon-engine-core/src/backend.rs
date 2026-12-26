@@ -69,6 +69,10 @@ pub struct BackendStatus {
     pub wanted_bytes: u64,
     /// Bytes of the wanted subset already written.
     pub wanted_done_bytes: u64,
+    /// Piece count from metadata; zero until metadata exists.
+    pub piece_count: u32,
+    /// Piece size in bytes; zero until metadata exists.
+    pub piece_length: u64,
 }
 
 /// Asynchronous notifications raised by the engine itself.

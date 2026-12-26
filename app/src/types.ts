@@ -64,6 +64,10 @@ export interface TaskDto {
   wantedDoneBytes: number;
   /** `null` until something is wanted; never render it as zero percent. */
   progress: number | null;
+  addedAtMs: number;
+  infoHash: string | null;
+  pieceCount: number;
+  pieceLength: number;
 }
 
 export interface LimitsDto {

@@ -1292,6 +1292,8 @@ fn status(
         .as_ref()
         .map(|info| info.name().into_owned())
         .filter(|name| !name.is_empty());
+    let piece_count = info.as_ref().map_or(0, |info| info.num_pieces().max(0) as u32);
+    let piece_length = info.as_ref().map_or(0, |info| info.piece_length().max(0) as u64);
     let any_selected = info.is_some_and(|info| {
         info.files()
             .any(|file| handle.file_priority(file.index()).value() != 0)
@@ -1330,6 +1332,8 @@ fn status(
         total_bytes: status.total().max(0) as u64,
         wanted_bytes: status.total_wanted().max(0) as u64,
         wanted_done_bytes: status.total_wanted_done().max(0) as u64,
+        piece_count,
+        piece_length,
     }))
 }
 

@@ -50,6 +50,10 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "taskId" | "state">): Ta
     wantedBytes: 0,
     wantedDoneBytes: 0,
     progress: null,
+    addedAtMs: 0,
+    infoHash: null,
+    pieceCount: 0,
+    pieceLength: 0,
     ...partial,
   };
 }

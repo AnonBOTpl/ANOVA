@@ -229,6 +229,10 @@ pub struct TaskDto {
     pub wanted_done_bytes: u64,
     /// `null` while nothing is wanted, so the UI never divides by zero.
     pub progress: Option<f64>,
+    pub added_at_ms: u64,
+    pub info_hash: Option<String>,
+    pub piece_count: u32,
+    pub piece_length: u64,
 }
 
 impl From<TorrentSnapshot> for TaskDto {
@@ -259,6 +263,10 @@ impl From<TorrentSnapshot> for TaskDto {
             wanted_bytes: task.wanted_bytes,
             wanted_done_bytes: task.wanted_done_bytes,
             progress,
+            added_at_ms: task.added_at_ms,
+            info_hash: task.info_hash,
+            piece_count: task.piece_count,
+            piece_length: task.piece_length,
         }
     }
 }
@@ -664,6 +672,7 @@ mod tests {
             sequential: false,
             category: None,
             paused: false,
+            name: None,
             files: Vec::new(),
             downloaded_bytes: 0,
             uploaded_bytes: 0,
@@ -678,6 +687,10 @@ mod tests {
             total_bytes: 100,
             wanted_bytes: 100,
             wanted_done_bytes: 0,
+            added_at_ms: 0,
+            info_hash: None,
+            piece_count: 0,
+            piece_length: 0,
         });
         let json = serde_json::to_value(task).expect("task json");
         assert_eq!(json["movingTo"], "D:\\archive");

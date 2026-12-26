@@ -319,8 +319,26 @@ function applyLimits(): void {
           <span>{{ t("Wybrane") }}</span>
           <b>{{ formatBytes(task.wantedDoneBytes) }} z {{ formatBytes(task.wantedBytes) }}</b>
         </div>
+        <div class="summary-item">
+          <span>{{ t("Kategoria") }}</span><b>{{ task.category ?? "—" }}</b>
+        </div>
+        <div class="summary-item">
+          <span>{{ t("Trackery działające") }}</span>
+          <b>{{ task.trackerStatuses.filter((status) => status.state === "working").length }} / {{ task.trackers.length }}</b>
+        </div>
+        <div class="summary-item">
+          <span>{{ t("Kawałki") }}</span>
+          <b>{{ task.pieceCount > 0 ? `${task.pieceCount.toLocaleString("pl-PL")} × ${formatBytes(task.pieceLength)}` : "—" }}</b>
+        </div>
+        <div class="summary-item">
+          <span>{{ t("Dodano") }}</span>
+          <b>{{ task.addedAtMs > 0 ? new Date(task.addedAtMs).toLocaleString("pl-PL", { dateStyle: "medium", timeStyle: "short" }) : "—" }}</b>
+        </div>
         <div class="summary-item wide">
           <span>{{ t("Katalog") }}</span><b :title="task.savePath">{{ task.savePath }}</b>
+        </div>
+        <div v-if="task.infoHash" class="summary-item wide">
+          <span>Info-hash</span><b :title="task.infoHash">{{ task.infoHash }}</b>
         </div>
       </div>
     </div>

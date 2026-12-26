@@ -25,6 +25,8 @@ export default {
  "Katalog docelowy": "Destination folder",
  "Katalog pobierania": "Download folder",
  "Kategoria": "Category",
+ "Trackery działające": "Working trackers",
+ "Dodano": "Added",
  "Kategoria:": "Category:",
  "Kategorie": "Categories",
  "Kawałki": "Pieces",
