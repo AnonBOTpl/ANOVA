@@ -3,17 +3,8 @@ import { t } from "../i18n";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
 import TrackerEditor from "./TrackerEditor.vue";
-import {
-  buildFileTree,
-  defaultSelection,
-  folderSelectionState,
-  indicesForRows,
-  selectedBytes,
-  toggleIndices,
-  visibleTreeRows,
-  type TreeRow,
-  type TreeSort,
-} from "../file-tree";
+import FileSelectionTree from "./FileSelectionTree.vue";
+import { defaultSelection, selectedBytes } from "../file-tree";
 import { describeError, formatBytes, stateLabel } from "../format";
 import { invoke } from "../ipc";
 import { kibInputToBps } from "../task-filter";
@@ -57,9 +48,6 @@ function onCategoryChange(): void {
   if (entry?.dir) destination.value = entry.dir;
 }
 const selected = ref<number[]>([]);
-const highlighted = ref<Set<string>>(new Set());
-const collapsed = ref<Set<string>>(new Set());
-const treeSort = ref<TreeSort>({ key: "name", direction: "asc" });
 const paused = ref(false);
 const advanced = ref<AdvancedOptionsDto>({
   superSeeding: false,
@@ -76,19 +64,6 @@ const openSection = ref<"advanced" | "trackers" | "limits" | null>(null);
 const error = ref("");
 const busy = ref(false);
 
-const treeList = ref<HTMLElement | null>(null);
-const marquee = ref<{ left: number; top: number; width: number; height: number } | null>(null);
-
-interface TreeDrag {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  rowKey: string | null;
-  additive: boolean;
-  moved: boolean;
-  base: Set<string>;
-}
-let treeDrag: TreeDrag | null = null;
 let treeReady = false;
 
 let previewId: string | null = null;
@@ -99,10 +74,7 @@ let unmounted = false;
 
 const files = computed(() => preview.value?.files ?? []);
 const metadataReady = computed(() => files.value.length > 0);
-const tree = computed(() => buildFileTree(files.value, treeSort.value));
-const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value));
 const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
-const selectedSet = computed(() => new Set(selected.value));
 const advancedSummary = computed(() => {
   const count = [advanced.value.superSeeding, advanced.value.disablePex, advanced.value.disableDht].filter(Boolean).length;
   return count === 0 ? t("domyślne") : `${count} ${count === 1 ? t("opcja włączona") : t("opcje włączone")}`;
@@ -173,16 +145,11 @@ function close(): void {
 function resetPreviewState(): void {
   preview.value = null;
   selected.value = [];
-  highlighted.value = new Set();
-  collapsed.value = new Set();
-  treeSort.value = { key: "name", direction: "asc" };
   advanced.value = { superSeeding: false, sequential: false, disablePex: false, disableDht: false };
   limitDown.value = "0";
   limitUp.value = "0";
   trackers.value = [];
   trackersReady.value = false;
-  marquee.value = null;
-  treeDrag = null;
   treeReady = false;
 }
 
@@ -276,13 +243,6 @@ async function poll(): Promise<void> {
       if (!treeReady) {
         // D2: every file is wanted until the user deselects something.
         selected.value = defaultSelection(status.files);
-        // Classic clients show the root content first; opening a folder is a
-        // deliberate action, not the default state.
-        collapsed.value = new Set(
-          buildFileTree(status.files)
-            .filter((row) => row.folder)
-            .map((row) => row.key),
-        );
         treeReady = true;
       }
     }
@@ -350,134 +310,6 @@ function saveTrackers(next: TrackerDto[]): void {
   }
 }
 
-function isCollapsed(row: TreeRow): boolean {
-  return collapsed.value.has(row.key);
-}
-
-function toggleCollapse(row: TreeRow): void {
-  const next = new Set(collapsed.value);
-  if (next.has(row.key)) next.delete(row.key);
-  else next.add(row.key);
-  collapsed.value = next;
-}
-
-function sortBy(key: TreeSort["key"]): void {
-  const current = treeSort.value;
-  treeSort.value = {
-    key,
-    direction: current.key === key && current.direction === "asc" ? "desc" : "asc",
-  };
-}
-
-function isHighlighted(row: TreeRow): boolean {
-  return highlighted.value.has(row.key);
-}
-
-function selectRow(row: TreeRow, additive: boolean): void {
-  const next = new Set(additive ? highlighted.value : []);
-  if (additive && next.has(row.key)) next.delete(row.key);
-  else next.add(row.key);
-  highlighted.value = next;
-}
-
-/**
- * A tick on a highlighted row applies its new state to the whole highlighted
- * group (folders contribute their descendants). A tick outside the group only
- * changes that row, exactly as the agreed selection mechanic describes.
- */
-function applyCheckbox(row: TreeRow, checked: boolean): void {
-  const group = highlighted.value.has(row.key)
-    ? indicesForRows(tree.value, highlighted.value)
-    : row.indices;
-  selected.value = toggleIndices(selected.value, group, checked);
-}
-
-function onTreePointerDown(event: PointerEvent): void {
-  if (event.button !== 0) return;
-  const list = treeList.value;
-  if (!list) return;
-  const target = event.target as HTMLElement;
-  if (target.closest("input, button")) return;
-  const box = list.getBoundingClientRect();
-  // A press on the scrollbar must scroll, not start a marquee.
-  if (event.clientX >= box.left + list.clientWidth || event.clientY >= box.top + list.clientHeight) {
-    return;
-  }
-  treeDrag = {
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    rowKey: target.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey ?? null,
-    additive: event.ctrlKey || event.metaKey,
-    moved: false,
-    base: new Set(highlighted.value),
-  };
-  list.setPointerCapture(event.pointerId);
-}
-
-function onTreePointerMove(event: PointerEvent): void {
-  const state = treeDrag;
-  const list = treeList.value;
-  if (!state || !list || state.pointerId !== event.pointerId) return;
-  const dx = event.clientX - state.startX;
-  const dy = event.clientY - state.startY;
-  if (!state.moved && Math.hypot(dx, dy) < 4) return;
-  state.moved = true;
-  document.body.classList.add("marquee-select");
-
-  const box = list.getBoundingClientRect();
-  const left = Math.min(state.startX, event.clientX);
-  const top = Math.min(state.startY, event.clientY);
-  const right = Math.max(state.startX, event.clientX);
-  const bottom = Math.max(state.startY, event.clientY);
-  marquee.value = {
-    left: left - box.left + list.scrollLeft,
-    top: top - box.top + list.scrollTop,
-    width: right - left,
-    height: bottom - top,
-  };
-
-  const next = new Set(state.additive ? state.base : []);
-  for (const element of list.querySelectorAll<HTMLElement>("[data-row-key]")) {
-    const row = element.getBoundingClientRect();
-    if (row.right >= left && row.left <= right && row.bottom >= top && row.top <= bottom) {
-      const key = element.dataset.rowKey;
-      if (key) next.add(key);
-    }
-  }
-  highlighted.value = next;
-}
-
-function finishTreeDrag(): void {
-  treeDrag = null;
-  marquee.value = null;
-  document.body.classList.remove("marquee-select");
-}
-
-function onTreePointerUp(event: PointerEvent): void {
-  const state = treeDrag;
-  const list = treeList.value;
-  if (!state || !list || state.pointerId !== event.pointerId) return;
-  finishTreeDrag();
-  if (list.hasPointerCapture(event.pointerId)) list.releasePointerCapture(event.pointerId);
-  // A press without movement is a click: select that row or clear the group.
-  if (state.moved) return;
-  if (state.rowKey) {
-    const row = tree.value.find((entry) => entry.key === state.rowKey);
-    if (row) selectRow(row, event.ctrlKey || event.metaKey);
-  } else {
-    highlighted.value = new Set();
-  }
-}
-
-function onTreePointerCancel(event: PointerEvent): void {
-  if (!treeDrag || treeDrag.pointerId !== event.pointerId) return;
-  finishTreeDrag();
-}
-
-function selectAll(): void {
-  selected.value = defaultSelection(files.value);
-}
 </script>
 
 <template>
@@ -554,77 +386,14 @@ function selectAll(): void {
       </div>
 
       <template v-if="phase === 'preview'">
-        <div
-          ref="treeList"
-          class="file-tree"
-          role="tree"
-          aria-label="Pliki torrenta"
-          @pointerdown="onTreePointerDown"
-          @pointermove="onTreePointerMove"
-          @pointerup="onTreePointerUp"
-          @pointercancel="onTreePointerCancel"
-        >
-          <div class="tree-head" role="presentation">
-            <span></span>
-            <span></span>
-            <button type="button" class="tree-sort" @click="sortBy('name')">{{ t("Nazwa") }}<span v-if="treeSort.key === 'name'" class="sort-arrow">{{
-                treeSort.direction === "asc" ? "▲" : "▼"
-              }}</span>
-            </button>
-            <button type="button" class="tree-sort num" @click="sortBy('size')">{{ t("Rozmiar") }}<span v-if="treeSort.key === 'size'" class="sort-arrow">{{
-                treeSort.direction === "asc" ? "▲" : "▼"
-              }}</span>
-            </button>
-          </div>
-
-          <div
-            v-for="row in visibleTree"
-            :key="row.key"
-            :data-row-key="row.key"
-            :class="['tree-row', { 'row-selected': isHighlighted(row) }]"
-            role="treeitem"
-            :aria-level="row.depth + 1"
-            :aria-selected="isHighlighted(row)"
-            :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
-          >
-            <button
-              v-if="row.folder"
-              type="button"
-              class="twisty"
-              :aria-expanded="!isCollapsed(row)"
-              :aria-label="`${isCollapsed(row) ? t('Rozwiń') : t('Zwiń')} ${row.name}`"
-              @click.stop="toggleCollapse(row)"
-            >
-              {{ isCollapsed(row) ? "▸" : "▾" }}
-            </button>
-            <span v-else class="twisty" aria-hidden="true"></span>
-            <input
-              type="checkbox"
-              :checked="
-                row.folder
-                  ? folderSelectionState(row, selectedSet) === 'all'
-                  : selectedSet.has(row.indices[0])
-              "
-              :indeterminate.prop="row.folder && folderSelectionState(row, selectedSet) === 'partial'"
-              :aria-label="row.name"
-              @click.stop
-              @change="applyCheckbox(row, ($event.target as HTMLInputElement).checked)"
-            />
-            <span class="tree-name" :title="row.name">
-              {{ row.name }}<span v-if="row.folder" class="tree-count"> · {{ row.indices.length }}</span>
-            </span>
-            <span class="num">{{ formatBytes(row.size) }}</span>
-          </div>
-
-          <div v-if="marquee" class="marquee" :style="marquee" aria-hidden="true"></div>
-        </div>
-
-        <div class="tree-actions">
-          <button type="button" @click="selectAll">{{ t("Zaznacz wszystko") }}</button>
-          <button type="button" @click="selected = []">{{ t("Odznacz wszystko") }}</button>
-          <span class="spacer"></span>
-          <span class="hint">{{ t("wiersze") }}: {{ highlighted.size }} · {{ t("przeciągnij lub Ctrl+klik") }}</span>
-        </div>
+        <FileSelectionTree
+          v-if="metadataReady"
+          :files="files"
+          :selected="selected"
+          default-collapsed
+          @update:selected="selected = $event"
+        />
+        <div v-else class="file-tree-empty hint">{{ t("Pobieranie metadanych…") }}</div>
 
         <div class="option-section">
           <button type="button" class="option-head" :aria-expanded="openSection === 'advanced'" @click="toggleSection('advanced')">

@@ -213,6 +213,9 @@ function startResize(direction: Direction, event: PointerEvent): void {
   const move = (moveEvent: PointerEvent): void => {
     if (moveEvent.pointerId !== event.pointerId) return;
     moved = true;
+    // Stop auto-height now, not on release: fitHeight reading
+    // scrollHeight every frame fights the drag and forces layout.
+    manualGeometry = true;
     const dx = moveEvent.clientX - startX;
     const dy = moveEvent.clientY - startY;
     const minimumWidth = Math.min(props.minWidth, window.innerWidth - MARGIN * 2);
