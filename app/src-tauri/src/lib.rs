@@ -82,6 +82,15 @@ pub struct Settings {
     /// Palette id from [`THEMES`]; missing in older files, hence the default.
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Closing the window hides it to the tray instead of quitting, so
+    /// transfers keep running in the background. On by default; the tray
+    /// menu's Quit always exits for real.
+    #[serde(default = "default_close_to_tray")]
+    pub close_to_tray: bool,
+}
+
+fn default_close_to_tray() -> bool {
+    true
 }
 
 struct LoadedSettings {
@@ -102,6 +111,7 @@ impl Settings {
             download_dir: default_download_dir.to_string_lossy().into_owned(),
             categories: Vec::new(),
             theme: default_theme(),
+            close_to_tray: default_close_to_tray(),
         };
         let Ok(contents) = fs::read(path) else {
             return LoadedSettings {
@@ -1131,6 +1141,70 @@ fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Result<Setting
     set_theme_of(state.inner(), theme)
 }
 
+fn set_close_to_tray_of(state: &AppState, enabled: bool) -> Result<Settings, IpcError> {
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    settings.close_to_tray = enabled;
+    settings
+        .save(&state.settings_path)
+        .map_err(IpcError::from)?;
+    Ok(settings.clone())
+}
+
+#[tauri::command]
+fn set_close_to_tray(
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+) -> Result<Settings, IpcError> {
+    set_close_to_tray_of(state.inner(), enabled)
+}
+
+/// Brings the main window back from the tray.
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Tray icon with Show/Quit. Labels are bilingual because the UI language
+/// lives in the webview's localStorage, which the shell cannot read.
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show = MenuItem::with_id(app, "show", "Pokaż / Show", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Wyjdź / Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("main")
+        .tooltip("ANOVA")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 fn set_categories_of(state: &AppState, categories: Vec<Category>) -> Result<Settings, IpcError> {
     let mut settings = state
         .settings
@@ -1303,7 +1377,26 @@ pub fn run() {
                 startup: warnings,
             });
             forward_events(app.handle().clone(), engine, stream);
+            // A missing tray must not stop the app: closing then quits,
+            // exactly as before this feature existed.
+            if let Err(error) = build_tray(app) {
+                eprintln!("ANOVA: the tray icon could not be created: {error}");
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                let hide = state
+                    .settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .close_to_tray;
+                if hide {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             add,
@@ -1338,6 +1431,7 @@ pub fn run() {
             settings,
             set_download_dir,
             set_theme,
+            set_close_to_tray,
             diagnostics
         ])
         .build(tauri::generate_context!())
@@ -1420,6 +1514,7 @@ mod tests {
                 download_dir: download.to_string_lossy().into_owned(),
                 categories: Vec::new(),
                 theme: default_theme(),
+            close_to_tray: default_close_to_tray(),
             }),
             totals_path: dir.join("totals.json"),
             totals: Mutex::new(Totals::default()),

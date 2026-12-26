@@ -127,6 +127,8 @@ export interface SettingsDto {
   categories: CategoryDto[];
   /** One of the ids in `theme.ts`; the shell rejects anything else. */
   theme: string;
+  /** Closing the window hides it to the tray; transfers keep running. */
+  closeToTray: boolean;
 }
 
 /** One line of the window's own log, shown in the bottom panel. */

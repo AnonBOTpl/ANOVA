@@ -1,4 +1,7 @@
 export default {
+ "Zasobnik systemowy": "System tray",
+ "Zamknięcie okna chowa ANOVA do zasobnika": "Closing the window hides ANOVA to the tray",
+ "Transfery działają dalej w tle. Wyjście z aplikacji: menu ikony w zasobniku.": "Transfers keep running in the background. Quit from the tray icon menu.",
  "Aktywne": "Active",
  "Aktywność": "Activity",
  "Angielski": "English",

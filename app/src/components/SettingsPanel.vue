@@ -17,6 +17,7 @@ const emit = defineEmits<{
   (event: "limits", limits: { downloadBps: number; uploadBps: number }): void;
   (event: "download-dir", path: string): void;
   (event: "categories", categories: SettingsDto["categories"]): void;
+  (event: "close-to-tray", enabled: boolean): void;
 }>();
 
 const downloadDir = ref(props.settings.downloadDir);
@@ -140,6 +141,19 @@ function saveDownloadDir(): void {
           <button type="button" @click="saveDownloadDir">{{ t("Zapisz") }}</button>
         </div>
         <p class="hint">{{ t("Nowe zadania trafiają tutaj; istniejące zachowują zapisaną ścieżkę.") }}</p>
+      </div>
+
+      <div class="section">
+        <h3>{{ t("Zasobnik systemowy") }}</h3>
+        <label class="check">
+          <input
+            type="checkbox"
+            :checked="settings.closeToTray"
+            @change="emit('close-to-tray', ($event.target as HTMLInputElement).checked)"
+          />
+          {{ t("Zamknięcie okna chowa ANOVA do zasobnika") }}
+        </label>
+        <p class="hint">{{ t("Transfery działają dalej w tle. Wyjście z aplikacji: menu ikony w zasobniku.") }}</p>
       </div>
 
       <div class="dialog-actions">

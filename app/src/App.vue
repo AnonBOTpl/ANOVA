@@ -457,6 +457,12 @@ async function saveCategories(categories: SettingsDto["categories"]): Promise<vo
   });
 }
 
+async function saveCloseToTray(enabled: boolean): Promise<void> {
+  await run("set_close_to_tray", async () => {
+    settings.value = await invoke<SettingsDto>("set_close_to_tray", { enabled });
+  });
+}
+
 async function saveDownloadDir(path: string): Promise<void> {
   await run("set_download_dir", async () => {
     settings.value = await invoke<SettingsDto>("set_download_dir", { path });
@@ -1092,6 +1098,7 @@ onUnmounted(() => {
       @limits="applyLimits"
       @download-dir="saveDownloadDir"
       @categories="saveCategories"
+      @close-to-tray="saveCloseToTray"
     />
 
     <div

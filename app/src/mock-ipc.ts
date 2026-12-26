@@ -191,6 +191,7 @@ let settings: SettingsDto = {
   downloadDir: "C:\\Users\\Admin\\Downloads",
   categories: [{ name: "Filmy", dir: "D:\\Filmy" }, { name: "Muzyka", dir: "" }],
   theme: "grafit",
+  closeToTray: true,
 };
 
 let sequence = 0;
@@ -272,6 +273,9 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return { warnings: [] } satisfies DiagnosticsDto as T;
     case "set_theme":
       settings = { ...settings, theme: String(args?.theme ?? settings.theme) };
+      return structuredClone(settings) as T;
+    case "set_close_to_tray":
+      settings = { ...settings, closeToTray: Boolean(args?.enabled ?? settings.closeToTray) };
       return structuredClone(settings) as T;
     case "set_download_dir":
       settings = { ...settings, downloadDir: String(args?.path ?? settings.downloadDir) };
