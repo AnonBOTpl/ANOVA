@@ -195,9 +195,9 @@ export function defaultSelection(files: FileDto[]): number[] {
 
 export function folderSelectionState(
   row: TreeRow,
-  selected: number[],
+  selected: ReadonlySet<number>,
 ): "all" | "none" | "partial" {
-  const chosen = row.indices.filter((index) => selected.includes(index)).length;
+  const chosen = row.indices.filter((index) => selected.has(index)).length;
   if (chosen === 0) return "none";
   if (chosen === row.indices.length) return "all";
   return "partial";

@@ -2066,7 +2066,7 @@ body.panel-resize {
 }
 
 .file-progress-bar {
-  display: flex;
+  position: relative;
   flex: 1;
   height: 12px;
   border-radius: 3px;
@@ -2074,12 +2074,10 @@ body.panel-resize {
   overflow: hidden;
 }
 
-.file-progress-bar .bucket {
-  flex: 1 1 0;
+.file-progress-bar .segment {
+  position: absolute;
+  top: 0;
   height: 100%;
-}
-
-.file-progress-bar .bucket.filled {
   background: var(--accent);
 }
 

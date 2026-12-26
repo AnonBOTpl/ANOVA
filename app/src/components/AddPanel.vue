@@ -102,6 +102,7 @@ const metadataReady = computed(() => files.value.length > 0);
 const tree = computed(() => buildFileTree(files.value, treeSort.value));
 const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value));
 const chosenBytes = computed(() => selectedBytes(files.value, selected.value));
+const selectedSet = computed(() => new Set(selected.value));
 const advancedSummary = computed(() => {
   const count = [advanced.value.superSeeding, advanced.value.disablePex, advanced.value.disableDht].filter(Boolean).length;
   return count === 0 ? t("domyślne") : `${count} ${count === 1 ? t("opcja włączona") : t("opcje włączone")}`;
@@ -601,10 +602,10 @@ function selectAll(): void {
               type="checkbox"
               :checked="
                 row.folder
-                  ? folderSelectionState(row, selected) === 'all'
-                  : selected.includes(row.indices[0])
+                  ? folderSelectionState(row, selectedSet) === 'all'
+                  : selectedSet.has(row.indices[0])
               "
-              :indeterminate.prop="row.folder && folderSelectionState(row, selected) === 'partial'"
+              :indeterminate.prop="row.folder && folderSelectionState(row, selectedSet) === 'partial'"
               :aria-label="row.name"
               @click.stop
               @change="applyCheckbox(row, ($event.target as HTMLInputElement).checked)"

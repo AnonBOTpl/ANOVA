@@ -47,11 +47,11 @@ test("all files are selected by default (D2)", () => {
 
 test("a folder is all, none or partial depending on its files", () => {
   const [bundle, sub] = buildFileTree(files);
-  assert.equal(folderSelectionState(bundle, []), "none");
-  assert.equal(folderSelectionState(bundle, [0]), "partial");
-  assert.equal(folderSelectionState(bundle, [0, 1]), "all");
-  assert.equal(folderSelectionState(sub, [0]), "none");
-  assert.equal(folderSelectionState(sub, [1]), "all");
+  assert.equal(folderSelectionState(bundle, new Set()), "none");
+  assert.equal(folderSelectionState(bundle, new Set([0])), "partial");
+  assert.equal(folderSelectionState(bundle, new Set([0, 1])), "all");
+  assert.equal(folderSelectionState(sub, new Set([0])), "none");
+  assert.equal(folderSelectionState(sub, new Set([1])), "all");
 });
 
 test("toggling a folder keeps the selection sorted and unique", () => {

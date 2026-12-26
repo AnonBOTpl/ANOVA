@@ -47,6 +47,7 @@ const collapsed = ref<Set<string>>(
   ),
 );
 const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value));
+const selectedSet = computed(() => new Set(props.selected));
 
 /* ------------------------------------------------------------------ */
 /* Columns: one rule for the whole app — exact widths anchored left,   */
@@ -309,12 +310,14 @@ function onRowDoubleClick(row: TreeRow): void {
   if (props.priorities) emit("open", row, false);
 }
 
-function bucketFilled(row: TreeRow, bucket: number): boolean {
-  if (row.pieces.length === 0) {
-    return bucket < progressPercent(row);
-  }
-  const start = bucket * 10;
-  return row.pieces.some(([from, to]) => from < start + 10 && to > start);
+/** Owned ranges as permille segments; a handful of spans per row instead
+ * of 100 bucket spans (300 files meant 30k DOM nodes re-rendered per poll). */
+function progressSegments(row: TreeRow): { left: string; width: string }[] {
+  const ranges =
+    row.pieces.length > 0 ? row.pieces : [[0, progressPercent(row) * 10] as [number, number]];
+  return ranges
+    .filter(([from, to]) => to > from)
+    .map(([from, to]) => ({ left: `${from / 10}%`, width: `${(to - from) / 10}%` }));
 }
 
 function progressPercent(row: TreeRow): number {
@@ -571,10 +574,10 @@ function selectNone(): void {
           type="checkbox"
           :checked="
             row.folder
-              ? folderSelectionState(row, selected) === 'all'
+              ? folderSelectionState(row, selectedSet) === 'all'
               : selected.includes(row.indices[0])
           "
-          :indeterminate.prop="row.folder && folderSelectionState(row, selected) === 'partial'"
+          :indeterminate.prop="row.folder && folderSelectionState(row, selectedSet) === 'partial'"
           :disabled="disabled"
           :aria-label="row.name"
           @click.stop
@@ -589,9 +592,10 @@ function selectNone(): void {
             <span v-else-if="key === 'progress'" class="file-progress">
               <span class="file-progress-bar">
                 <span
-                  v-for="bucket in 100"
-                  :key="bucket"
-                  :class="['bucket', { filled: bucketFilled(row, bucket - 1) }]"
+                  v-for="(segment, index) in progressSegments(row)"
+                  :key="index"
+                  class="segment"
+                  :style="segment"
                 ></span>
               </span>
               <span class="num">{{ progressPercent(row) }}%</span>
