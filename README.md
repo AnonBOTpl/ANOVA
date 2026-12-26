@@ -29,7 +29,7 @@ changed in each version.
 > for a new, unsigned installer. If you downloaded it from the official
 > Releases page above, choose **More info → Run anyway** to continue.
 
-> **Status: 0.11.0, first public release.** Versions before 1.0.0 are
+> **Status: 0.12.0.** Versions before 1.0.0 are
 > pre-release, so behaviour may still change between minor versions.
 
 ## 📸 Screenshots
@@ -75,6 +75,8 @@ changed in each version.
 - Customisable columns across the app: reorder by dragging headers, choose
   visible columns with a right-click, resize by dragging edges. The layout
   is remembered between runs.
+- System tray with background running, and an optional check for new
+  releases on startup.
 - Colour themes, with a warm graphite and amber default and a readable
   light theme.
 - Context menu with recheck and reannounce, and tracker editing.

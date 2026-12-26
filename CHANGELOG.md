@@ -9,6 +9,47 @@ minor versions.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-26
+
+### Added
+
+- System tray: closing the window now hides ANOVA to the tray and it
+  keeps running in the background. The tray menu shows the window again
+  or quits the app; hiding can be turned off in Settings.
+- Update check: on startup ANOVA asks GitHub whether a newer release
+  exists and shows a small banner linking to it. Can be turned off in
+  Settings.
+- The Summary tab now also shows the category, working trackers,
+  piece count and size, the date the task was added and its info-hash.
+- A separate % column in the Files tab, next to the piece bar.
+
+### Changed
+
+- The file tree is virtualized and task snapshots carry the file list
+  only for the selected task, so torrents with thousands of files no
+  longer freeze the interface, in the add window or in the Files tab.
+- Speed columns are now labelled Download / Upload with arrows in the
+  colour of the values.
+- The Trackers tab uses fixed columns (Tracker, State, Peers, Updated);
+  the always-empty seed/leech field and the tier number are gone.
+- The window remembers its size, position and maximized state across
+  restarts.
+- Built with Rust 1.101.
+
+### Fixed
+
+- The piece bar in the Files tab now matches the downloaded percentage.
+- Pausing a task zeroes its speed display immediately instead of
+  letting it decay over several seconds.
+- Adding a task whose files already sit in the default download folder
+  no longer shows phantom progress before anything is added; the add
+  preview works in an empty folder and the chosen destination is
+  checked on commit, so existing data is adopted deliberately and an
+  empty folder starts at 0%.
+- Task names survive a restart even for tasks that are not selected.
+- Resizing the add window with a large file tree expanded is smooth.
+- Clicking anywhere in a column header sorts, not only on its label.
+
 ## [0.11.1] - 2026-12-23
 
 ### Changed

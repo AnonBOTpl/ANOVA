@@ -30,7 +30,7 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
 > oficjalnej strony Releases powyżej, wybierz **Więcej informacji →
 > Uruchom mimo to**.
 
-> **Status: 0.11.0, pierwsze publiczne wydanie.** Wersje przed 1.0.0 są
+> **Status: 0.12.0.** Wersje przed 1.0.0 są
 > przedpremierowe, więc zachowanie może się jeszcze zmieniać między
 > wersjami.
 
@@ -75,6 +75,8 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
 - Kolumny w całej aplikacji: kolejność przeciąganiem nagłówków, widoczność
   prawym klikiem, szerokość przeciąganiem krawędzi. Układ pamiętany między
   uruchomieniami.
+- Zasobnik systemowy z działaniem w tle oraz opcjonalne sprawdzanie
+  nowych wydań przy starcie.
 - Motywy kolorystyczne, domyślnie ciepły grafit z bursztynem oraz czytelny
   jasny motyw.
 - Menu kontekstowe ze sprawdzaniem i ponownym ogłaszaniem oraz edycją
