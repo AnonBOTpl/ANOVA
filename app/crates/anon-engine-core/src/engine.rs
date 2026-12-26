@@ -536,6 +536,14 @@ impl<B: Backend> EngineService<B> {
         }
     }
 
+    /// Best-effort removal of the empty state folder a preview handle
+    /// lived in; called after commit, cancel and rollback so previews
+    /// do not accumulate under the state directory.
+    fn discard_preview_dir(&self, preview_id: &TaskId) {
+        let dir = self.state_dir.join("previews").join(preview_id.as_str());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Re-attaches every task stored on disk to this session.
     ///
     /// The `TaskId`, the saved selection and the pause intent are applied, so a
@@ -760,6 +768,7 @@ impl<B: Backend> EngineService<B> {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(preview_id);
         self.discard_source_copy(&entry.source);
+        self.discard_preview_dir(preview_id);
         Ok(())
     }
 
@@ -882,6 +891,7 @@ impl<B: Backend> EngineService<B> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(preview_id);
+            self.discard_preview_dir(preview_id);
             return Err(error);
         }
 
@@ -889,6 +899,7 @@ impl<B: Backend> EngineService<B> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(preview_id);
+        self.discard_preview_dir(preview_id);
         self.publish(EngineEventKind::TaskAdded {
             task_id: preview_id.clone(),
             duplicate: false,
