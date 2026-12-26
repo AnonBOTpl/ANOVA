@@ -162,12 +162,20 @@ function buildRows(
     indices.push(file.indices[0]);
   }
   indices.sort((left, right) => left - right);
-  const priorities = new Set(rows.filter((row) => !row.folder).map((row) => row.priority));
+  // Aggregate from children and own files only; filtering every row here
+  // made big trees quadratic on each snapshot poll.
+  const priorities = new Set<number>();
+  let downloaded = 0;
+  for (const { built } of builtFolders) {
+    priorities.add(built.priority);
+    downloaded += built.downloaded;
+  }
+  for (const file of files) {
+    priorities.add(file.priority);
+    downloaded += file.downloaded;
+  }
   // A folder whose files disagree reads as mixed, not as one of them.
   const priority = priorities.size === 1 ? [...priorities][0] : -1;
-  const downloaded = rows
-    .filter((row) => !row.folder)
-    .reduce((sum, row) => sum + row.downloaded, 0);
   return { rows, size, indices, priority, downloaded };
 }
 

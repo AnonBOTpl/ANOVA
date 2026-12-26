@@ -1645,6 +1645,9 @@ button.danger:hover:not(:disabled) {
   grid-template-columns: 18px minmax(0, 1fr) 90px;
   align-items: center;
   gap: 6px;
+  /* Fixed height: the virtualized tree does index math on it. */
+  height: 22px;
+  box-sizing: border-box;
   padding: 3px 8px 3px 0;
   border-bottom: 1px solid var(--line2);
   font-size: 11px;
@@ -2014,6 +2017,8 @@ body.panel-resize {
   position: sticky;
   top: 0;
   z-index: 3;
+  height: 23px;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 16px 18px minmax(0, 1fr) 90px;
   align-items: center;

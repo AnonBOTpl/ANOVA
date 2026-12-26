@@ -49,6 +49,36 @@ const collapsed = ref<Set<string>>(
 const visibleTree = computed(() => visibleTreeRows(tree.value, collapsed.value));
 const selectedSet = computed(() => new Set(props.selected));
 
+/* Virtualized rows: a 9000-file torrent rendered every row and froze the
+ * whole UI. Only the rows inside the viewport (plus overscan) exist in
+ * the DOM; spacers keep the scrollbar honest. Row height is fixed in CSS. */
+const ROW_HEIGHT = 22;
+const HEAD_HEIGHT = 23;
+const OVERSCAN = 12;
+const scrollTop = ref(0);
+const viewportHeight = ref(320);
+
+function onTreeScroll(): void {
+  const list = treeList.value;
+  if (!list) return;
+  scrollTop.value = list.scrollTop;
+  viewportHeight.value = list.clientHeight;
+}
+
+const windowStart = computed(() =>
+  Math.max(0, Math.floor(Math.max(0, scrollTop.value - HEAD_HEIGHT) / ROW_HEIGHT) - OVERSCAN),
+);
+const windowEnd = computed(() =>
+  Math.min(
+    visibleTree.value.length,
+    Math.ceil(Math.max(0, scrollTop.value - HEAD_HEIGHT + viewportHeight.value) / ROW_HEIGHT) +
+      OVERSCAN,
+  ),
+);
+const windowRows = computed(() => visibleTree.value.slice(windowStart.value, windowEnd.value));
+const topSpacer = computed(() => windowStart.value * ROW_HEIGHT);
+const bottomSpacer = computed(() => (visibleTree.value.length - windowEnd.value) * ROW_HEIGHT);
+
 /* ------------------------------------------------------------------ */
 /* Columns: one rule for the whole app — exact widths anchored left,   */
 /* headers and values left-aligned, dragging a right edge moves only   */
@@ -433,14 +463,16 @@ function onTreePointerMove(event: PointerEvent): void {
     height: bottom - top,
   };
 
+  // Rows are virtualized, so the marquee resolves by index math instead
+  // of querying row elements (most of them do not exist in the DOM).
+  if (event.clientY < box.top + 24) list.scrollTop -= 18;
+  else if (event.clientY > box.bottom - 24) list.scrollTop += 18;
+  const contentTop = top - box.top + list.scrollTop - HEAD_HEIGHT;
+  const contentBottom = bottom - box.top + list.scrollTop - HEAD_HEIGHT;
+  const from = Math.max(0, Math.floor(contentTop / ROW_HEIGHT));
+  const to = Math.min(visibleTree.value.length - 1, Math.floor(contentBottom / ROW_HEIGHT));
   const next = new Set(state.additive ? state.base : []);
-  for (const element of list.querySelectorAll<HTMLElement>("[data-row-key]")) {
-    const row = element.getBoundingClientRect();
-    if (row.right >= left && row.left <= right && row.bottom >= top && row.top <= bottom) {
-      const key = element.dataset.rowKey;
-      if (key) next.add(key);
-    }
-  }
+  for (let index = from; index <= to; index += 1) next.add(visibleTree.value[index].key);
   highlighted.value = next;
 }
 
@@ -507,6 +539,7 @@ function selectNone(): void {
       @pointermove="onTreePointerMove"
       @pointerup="onTreePointerUp"
       @pointercancel="onTreePointerCancel"
+      @scroll="onTreeScroll"
     >
       <div
         class="tree-head"
@@ -555,8 +588,9 @@ function selectNone(): void {
         </button>
       </div>
 
+      <div v-if="topSpacer > 0" :style="{ height: `${topSpacer}px` }" aria-hidden="true"></div>
       <div
-        v-for="row in visibleTree"
+        v-for="row in windowRows"
         :key="row.key"
         :data-row-key="row.key"
         :class="['tree-row', { 'row-selected': isHighlighted(row) }]"
@@ -583,7 +617,7 @@ function selectNone(): void {
           :checked="
             row.folder
               ? folderSelectionState(row, selectedSet) === 'all'
-              : selected.includes(row.indices[0])
+              : selectedSet.has(row.indices[0])
           "
           :indeterminate.prop="row.folder && folderSelectionState(row, selectedSet) === 'partial'"
           :disabled="disabled"
@@ -614,6 +648,7 @@ function selectNone(): void {
         <span v-else class="num">{{ formatBytes(row.size) }}</span>
       </div>
 
+      <div v-if="bottomSpacer > 0" :style="{ height: `${bottomSpacer}px` }" aria-hidden="true"></div>
       <div v-if="marquee" class="marquee" :style="marquee" aria-hidden="true"></div>
     </div>
 
