@@ -1564,8 +1564,11 @@ impl<B: Backend> EngineService<B> {
                     files: self.backend.files(&record.task_id).await?,
                     downloaded_bytes: status.downloaded_bytes,
                     uploaded_bytes: status.uploaded_bytes,
-                    download_rate: status.download_rate,
-                    upload_rate: status.upload_rate,
+                    // libtorrent's rate is a trailing average: after pause it
+                    // decays for seconds and reads as still transferring.
+                    // A paused task reports zero immediately.
+                    download_rate: if record.paused { 0 } else { status.download_rate },
+                    upload_rate: if record.paused { 0 } else { status.upload_rate },
                     limits: record.limits,
                     trackers: record.trackers.clone().unwrap_or_default(),
                     tracker_statuses: self.tracker_statuses_for(&record.task_id),
