@@ -1261,7 +1261,19 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    save_geometry_values(
+                        app,
+                        window.is_maximized().unwrap_or(false),
+                        window.is_minimized().unwrap_or(false),
+                        window.inner_size().ok(),
+                        window.outer_position().ok(),
+                        true,
+                    );
+                }
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -1369,6 +1381,24 @@ fn restore_window_geometry(window: &tauri::WebviewWindow, geometry: Option<Windo
 /// closing always writes. A maximized window keeps its last normal
 /// geometry, so unmaximizing after a restart lands where it should.
 fn save_window_geometry(window: &tauri::Window, force: bool) {
+    save_geometry_values(
+        window.app_handle(),
+        window.is_maximized().unwrap_or(false),
+        window.is_minimized().unwrap_or(false),
+        window.inner_size().ok(),
+        window.outer_position().ok(),
+        force,
+    );
+}
+
+fn save_geometry_values(
+    app: &tauri::AppHandle,
+    maximized: bool,
+    minimized: bool,
+    size: Option<tauri::PhysicalSize<u32>>,
+    position: Option<tauri::PhysicalPosition<i32>>,
+    force: bool,
+) {
     use std::sync::atomic::AtomicU64;
     static LAST_SAVE: AtomicU64 = AtomicU64::new(0);
     let now = now_millis() as u64;
@@ -1376,11 +1406,11 @@ fn save_window_geometry(window: &tauri::Window, force: bool) {
         return;
     }
     LAST_SAVE.store(now, Ordering::SeqCst);
-    let maximized = window.is_maximized().unwrap_or(false);
-    if window.is_minimized().unwrap_or(false) {
+    if minimized {
         return;
     }
-    let state = window.state::<AppState>();
+    use tauri::Manager;
+    let state = app.state::<AppState>();
     let mut settings = state
         .settings
         .lock()
@@ -1389,10 +1419,24 @@ fn save_window_geometry(window: &tauri::Window, force: bool) {
     let geometry = if maximized {
         match previous {
             Some(old) => WindowGeometry { maximized: true, ..old },
-            None => return,
+            // Maximizing straight from the default size: no normal
+            // geometry was ever saved, and returning here lost the
+            // maximized flag entirely (window came back small).
+            None => {
+                let (Some(size), Some(position)) = (size, position) else {
+                    return;
+                };
+                WindowGeometry {
+                    width: size.width,
+                    height: size.height,
+                    x: position.x,
+                    y: position.y,
+                    maximized: true,
+                }
+            }
         }
     } else {
-        let (Ok(size), Ok(position)) = (window.inner_size(), window.outer_position()) else {
+        let (Some(size), Some(position)) = (size, position) else {
             return;
         };
         WindowGeometry {
