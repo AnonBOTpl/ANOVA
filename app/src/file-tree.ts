@@ -34,7 +34,7 @@ export function priorityLabel(priority: number): string {
 }
 
 export interface TreeSort {
-  key: "name" | "size" | "priority" | "progress";
+  key: "name" | "size" | "priority" | "progress" | "percent";
   direction: "asc" | "desc";
 }
 
@@ -61,7 +61,7 @@ function compareNamed(
     const difference = left[sort.key] - right[sort.key];
     if (difference !== 0) return difference * order;
   }
-  if (sort.key === "progress") {
+  if (sort.key === "progress" || sort.key === "percent") {
     const ratio = (row: typeof left) => (row.size === 0 ? 1 : row.downloaded / row.size);
     const difference = ratio(left) - ratio(right);
     if (difference !== 0) return difference * order;

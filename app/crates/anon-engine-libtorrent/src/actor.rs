@@ -1104,43 +1104,41 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
         let downloaded = if size == 0 {
             0
         } else {
-            let first = info.map_file(index, 0, 1).map(|request| request.piece);
-            let last = info
-                .map_file(index, (size - 1) as i64, 1)
-                .map(|request| request.piece);
+            let first = info.map_file(index, 0, 1);
+            let last = info.map_file(index, (size - 1) as i64, 1);
             match (first, last) {
                 (Some(first), Some(last)) => {
-                    // Aggregate into at most 100 buckets: this is a
-                    // visualisation, not an exact piece simulation.
-                    let total = (last - first + 1) as u64;
-                    let mut owned = 0u64;
-                    let mut buckets = [false; 100];
-                    for piece in first..=last {
-                        if handle.have_piece(piece) {
-                            owned += 1;
-                            let bucket =
-                                ((piece - first) as u64 * 100 / total).min(99) as usize;
-                            buckets[bucket] = true;
+                    // Map owned pieces to the file's own byte ranges.
+                    // Counting pieces instead lied for files spanning few
+                    // pieces: one owned edge piece painted half the bar,
+                    // and downloaded counted the whole piece even when
+                    // only a sliver of it belongs to this file.
+                    let file_offset =
+                        first.piece as u64 * piece_length + first.start.max(0) as u64;
+                    let mut downloaded = 0u64;
+                    for piece in first.piece..=last.piece {
+                        if !handle.have_piece(piece) {
+                            continue;
                         }
-                    }
-                    let mut run_start: Option<usize> = None;
-                    for (bucket, filled) in buckets.iter().enumerate() {
-                        if *filled && run_start.is_none() {
-                            run_start = Some(bucket);
-                        } else if !*filled {
-                            if let Some(start) = run_start.take() {
-                                pieces.push(((start * 10) as u16, (bucket * 10) as u16));
+                        let piece_start = piece as u64 * piece_length;
+                        let start = piece_start.max(file_offset) - file_offset;
+                        let end = (piece_start + piece_length)
+                            .min(file_offset + size)
+                            - file_offset;
+                        if end <= start {
+                            continue;
+                        }
+                        downloaded += end - start;
+                        let from = (start * 1000 / size) as u16;
+                        let to = ((end * 1000).div_ceil(size)).min(1000) as u16;
+                        match pieces.last_mut() {
+                            Some((_, prev_to)) if *prev_to >= from => {
+                                *prev_to = (*prev_to).max(to);
                             }
+                            _ => pieces.push((from, to)),
                         }
                     }
-                    if let Some(start) = run_start {
-                        pieces.push(((start * 10) as u16, 1000));
-                    }
-                    if owned >= total {
-                        pieces.clear();
-                        pieces.push((0, 1000));
-                    }
-                    (owned * piece_length).min(size)
+                    downloaded.min(size)
                 }
                 _ => 0,
             }

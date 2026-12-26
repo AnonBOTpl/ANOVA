@@ -55,16 +55,18 @@ const selectedSet = computed(() => new Set(props.selected));
 /* that edge and later columns shift with it.                          */
 /* ------------------------------------------------------------------ */
 
-type FileColumnKey = "size" | "progress" | "priority";
-const FILE_COLUMN_KEYS: FileColumnKey[] = ["size", "progress", "priority"];
+type FileColumnKey = "size" | "progress" | "percent" | "priority";
+const FILE_COLUMN_KEYS: FileColumnKey[] = ["size", "progress", "percent", "priority"];
 const FILE_COLUMN_LABELS: Record<FileColumnKey, string> = {
   size: t("Rozmiar"),
+  percent: "%",
   progress: t("Postęp"),
   priority: t("Priorytet"),
 };
 const FILE_COLUMN_DEFAULTS: Record<FileColumnKey, number> = {
   size: 110,
-  progress: 170,
+  progress: 130,
+  percent: 56,
   priority: 120,
 };
 const FILE_COLUMNS_KEY = "anova.file-columns-v2";
@@ -88,7 +90,13 @@ function loadFileColumns(): FileColumnState {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<FileColumnState>;
     const order = (parsed.order ?? []).filter((key) => FILE_COLUMN_KEYS.includes(key));
-    for (const key of FILE_COLUMN_KEYS) if (!order.includes(key)) order.push(key);
+    for (const key of FILE_COLUMN_KEYS) {
+      if (order.includes(key)) continue;
+      // A column added in a newer version lands at its default place,
+      // not at the end of a layout saved before it existed.
+      const at = FILE_COLUMN_KEYS.indexOf(key);
+      order.splice(Math.min(at, order.length), 0, key);
+    }
     return {
       order,
       widths: parsed.widths ?? {},
@@ -598,8 +606,8 @@ function selectNone(): void {
                   :style="segment"
                 ></span>
               </span>
-              <span class="num">{{ progressPercent(row) }}%</span>
             </span>
+            <span v-else-if="key === 'percent'" class="num">{{ progressPercent(row) }}%</span>
             <span v-else>{{ t(priorityLabel(row.priority)) }}</span>
           </template>
         </template>
