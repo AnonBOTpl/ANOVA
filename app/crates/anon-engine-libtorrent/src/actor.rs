@@ -788,7 +788,7 @@ fn params_for(
     };
     // Resume data carries the pieces, the info dictionary and the priorities
     // from the previous run; the policy below is still ours and is reapplied.
-    if let Some(dir) = resume_dir {
+    if let Some(dir) = resume_dir.filter(|_| !request.preview) {
         let key = key_from_params(&params)?;
         if let Some(bytes) = read_resume_file(dir, &key) {
             match Session::read_resume_data(&bytes, None) {
@@ -1524,6 +1524,7 @@ mod tests {
             advanced,
             limits: TorrentLimits::default(),
             trackers: None,
+            preview: false,
         }
     }
 

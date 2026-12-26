@@ -443,6 +443,7 @@ impl<B: Backend> EngineService<B> {
             advanced: options.advanced,
             limits: TorrentLimits::default(),
             trackers: None,
+            preview: false,
         };
         match self.backend.add(task_id.clone(), request).await {
             Ok(()) => match self.registry.commit_add(&task_id) {
@@ -590,6 +591,7 @@ impl<B: Backend> EngineService<B> {
                 advanced: record.advanced,
                 limits: record.limits,
                 trackers: record.trackers.clone(),
+                preview: false,
             };
             if let Err(error) = self.backend.add(record.task_id.clone(), request).await {
                 failures.push((record.task_id.clone(), error.clone()));
@@ -646,9 +648,16 @@ impl<B: Backend> EngineService<B> {
         // a temp file and deletes that file as soon as the preview starts, so
         // by commit time the original is gone.
         let source = self.copy_torrent_into_state(&preview_id, &source)?;
+        // The preview handle lives in an empty state folder, never in the
+        // download directory: libtorrent hash-checks whatever it finds at
+        // the save path, so a film already sitting there reappeared as
+        // 74% progress before the user added anything. The commit repoints
+        // the handle at the chosen folder, which checks that folder then.
+        let preview_dir = self.state_dir.join("previews").join(preview_id.as_str());
+        let _ = std::fs::create_dir_all(&preview_dir);
         let request = BackendAddRequest {
             source: source.clone(),
-            save_path: save_path.clone(),
+            save_path: preview_dir.to_string_lossy().into_owned(),
             // No selection and not paused: metadata must arrive, payload must
             // not. Pausing here would also stop the metadata exchange.
             selected: Vec::new(),
@@ -658,6 +667,7 @@ impl<B: Backend> EngineService<B> {
             advanced: AdvancedOptions::default(),
             limits: TorrentLimits::default(),
             trackers: None,
+            preview: true,
         };
         if let Err(error) = self.backend.add(preview_id.clone(), request).await {
             self.discard_source_copy(&source);
@@ -836,15 +846,14 @@ impl<B: Backend> EngineService<B> {
             self.backend
                 .set_trackers(preview_id, trackers.clone())
                 .await?;
-            // The preview handle was added with the default save path;
-            // a different destination chosen in the dialog must move the
-            // handle too, or data lands in the old directory while the
-            // record points at the new one.
-            if save_path != entry.save_path {
-                self.backend
-                    .move_storage(preview_id, save_path.clone(), true)
-                    .await?;
-            }
+            // The preview handle sits in an empty state folder; repoint it
+            // at the chosen destination. Relocate only resets the save
+            // path, so libtorrent checks whatever already lives there:
+            // existing data is adopted deliberately, an empty folder
+            // starts at zero.
+            self.backend
+                .move_storage(preview_id, save_path.clone(), true)
+                .await?;
             self.backend
                 .set_advanced(preview_id, options.advanced)
                 .await?;

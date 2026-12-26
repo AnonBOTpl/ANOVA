@@ -36,6 +36,10 @@ pub struct BackendAddRequest {
     pub limits: TorrentLimits,
     /// Full tracker list; `None` keeps the source list, `Some([])` removes it.
     pub trackers: Option<Vec<Tracker>>,
+    /// A preview handle exists only to fetch metadata: it must not read
+    /// resume data, or pieces from an earlier task reappear as progress
+    /// before the user adds anything.
+    pub preview: bool,
 }
 
 /// A point-in-time report from the engine about one torrent.

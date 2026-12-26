@@ -105,6 +105,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 advanced: AdvancedOptions::default(),
                 limits: TorrentLimits::default(),
                 trackers: None,
+                preview: false,
             },
         )
         .await
@@ -147,6 +148,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 advanced: AdvancedOptions::default(),
                 limits: TorrentLimits::default(),
                 trackers: None,
+                preview: false,
             },
         )
         .await
@@ -262,6 +264,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 advanced: AdvancedOptions::default(),
                 limits: TorrentLimits::default(),
                 trackers: None,
+                preview: false,
             },
         )
         .await;
@@ -341,6 +344,7 @@ async fn a_magnet_preview_reaches_metadata_without_a_task_record() {
                 advanced: AdvancedOptions::default(),
                 limits: TorrentLimits::default(),
                 trackers: None,
+                preview: false,
             },
         )
         .await
