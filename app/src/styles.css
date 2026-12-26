@@ -997,10 +997,24 @@ body.column-drag {
   list-style: none;
 }
 
+.tracker-columns,
 .tracker-detail-list li {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 120px 80px 140px;
   align-items: center;
-  gap: 10px;
+  column-gap: 12px;
+}
+
+.tracker-columns {
+  padding: 2px 8px 6px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tracker-detail-list li {
   min-height: 30px;
   padding: 2px 8px;
   border-bottom: 1px solid var(--line2);
@@ -1034,11 +1048,18 @@ body.column-drag {
 
 .tracker-main {
   display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
+  padding: 3px 0;
+}
+
+.tracker-text {
+  display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   gap: 1px;
-  padding: 3px 0;
 }
 
 .tracker-main .tracker-url {
@@ -1066,8 +1087,6 @@ body.column-drag {
 }
 
 .tracker-state {
-  flex: none;
-  min-width: 76px;
   font-size: 12px;
   font-weight: 600;
 }
@@ -1090,10 +1109,8 @@ body.column-drag {
 }
 
 .tracker-num {
-  flex: none;
-  min-width: 64px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: left;
 }
 
 .tracker-num small {
@@ -1103,7 +1120,6 @@ body.column-drag {
 }
 
 .tracker-num.dim {
-  min-width: 88px;
   color: var(--dim);
   font-size: 12px;
 }

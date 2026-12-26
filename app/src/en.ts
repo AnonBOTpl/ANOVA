@@ -66,6 +66,8 @@ export default {
  "Sprawdzanie": "Checking",
  "Sprawdź ponownie": "Force recheck",
  "Stan": "Status",
+ "Tracker": "Tracker",
+ "Aktualizacja": "Updated",
  "Szczegóły": "Details",
  "Szukaj": "Search",
  "Trackery": "Trackers",

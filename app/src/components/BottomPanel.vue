@@ -366,7 +366,13 @@ function applyLimits(): void {
         <p v-if="trackerRows.length === 0" class="empty">
           {{ t("Brak trackerów. To zadanie korzysta tylko z DHT, PEX lub peerów przekazanych przez magnet.") }}
         </p>
-        <ul v-else class="tracker-detail-list">
+        <div v-if="trackerRows.length > 0" class="tracker-columns" aria-hidden="true">
+          <span>{{ t("Tracker") }}</span>
+          <span>{{ t("Stan") }}</span>
+          <span>{{ t("Peery") }}</span>
+          <span>{{ t("Aktualizacja") }}</span>
+        </div>
+        <ul v-if="trackerRows.length > 0" class="tracker-detail-list">
           <li
             v-for="row in trackerRows"
             :key="row.url"
@@ -380,32 +386,30 @@ function applyLimits(): void {
             @click.stop="onTrackerClick($event, row.url)"
             @contextmenu="onTrackerContextMenu($event, row.url)"
           >
-            <span
-              :class="['dot', trackerStateTone(row.status?.state)]"
-              aria-hidden="true"
-            ></span>
             <span class="tracker-main">
-              <span class="tracker-url" :title="row.url">{{ row.url }}</span>
+              <span
+                :class="['dot', trackerStateTone(row.status?.state)]"
+                aria-hidden="true"
+              ></span>
+              <span class="tracker-text">
+                <span class="tracker-url" :title="row.url">{{ row.url }}</span>
               <span
                 v-if="row.status?.message"
                 :class="['tracker-message', trackerStateTone(row.status?.state)]"
               >
-                {{ t(row.status.message) }}
+                  {{ t(row.status.message) }}
+                </span>
               </span>
             </span>
             <span :class="['tracker-state', trackerStateTone(row.status?.state)]">
               {{ trackerStateLabel(row.status?.state) }}
             </span>
-            <span class="tracker-num" title="Peerzy z ostatniego announce">
-              {{ row.status?.peers ?? "—" }} <small>peer</small>
+            <span class="tracker-num" :title="t('Peerzy z ostatniego announce')">
+              {{ row.status?.peers ?? "—" }}
             </span>
-            <span class="tracker-num" title="Seed / leech ze scrape">
-              {{ row.status?.seeds ?? "—" }} / {{ row.status?.leechers ?? "—" }} <small>s/l</small>
-            </span>
-            <span class="tracker-num dim" title="Ostatnia aktualizacja">
+            <span class="tracker-num dim" :title="t('Ostatnia aktualizacja')">
               {{ row.status ? agoLabel(row.status.updatedAt, nowSeconds) : "—" }}
             </span>
-            <span class="hint">{{ row.tier === null ? "" : `tier ${row.tier}` }}</span>
           </li>
         </ul>
         <div
