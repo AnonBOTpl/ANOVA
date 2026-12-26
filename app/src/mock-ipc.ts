@@ -192,6 +192,7 @@ let settings: SettingsDto = {
   categories: [{ name: "Filmy", dir: "D:\\Filmy" }, { name: "Muzyka", dir: "" }],
   theme: "grafit",
   closeToTray: true,
+  checkUpdates: true,
 };
 
 let sequence = 0;
@@ -277,6 +278,11 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "set_close_to_tray":
       settings = { ...settings, closeToTray: Boolean(args?.enabled ?? settings.closeToTray) };
       return structuredClone(settings) as T;
+    case "set_check_updates":
+      settings = { ...settings, checkUpdates: Boolean(args?.enabled ?? settings.checkUpdates) };
+      return structuredClone(settings) as T;
+    case "open_release_page":
+      return undefined as T;
     case "set_download_dir":
       settings = { ...settings, downloadDir: String(args?.path ?? settings.downloadDir) };
       return structuredClone(settings) as T;

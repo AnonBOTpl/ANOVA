@@ -18,6 +18,7 @@ const emit = defineEmits<{
   (event: "download-dir", path: string): void;
   (event: "categories", categories: SettingsDto["categories"]): void;
   (event: "close-to-tray", enabled: boolean): void;
+  (event: "check-updates", enabled: boolean): void;
 }>();
 
 const downloadDir = ref(props.settings.downloadDir);
@@ -154,6 +155,15 @@ function saveDownloadDir(): void {
           {{ t("Zamknięcie okna chowa ANOVA do zasobnika") }}
         </label>
         <p class="hint">{{ t("Transfery działają dalej w tle. Wyjście z aplikacji: menu ikony w zasobniku.") }}</p>
+        <label class="check">
+          <input
+            type="checkbox"
+            :checked="settings.checkUpdates"
+            @change="emit('check-updates', ($event.target as HTMLInputElement).checked)"
+          />
+          {{ t("Sprawdzaj aktualizacje") }}
+        </label>
+        <p class="hint">{{ t("Przy starcie ANOVA pyta GitHub o najnowszą wersję. Nic nie pobiera sama.") }}</p>
       </div>
 
       <div class="dialog-actions">

@@ -1,4 +1,8 @@
 export default {
+ "Sprawdzaj aktualizacje": "Check for updates",
+ "Przy starcie ANOVA pyta GitHub o najnowszą wersję. Nic nie pobiera sama.": "At startup ANOVA asks GitHub for the latest version. It downloads nothing by itself.",
+ "Dostępna ANOVA": "ANOVA available:",
+ "Zobacz wydanie": "View release",
  "Zasobnik systemowy": "System tray",
  "Zamknięcie okna chowa ANOVA do zasobnika": "Closing the window hides ANOVA to the tray",
  "Transfery działają dalej w tle. Wyjście z aplikacji: menu ikony w zasobniku.": "Transfers keep running in the background. Quit from the tray icon menu.",

@@ -87,6 +87,13 @@ pub struct Settings {
     /// menu's Quit always exits for real.
     #[serde(default = "default_close_to_tray")]
     pub close_to_tray: bool,
+    /// Ask GitHub once at startup whether a newer release exists.
+    #[serde(default = "default_check_updates")]
+    pub check_updates: bool,
+}
+
+fn default_check_updates() -> bool {
+    true
 }
 
 fn default_close_to_tray() -> bool {
@@ -112,6 +119,7 @@ impl Settings {
             categories: Vec::new(),
             theme: default_theme(),
             close_to_tray: default_close_to_tray(),
+            check_updates: default_check_updates(),
         };
         let Ok(contents) = fs::read(path) else {
             return LoadedSettings {
@@ -1161,6 +1169,59 @@ fn set_close_to_tray(
     set_close_to_tray_of(state.inner(), enabled)
 }
 
+#[tauri::command]
+fn set_check_updates(
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+) -> Result<Settings, IpcError> {
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    settings.check_updates = enabled;
+    settings
+        .save(&state.settings_path)
+        .map_err(IpcError::from)?;
+    Ok(settings.clone())
+}
+
+/// Opens the GitHub release page for a version in the default browser.
+/// The URL is built here from a validated version, never taken from the UI.
+#[tauri::command]
+fn open_release_page(version: String) -> Result<(), IpcError> {
+    let valid = !version.is_empty()
+        && version.len() <= 32
+        && version
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.');
+    if !valid {
+        return Err(IpcError::new("invalid_input", "not a version number"));
+    }
+    let url = format!("https://github.com/AnonBOTpl/ANOVA/releases/tag/v{version}");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(&url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(&url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(&url);
+        command
+    };
+    command.spawn().map_err(|error| {
+        IpcError::new("internal", format!("could not open {url}: {error}"))
+    })?;
+    Ok(())
+}
+
 /// Brings the main window back from the tray.
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -1432,6 +1493,8 @@ pub fn run() {
             set_download_dir,
             set_theme,
             set_close_to_tray,
+            set_check_updates,
+            open_release_page,
             diagnostics
         ])
         .build(tauri::generate_context!())
@@ -1515,6 +1578,7 @@ mod tests {
                 categories: Vec::new(),
                 theme: default_theme(),
             close_to_tray: default_close_to_tray(),
+            check_updates: default_check_updates(),
             }),
             totals_path: dir.join("totals.json"),
             totals: Mutex::new(Totals::default()),

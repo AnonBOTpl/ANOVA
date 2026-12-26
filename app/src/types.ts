@@ -129,6 +129,8 @@ export interface SettingsDto {
   theme: string;
   /** Closing the window hides it to the tray; transfers keep running. */
   closeToTray: boolean;
+  /** Ask GitHub at startup whether a newer release exists. */
+  checkUpdates: boolean;
 }
 
 /** One line of the window's own log, shown in the bottom panel. */

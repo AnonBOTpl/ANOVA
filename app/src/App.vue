@@ -28,6 +28,8 @@ import {
   type SelectionState,
 } from "./task-selection";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
+import { fetchNewerVersion } from "./update";
+import { version as appVersion } from "../package.json";
 import type {
   ActivityEventDto,
   AddOutcomeDto,
@@ -47,6 +49,7 @@ const tasks = ref<TaskDto[]>([]);
 const sequence = ref(0);
 const limits = ref<LimitsDto>({ downloadBps: 0, uploadBps: 0 });
 const settings = ref<SettingsDto | null>(null);
+const newerVersion = ref<string | null>(null);
 const theme = ref<ThemeId>(DEFAULT_THEME);
 const selection = ref<SelectionState>(emptySelection());
 const addMode = ref<"magnet" | "torrent" | null>(null);
@@ -463,6 +466,19 @@ async function saveCloseToTray(enabled: boolean): Promise<void> {
   });
 }
 
+async function saveCheckUpdates(enabled: boolean): Promise<void> {
+  await run("set_check_updates", async () => {
+    settings.value = await invoke<SettingsDto>("set_check_updates", { enabled });
+  });
+}
+
+function openReleasePage(): void {
+  if (!newerVersion.value) return;
+  void invoke("open_release_page", { version: newerVersion.value }).catch(
+    (error: unknown) => pushLog(`update: ${describeError(error)}`, true),
+  );
+}
+
 async function saveDownloadDir(path: string): Promise<void> {
   await run("set_download_dir", async () => {
     settings.value = await invoke<SettingsDto>("set_download_dir", { path });
@@ -835,6 +851,12 @@ onMounted(async () => {
     settings.value = await invoke<SettingsDto>("settings");
     theme.value = applyTheme(settings.value.theme);
     cacheTheme(theme.value);
+    if (settings.value.checkUpdates) {
+      // Fire and forget: a failed check is silence, never a startup error.
+      void fetchNewerVersion(appVersion).then((found) => {
+        newerVersion.value = found;
+      });
+    }
     const diagnostics = await invoke<DiagnosticsDto>("diagnostics");
     for (const warning of diagnostics.warnings) pushLog(`start: ${warning}`, true);
     await refresh();
@@ -853,6 +875,13 @@ onUnmounted(() => {
 <template>
   <div class="app">
     <TitleBar />
+    <div v-if="newerVersion" class="update-banner" role="status">
+      <span>{{ t("Dostępna ANOVA") }} {{ newerVersion }}</span>
+      <button type="button" @click="openReleasePage">{{ t("Zobacz wydanie") }}</button>
+      <button type="button" class="update-dismiss" :aria-label="t('Zamknij')" @click="newerVersion = null">
+        ×
+      </button>
+    </div>
     <header class="toolbar">
       <div class="tools" role="toolbar" :aria-label="t('Zadania')">
         <div class="add-menu">
@@ -1099,6 +1128,7 @@ onUnmounted(() => {
       @download-dir="saveDownloadDir"
       @categories="saveCategories"
       @close-to-tray="saveCloseToTray"
+      @check-updates="saveCheckUpdates"
     />
 
     <div
