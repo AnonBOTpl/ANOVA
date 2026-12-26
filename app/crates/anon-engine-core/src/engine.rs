@@ -186,6 +186,8 @@ pub struct EngineService<B: Backend> {
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
     /// Shared with the event pump, which merges tracker alerts into it.
     tracker_statuses: TrackerStatuses,
+    /// Task display names cached from metadata events.
+    names: Arc<Mutex<HashMap<TaskId, String>>>,
     activity: Activity,
     moves: Moves,
     closed: AtomicBool,
@@ -213,6 +215,7 @@ impl<B: Backend> EngineService<B> {
         let bus = Arc::new(EventBus::new());
         let previews = Arc::new(Mutex::new(HashMap::new()));
         let tracker_statuses: TrackerStatuses = Arc::new(Mutex::new(HashMap::new()));
+        let names: Arc<Mutex<HashMap<TaskId, String>>> = Arc::new(Mutex::new(HashMap::new()));
         let activity: Activity = Arc::new(Mutex::new(ActivityLog::new()));
         let moves: Moves = Arc::new(Mutex::new(HashMap::new()));
         let (sink, receiver) = mpsc::unbounded_channel();
@@ -221,6 +224,7 @@ impl<B: Backend> EngineService<B> {
             Arc::clone(&bus),
             Arc::clone(&previews),
             Arc::clone(&tracker_statuses),
+            Arc::clone(&names),
             Arc::clone(&activity),
             Arc::clone(&moves),
             receiver,
@@ -234,6 +238,7 @@ impl<B: Backend> EngineService<B> {
             limits: Mutex::new(limits),
             previews,
             tracker_statuses,
+            names,
             activity,
             moves,
             closed: AtomicBool::new(false),
@@ -1553,7 +1558,21 @@ impl<B: Backend> EngineService<B> {
         Ok(())
     }
 
-    async fn snapshot_impl(&self) -> Result<Snapshot, EngineError> {
+    /// Snapshot with the file list of at most one task. Polling every
+    /// task's files each second made thousand-file torrents stutter:
+    /// the actor rebuilt every file entry, IPC serialized them and the
+    /// UI rebuilt the tree, all for tasks nobody was looking at.
+    pub async fn snapshot_for(
+        &self,
+        files_for: Option<&TaskId>,
+    ) -> Result<Snapshot, EngineError> {
+        self.snapshot_impl(files_for).await
+    }
+
+    async fn snapshot_impl(
+        &self,
+        files_for: Option<&TaskId>,
+    ) -> Result<Snapshot, EngineError> {
         self.ensure_running()?;
         // Read the sequence first: an event published while the tasks are being
         // collected must be ahead of this snapshot, so the subscriber refetches
@@ -1568,6 +1587,25 @@ impl<B: Backend> EngineService<B> {
                 .get(&record.task_id)
                 .map(|state| state.target.clone());
             let status = self.backend.status(&record.task_id).await?;
+            let want_files = files_for == Some(&record.task_id);
+            let files = if want_files && status.is_some() {
+                let files = self.backend.files(&record.task_id).await?;
+                if let Some(first) = files.first() {
+                    self.names
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(record.task_id.clone(), display_name(&first.path));
+                }
+                files
+            } else {
+                Vec::new()
+            };
+            let name = self
+                .names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&record.task_id)
+                .cloned();
             let task = match status {
                 Some(status) => TorrentSnapshot {
                     task_id: record.task_id.clone(),
@@ -1581,7 +1619,8 @@ impl<B: Backend> EngineService<B> {
                     sequential: record.advanced.sequential,
                     category: record.category.clone(),
                     paused: record.paused,
-                    files: self.backend.files(&record.task_id).await?,
+                    name: name.clone(),
+                    files,
                     downloaded_bytes: status.downloaded_bytes,
                     uploaded_bytes: status.uploaded_bytes,
                     // libtorrent's rate is a trailing average: after pause it
@@ -1609,6 +1648,7 @@ impl<B: Backend> EngineService<B> {
                     sequential: record.advanced.sequential,
                     category: record.category.clone(),
                     paused: record.paused,
+                    name,
                     files: Vec::new(),
                     downloaded_bytes: 0,
                     uploaded_bytes: 0,
@@ -1689,10 +1729,21 @@ impl<B: Backend> EngineService<B> {
 /// The sink is unbounded on the adapter side so the session thread never
 /// blocks on a slow subscriber; the bus itself is bounded and reports
 /// `Lagged` instead of stalling.
+/// Torrent display name from its first file path: the top folder, or the
+/// file itself for single-file torrents.
+fn display_name(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    match normalized.split_once('/') {
+        Some((root, _)) if !root.is_empty() => root.to_owned(),
+        _ => normalized,
+    }
+}
+
 async fn forward_backend_events(
     bus: Arc<EventBus>,
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
     tracker_statuses: TrackerStatuses,
+    names: Arc<Mutex<HashMap<TaskId, String>>>,
     activity: Activity,
     moves: Moves,
     mut receiver: mpsc::UnboundedReceiver<BackendEvent>,
@@ -1731,6 +1782,12 @@ async fn forward_backend_events(
         };
         let kind = match event {
             BackendEvent::MetadataReceived { task_id, files } => {
+                if let Some(first) = files.first() {
+                    names
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(task_id.clone(), display_name(&first.path));
+                }
                 record(
                     Some(&task_id),
                     ActivityCategory::Task,
@@ -2267,7 +2324,7 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
     }
 
     fn snapshot(&self) -> EngineFuture<'_, Snapshot> {
-        Box::pin(self.snapshot_impl())
+        Box::pin(self.snapshot_impl(None))
     }
 
     fn subscribe(&self) -> EventStream {
@@ -3472,12 +3529,15 @@ mod tests {
         let files = engine.files(&outcome.task_id).await.expect("files");
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].size, 4_194_304);
-        assert_eq!(
-            engine.snapshot().await.expect("snapshot").tasks[0]
-                .files
-                .len(),
-            2
-        );
+        // Plain snapshots carry no file lists; the selected task's
+        // list arrives through snapshot_for, with the cached name.
+        assert!(engine.snapshot().await.expect("snapshot").tasks[0].files.is_empty());
+        let selected = engine
+            .snapshot_for(Some(&outcome.task_id))
+            .await
+            .expect("snapshot_for");
+        assert_eq!(selected.tasks[0].files.len(), 2);
+        assert_eq!(selected.tasks[0].name.as_deref(), Some("bundle"));
 
         match engine.files(&TaskId::generate().expect("random")).await {
             Err(EngineError::NotFound { .. }) => {}

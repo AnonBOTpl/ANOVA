@@ -217,18 +217,36 @@ const selectionSync = new SelectionSync({
 });
 
 function applySnapshot(value: SnapshotDto): void {
+  // Snapshots carry files only for the selected task; keep the last
+  // known list of the others so titles and counts do not flicker.
+  const previous = new Map(tasks.value.map((task) => [task.taskId, task]));
+  const merged = value.tasks.map((task) => {
+    const old = previous.get(task.taskId);
+    return task.files.length === 0 && old && old.files.length > 0
+      ? { ...task, files: old.files, name: task.name ?? old.name }
+      : task;
+  });
   // A poll can answer with a snapshot taken before the last set_selection.
   // Keep the user's newer choice visible until the engine catches up.
-  tasks.value = selectionSync.overlay(value.tasks);
+  tasks.value = selectionSync.overlay(merged);
   sequence.value = value.sequence;
   limits.value = value.limits;
   activity.value = value.activity ?? [];
 }
 
+// Files arrive only for the selected task, so a selection change
+// needs a fresh snapshot even when nothing is transferring.
+watch(
+  () => selection.value.active,
+  (active, previous) => {
+    if (active && active !== previous) scheduleRefresh();
+  },
+);
+
 async function refresh(): Promise<void> {
   refreshing = true;
   try {
-    applySnapshot(await snapshot());
+    applySnapshot(await snapshot(selection.value.active));
   } finally {
     refreshing = false;
   }

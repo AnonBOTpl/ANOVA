@@ -85,8 +85,9 @@ export function currentWindow(): WindowHandle {
   return bridge().window.getCurrentWindow();
 }
 
-export async function snapshot(): Promise<SnapshotDto> {
-  return invoke<SnapshotDto>("snapshot");
+/** File lists ride along only for the selected task. */
+export async function snapshot(taskId?: string | null): Promise<SnapshotDto> {
+  return invoke<SnapshotDto>("snapshot", { taskId: taskId ?? null });
 }
 
 /** Subscribes to the first snapshot and the stream of engine events. */

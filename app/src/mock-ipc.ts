@@ -24,6 +24,7 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "taskId" | "state">): Ta
     sequential: false,
     category: null,
     paused: false,
+    name: null,
     files: [],
     downloadedBytes: 0,
     uploadedBytes: 0,

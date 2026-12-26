@@ -1283,9 +1283,15 @@ fn status(
         Err(error) => return Err(error),
     };
     let status = handle.status(0).map_err(map_engine_error)?;
-    let files = collect_files(&handle)?;
-    let has_metadata = !files.is_empty();
-    let any_selected = files.iter().any(|file| file.selected);
+    // Not collect_files: status is polled every second for every task,
+    // and rebuilding thousands of file entries (paths, piece ranges)
+    // just to answer these two questions stalled the actor.
+    let info = handle.torrent_file().map_err(map_engine_error)?;
+    let has_metadata = info.is_some();
+    let any_selected = info.is_some_and(|info| {
+        info.files()
+            .any(|file| handle.file_priority(file.index()).value() != 0)
+    });
     let downloaded_bytes = status.total_payload_download().max(0) as u64;
     let reported = map_state(status.state());
     let state = if has_metadata

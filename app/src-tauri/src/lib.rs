@@ -346,8 +346,23 @@ fn current_download_dir(state: &AppState) -> PathBuf {
 
 /// The command body. Kept separate from the `#[tauri::command]` wrapper so it
 /// can be tested without a window.
+#[cfg(test)]
 async fn snapshot_of(state: &AppState) -> Result<SnapshotDto, IpcError> {
-    let snapshot = state.engine.snapshot().await.map_err(IpcError::from)?;
+    snapshot_for_task(state, None).await
+}
+
+/// Snapshot carrying the file list of the selected task only; polling
+/// every task's files each second stalled thousand-file torrents.
+async fn snapshot_for_task(
+    state: &AppState,
+    task_id: Option<&str>,
+) -> Result<SnapshotDto, IpcError> {
+    let files_for = task_id.map(parse_task_id).transpose()?;
+    let snapshot = state
+        .engine
+        .snapshot_for(files_for.as_ref())
+        .await
+        .map_err(IpcError::from)?;
     let mut dto = SnapshotDto::from(snapshot);
     let totals = state.totals.lock().unwrap_or_else(PoisonError::into_inner);
     for task in &mut dto.tasks {
@@ -367,7 +382,11 @@ async fn snapshot_of(state: &AppState) -> Result<SnapshotDto, IpcError> {
 /// rather than a path, so the window cannot use it to open arbitrary locations.
 async fn open_task_folder_of(state: &AppState, task_id: &str) -> Result<(), IpcError> {
     let task_id = parse_task_id(task_id)?;
-    let snapshot = state.engine.snapshot().await.map_err(IpcError::from)?;
+    let snapshot = state
+        .engine
+        .snapshot_for(Some(&task_id))
+        .await
+        .map_err(IpcError::from)?;
     let task = snapshot
         .tasks
         .iter()
@@ -446,8 +465,11 @@ fn fold_session_totals(state: &AppState, snapshot: &Snapshot) {
 }
 
 #[tauri::command]
-async fn snapshot(state: tauri::State<'_, AppState>) -> Result<SnapshotDto, IpcError> {
-    snapshot_of(state.inner()).await
+async fn snapshot(
+    state: tauri::State<'_, AppState>,
+    task_id: Option<String>,
+) -> Result<SnapshotDto, IpcError> {
+    snapshot_for_task(state.inner(), task_id.as_deref()).await
 }
 
 /// Largest `.torrent` the window may hand over; real files are far smaller.

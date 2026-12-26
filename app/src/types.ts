@@ -39,6 +39,8 @@ export interface TaskDto {
   sequential: boolean;
   category: string | null;
   paused: boolean;
+  /** Display name; files arrive only for the selected task. */
+  name: string | null;
   files: FileDto[];
   downloadedBytes: number;
   uploadedBytes: number;

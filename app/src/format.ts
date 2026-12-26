@@ -185,6 +185,7 @@ export function taskMeta(task: TaskDto): string {
  * so the short task id is the only honest label.
  */
 export function taskTitle(task: TaskDto): string {
+  if (task.name) return task.name;
   const first = task.files[0];
   if (!first) return task.taskId.slice(0, 16);
   const normalized = first.path.replace(/\\/g, "/");

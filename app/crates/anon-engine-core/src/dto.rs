@@ -390,6 +390,9 @@ pub struct TorrentSnapshot {
     pub sequential: bool,
     pub category: Option<String>,
     pub paused: bool,
+    /// Display name cached from metadata; lets snapshots skip the file
+    /// list of every task except the selected one.
+    pub name: Option<String>,
     pub files: Vec<FileEntry>,
     pub downloaded_bytes: u64,
     pub uploaded_bytes: u64,
@@ -551,6 +554,7 @@ mod tests {
             sequential: false,
             category: None,
             paused: false,
+            name: None,
             files: Vec::new(),
             downloaded_bytes: wanted_done_bytes,
             uploaded_bytes: 0,
