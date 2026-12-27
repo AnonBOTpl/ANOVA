@@ -3,6 +3,7 @@
 //! It records what the service asked for and can fail or block deliberately,
 //! so the service's ordering and cleanup can be tested without libtorrent.
 
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -45,6 +46,7 @@ pub(crate) struct FakeBackend {
     files: Mutex<Vec<FileEntry>>,
     status: Mutex<Option<BackendStatus>>,
     limits: Mutex<SessionLimits>,
+    ip_filter: Mutex<Vec<(IpAddr, IpAddr)>>,
     selection: Mutex<Vec<u32>>,
     advanced: Mutex<AdvancedOptions>,
     torrent_limits: Mutex<TorrentLimits>,
@@ -67,6 +69,7 @@ impl FakeBackend {
             files: Mutex::new(Vec::new()),
             status: Mutex::new(None),
             limits: Mutex::new(SessionLimits::unlimited()),
+            ip_filter: Mutex::new(Vec::new()),
             selection: Mutex::new(Vec::new()),
             advanced: Mutex::new(AdvancedOptions::default()),
             torrent_limits: Mutex::new(TorrentLimits::default()),
@@ -95,6 +98,10 @@ impl FakeBackend {
 
     pub(crate) fn limits(&self) -> SessionLimits {
         *self.limits.lock().expect("fake lock")
+    }
+
+    pub(crate) fn ip_filter(&self) -> Vec<(IpAddr, IpAddr)> {
+        self.ip_filter.lock().expect("fake lock").clone()
     }
 
     pub(crate) fn selection(&self) -> Vec<u32> {
@@ -353,6 +360,12 @@ impl Backend for FakeBackend {
     fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()> {
         self.record("set_session_limits");
         *self.limits.lock().expect("fake lock") = limits;
+        Box::pin(async { Ok(()) })
+    }
+
+    fn set_ip_filter(&self, ranges: Vec<(IpAddr, IpAddr)>) -> EngineFuture<'_, ()> {
+        self.record("set_ip_filter");
+        *self.ip_filter.lock().expect("fake lock") = ranges;
         Box::pin(async { Ok(()) })
     }
 

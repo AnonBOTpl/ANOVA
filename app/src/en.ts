@@ -317,5 +317,21 @@ export default {
  "Znaleziony przez PEX": "Found via PEX",
  "Znaleziony przez DHT": "Found via DHT",
  "Połączenie szyfrowane": "Encrypted connection",
- "Transport µTP": "µTP transport"
+ "Transport µTP": "µTP transport",
+ "Kopiuj IP": "Copy IP",
+ "Zbanuj IP": "Ban IP",
+ "Zbanowane adresy IP": "Banned IP addresses",
+ "Otwórz listę banów": "Open the ban list",
+ "Zbanowanych adresów": "Banned addresses",
+ "Lista banów to plik tekstowy bans.txt: jedno IP na linię, komentarze po #. Zmiany działają bez restartu, a odbanowanie to usunięcie linii. Prawy klik na uczestniku dopisuje jego IP.": "The ban list is a plain text file, bans.txt: one IP per line, # comments. Changes apply without a restart, and unbanning means deleting the line. Right-clicking a peer appends its IP.",
+ "Nie udało się zbanować IP": "Could not ban the IP",
+ "Nie udało się skopiować IP": "Could not copy the IP",
+ "Nie udało się wczytać listy banów": "Could not load the ban list",
+ "Nie udało się otworzyć listy banów": "Could not open the ban list",
+ "Zbanowano IP": "Banned IP",
+ "Odbanowano IP": "Unbanned IP",
+ "Pominięto błędne linie w bans.txt": "Skipped invalid lines in bans.txt",
+ "Przeładowano listę banów z bans.txt, zbanowanych adresów": "Reloaded the ban list from bans.txt, banned addresses",
+ "Nie udało się wczytać bans.txt": "Could not read bans.txt",
+ "Nie udało się zastosować listy banów": "Could not apply the ban list"
 };

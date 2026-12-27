@@ -1076,6 +1076,36 @@ async fn peers(
     Ok(peers.into_iter().map(PeerDto::from).collect())
 }
 
+/// Bans one peer IP for the whole session; returns the full ban list.
+/// The address lands in `bans.txt` and is reapplied at startup.
+#[tauri::command]
+async fn ban_peer(state: tauri::State<'_, AppState>, ip: String) -> Result<Vec<String>, IpcError> {
+    state.engine.ban_peer(&ip).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+async fn unban_peer(state: tauri::State<'_, AppState>, ip: String) -> Result<Vec<String>, IpcError> {
+    state.engine.unban_peer(&ip).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+async fn list_bans(state: tauri::State<'_, AppState>) -> Result<Vec<String>, IpcError> {
+    state.engine.list_bans().await.map_err(IpcError::from)
+}
+
+/// Opens `bans.txt` in the default text editor, creating it with its
+/// header comment first when it does not exist yet. The path comes
+/// from the engine state, never from the window.
+#[tauri::command]
+async fn open_bans_file(state: tauri::State<'_, AppState>) -> Result<(), IpcError> {
+    let path = state.engine.bans_file().await.map_err(IpcError::from)?;
+    std::process::Command::new("explorer.exe")
+        .arg(&path)
+        .spawn()
+        .map_err(|error| IpcError::new("engine", format!("nie udało się otworzyć: {error}")))?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn set_selection(
     state: tauri::State<'_, AppState>,
@@ -1652,6 +1682,10 @@ pub fn run() {
             remove,
             files,
             peers,
+            ban_peer,
+            unban_peer,
+            list_bans,
+            open_bans_file,
             set_selection,
             set_torrent_limits,
             set_session_limits,

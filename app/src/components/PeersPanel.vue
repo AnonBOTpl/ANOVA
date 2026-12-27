@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "../i18n";
-import { formatBytes, formatSpeed } from "../format";
+import { describeError, formatBytes, formatSpeed } from "../format";
 import { invoke } from "../ipc";
 import {
   DEFAULT_PEER_SORT,
@@ -250,17 +250,72 @@ function resetColumns(): void {
 
 function onWindowPointerDown(event: PointerEvent): void {
   const target = event.target as HTMLElement;
-  if (!target.closest(".context-menu")) columnMenu.value = null;
+  if (!target.closest(".context-menu")) {
+    columnMenu.value = null;
+    peerMenu.value = null;
+  }
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (event.key === "Escape") columnMenu.value = null;
+  if (event.key === "Escape") {
+    columnMenu.value = null;
+    peerMenu.value = null;
+  }
 }
 
 onMounted(() => {
   window.addEventListener("pointerdown", onWindowPointerDown);
   window.addEventListener("keydown", onWindowKeydown);
 });
+
+/* ------------------------------------------------------------------ */
+/* Row menu: copy the IP, or ban it for the whole session. The ban is  */
+/* durable (bans.json) and managed in Settings; here it is one click   */
+/* on the peer that annoyed you.                                       */
+/* ------------------------------------------------------------------ */
+
+const peerMenu = ref<{ x: number; y: number; ip: string } | null>(null);
+const actionError = ref<string | null>(null);
+
+function onRowContextMenu(peer: PeerDto, event: MouseEvent): void {
+  event.preventDefault();
+  if (!peer.ip) return;
+  columnMenu.value = null;
+  peerMenu.value = {
+    x: Math.min(event.clientX, window.innerWidth - 230),
+    y: Math.min(event.clientY, window.innerHeight - 120),
+    ip: peer.ip,
+  };
+}
+
+async function copyPeerIp(): Promise<void> {
+  const ip = peerMenu.value?.ip;
+  peerMenu.value = null;
+  if (!ip) return;
+  try {
+    if (!navigator.clipboard) throw new Error("clipboard unavailable");
+    await navigator.clipboard.writeText(ip);
+    actionError.value = null;
+  } catch (error) {
+    actionError.value = `${t("Nie udało się skopiować IP")}: ${describeError(error)}`;
+  }
+}
+
+async function banPeerIp(): Promise<void> {
+  const ip = peerMenu.value?.ip;
+  peerMenu.value = null;
+  if (!ip) return;
+  try {
+    await invoke<string[]>("ban_peer", { ip });
+    actionError.value = null;
+    // Drop the banned rows now; the next poll tells the truth either way
+    // (a peer the filter does not disconnect reappears within a second).
+    peers.value = peers.value.filter((peer) => peer.ip !== ip);
+    emit("count", peers.value.length);
+  } catch (error) {
+    actionError.value = `${t("Nie udało się zbanować IP")}: ${describeError(error)}`;
+  }
+}
 
 function progressLabel(peer: PeerDto): string {
   return `${(peer.progressPermille / 10).toLocaleString("pl-PL", {
@@ -272,6 +327,7 @@ function progressLabel(peer: PeerDto): string {
 
 <template>
   <div class="peers-pane">
+    <p v-if="actionError" class="peer-action-error">{{ actionError }}</p>
     <p v-if="!task" class="empty">{{ t("Wybierz zadanie w tabeli.") }}</p>
     <p v-else-if="task.paused" class="empty">
       {{ t("Zadanie jest wstrzymane — brak połączonych uczestników.") }}
@@ -322,6 +378,7 @@ function progressLabel(peer: PeerDto): string {
           :key="`${peer.ip}:${peer.port}`"
           class="peer-row"
           :style="{ gridTemplateColumns: gridTemplate }"
+          @contextmenu="onRowContextMenu(peer, $event)"
         >
           <span v-for="key in visibleColumns" :key="key" class="peer-cell">
             <template v-if="key === 'ip'">{{ peer.ip || "—" }}</template>
@@ -356,6 +413,20 @@ function progressLabel(peer: PeerDto): string {
           </span>
         </li>
       </ul>
+    </div>
+    <div
+      v-if="peerMenu"
+      class="context-menu"
+      role="menu"
+      :style="{ left: `${peerMenu.x}px`, top: `${peerMenu.y}px` }"
+      @click.stop
+    >
+      <button type="button" role="menuitem" @click="copyPeerIp">
+        {{ t("Kopiuj IP") }} {{ peerMenu.ip }}
+      </button>
+      <button type="button" role="menuitem" class="danger" @click="banPeerIp">
+        {{ t("Zbanuj IP") }}
+      </button>
     </div>
     <div
       v-if="columnMenu"

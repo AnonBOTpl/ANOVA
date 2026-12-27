@@ -10,6 +10,7 @@ use std::pin::Pin;
 
 mod activity;
 mod backend;
+mod bans;
 mod dto;
 mod engine;
 mod error;
@@ -30,6 +31,7 @@ pub use activity::{
     ActivityEvent, ActivityLevel, ActivityLog,
 };
 pub use backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
+pub use bans::{BanStore, ParsedBans, parse_ban_ip, parse_bans_text};
 pub use dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEvent, EngineEventKind,
     FileEntry, FilePriority, FileSelection, Peer, PeerFlagState, PreviewSnapshot, PreviewStart,

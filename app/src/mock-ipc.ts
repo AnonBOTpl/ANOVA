@@ -201,6 +201,7 @@ let settings: SettingsDto = {
 };
 
 let sequence = 0;
+let bannedIps: string[] = ["192.0.2.99"];
 
 const mockNow = Math.floor(Date.now() / 1000);
 let activityId = 0;
@@ -300,6 +301,20 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
           uploadedBytes: 8 * 1024 * 1024,
         },
       ] as T;
+    case "open_bans_file":
+      return undefined as T;
+    case "list_bans":
+      return [...bannedIps] as T;
+    case "ban_peer": {
+      const ip = String(args?.ip ?? "").trim();
+      if (ip && !bannedIps.includes(ip)) bannedIps = [...bannedIps, ip];
+      return [...bannedIps] as T;
+    }
+    case "unban_peer": {
+      const ip = String(args?.ip ?? "");
+      bannedIps = bannedIps.filter((banned) => banned !== ip);
+      return [...bannedIps] as T;
+    }
     case "settings":
       return structuredClone(settings) as T;
     case "diagnostics":

@@ -284,7 +284,9 @@ fn parse(contents: &[u8], path: &Path) -> Result<Vec<TaskRecord>, EngineError> {
     Ok(file.tasks)
 }
 
-fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), EngineError> {
+/// Atomic replace shared with the ban list: write `<file>.tmp`, flush,
+/// rename over the previous file.
+pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), EngineError> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);

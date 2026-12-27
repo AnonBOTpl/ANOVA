@@ -17,6 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::activity::{ActivityCategory, ActivityLevel, ActivityLog};
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
+use crate::bans::{BanStore, parse_ban_ip};
 use crate::dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEventKind, FileEntry,
     FileSelection, Peer, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot, Tracker,
@@ -111,6 +112,23 @@ pub trait TorrentEngine {
     /// Peers connected to the task right now; empty while paused.
     fn peers<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<Peer>>;
 
+    /// Bans one IP address for the whole session and every later start.
+    /// Returns the full ban list after the change; banning an already
+    /// banned address is a no-op that returns the same list.
+    fn ban_peer<'a>(&'a self, ip: &'a str) -> EngineFuture<'a, Vec<String>>;
+
+    /// Lifts one ban. Returns the full list; unbanning an address that
+    /// was not banned is a no-op.
+    fn unban_peer<'a>(&'a self, ip: &'a str) -> EngineFuture<'a, Vec<String>>;
+
+    /// The durable ban list, canonical IP text in ban order. The file
+    /// is re-read first when it changed on disk.
+    fn list_bans(&self) -> EngineFuture<'_, Vec<String>>;
+
+    /// Path of `bans.txt`, created with a header comment when missing,
+    /// so the shell can open it in the default editor.
+    fn bans_file(&self) -> EngineFuture<'_, PathBuf>;
+
     fn set_selection<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -167,6 +185,20 @@ struct MoveState {
 /// In-flight moves, shared with the event pump.
 type Moves = Arc<Mutex<HashMap<TaskId, MoveState>>>;
 
+/// Activity text for skipped `bans.txt` lines: the first few verbatim,
+/// so the user can find them in the file, then a count of the rest.
+fn invalid_bans_message(invalid: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let mut message = format!(
+        "Pominięto błędne linie w bans.txt: {}",
+        invalid[..invalid.len().min(SHOWN)].join(", ")
+    );
+    if invalid.len() > SHOWN {
+        message.push_str(&format!(" (+{})", invalid.len() - SHOWN));
+    }
+    message
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -184,6 +216,10 @@ pub struct EngineService<B: Backend> {
     bus: Arc<EventBus>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
     limits: Mutex<SessionLimits>,
+    /// Durable IP bans. A tokio mutex because a ban holds it across the
+    /// backend call that applies the new filter, so two changes cannot
+    /// apply out of order.
+    bans: tokio::sync::Mutex<BanStore>,
     /// Preview handles: known to the session, never to the task store. Shared
     /// with the event pump so preview alerts never look like task alerts.
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
@@ -214,7 +250,11 @@ impl<B: Backend> EngineService<B> {
     ) -> Result<EngineService<B>, EngineError> {
         let state_dir = state_dir.as_ref().to_path_buf();
         let registry = TaskRegistry::open(&state_dir)?;
+        let (bans, invalid_bans) = BanStore::open(&state_dir)?;
         backend.set_session_limits(limits).await?;
+        // The filter goes in before `restore` attaches any task, so a
+        // banned peer cannot slip in during startup.
+        backend.set_ip_filter(bans.ranges()).await?;
         let bus = Arc::new(EventBus::new());
         let previews = Arc::new(Mutex::new(HashMap::new()));
         let tracker_statuses: TrackerStatuses = Arc::new(Mutex::new(HashMap::new()));
@@ -232,20 +272,30 @@ impl<B: Backend> EngineService<B> {
             Arc::clone(&moves),
             receiver,
         ));
-        Ok(EngineService {
+        let service = EngineService {
             backend,
             registry,
             state_dir,
             bus,
             pump: Mutex::new(Some(pump)),
             limits: Mutex::new(limits),
+            bans: tokio::sync::Mutex::new(bans),
             previews,
             tracker_statuses,
             names,
             activity,
             moves,
             closed: AtomicBool::new(false),
-        })
+        };
+        if !invalid_bans.is_empty() {
+            service.record_activity(
+                None,
+                ActivityCategory::Peer,
+                ActivityLevel::Warning,
+                invalid_bans_message(&invalid_bans),
+            );
+        }
+        Ok(service)
     }
 
     #[cfg(test)]
@@ -1490,6 +1540,112 @@ impl<B: Backend> EngineService<B> {
         self.backend.peers(task_id).await
     }
 
+    async fn ban_peer_impl(&self, ip: &str) -> Result<Vec<String>, EngineError> {
+        self.ensure_running()?;
+        let ip = parse_ban_ip(ip)?;
+        let mut bans = self.bans.lock().await;
+        if !bans.add(ip)? {
+            return Ok(bans.list());
+        }
+        // Persisted first, then applied; if the session refuses the new
+        // filter, the durable list rolls back so the file never promises
+        // a ban the running session does not enforce.
+        if let Err(error) = self.backend.set_ip_filter(bans.ranges()).await {
+            let _ = bans.remove(ip);
+            return Err(error);
+        }
+        let list = bans.list();
+        drop(bans);
+        self.record_activity(
+            None,
+            ActivityCategory::Peer,
+            ActivityLevel::Info,
+            format!("Zbanowano IP {ip}"),
+        );
+        Ok(list)
+    }
+
+    async fn unban_peer_impl(&self, ip: &str) -> Result<Vec<String>, EngineError> {
+        self.ensure_running()?;
+        let ip = parse_ban_ip(ip)?;
+        let mut bans = self.bans.lock().await;
+        if !bans.remove(ip)? {
+            return Ok(bans.list());
+        }
+        if let Err(error) = self.backend.set_ip_filter(bans.ranges()).await {
+            let _ = bans.add(ip);
+            return Err(error);
+        }
+        let list = bans.list();
+        drop(bans);
+        self.record_activity(
+            None,
+            ActivityCategory::Peer,
+            ActivityLevel::Info,
+            format!("Odbanowano IP {ip}"),
+        );
+        Ok(list)
+    }
+
+    async fn list_bans_impl(&self) -> Result<Vec<String>, EngineError> {
+        self.ensure_running()?;
+        self.refresh_bans().await;
+        Ok(self.bans.lock().await.list())
+    }
+
+    async fn bans_file_impl(&self) -> Result<PathBuf, EngineError> {
+        self.ensure_running()?;
+        self.bans.lock().await.ensure_file()
+    }
+
+    /// Picks up a hand edit of `bans.txt`. Called from the snapshot
+    /// poll (about once a second while the window is open), which is
+    /// the simplest reliable watcher: a stamp check, no extra thread.
+    /// Failures land in the activity log and never fail the snapshot.
+    async fn refresh_bans(&self) {
+        let mut bans = self.bans.lock().await;
+        let invalid = match bans.reload_if_changed() {
+            Ok(None) => return,
+            Ok(Some(invalid)) => invalid,
+            Err(error) => {
+                drop(bans);
+                self.record_activity(
+                    None,
+                    ActivityCategory::Error,
+                    ActivityLevel::Warning,
+                    format!("Nie udało się wczytać bans.txt: {error}"),
+                );
+                return;
+            }
+        };
+        let ranges = bans.ranges();
+        let count = ranges.len();
+        drop(bans);
+        if let Err(error) = self.backend.set_ip_filter(ranges).await {
+            self.record_activity(
+                None,
+                ActivityCategory::Error,
+                ActivityLevel::Warning,
+                format!("Nie udało się zastosować listy banów: {error}"),
+            );
+            return;
+        }
+        self.record_activity(
+            None,
+            ActivityCategory::Peer,
+            ActivityLevel::Info,
+            format!("Przeładowano listę banów z bans.txt, zbanowanych adresów: {count}"),
+        );
+        if !invalid.is_empty() {
+            self.record_activity(
+                None,
+                ActivityCategory::Peer,
+                ActivityLevel::Warning,
+                invalid_bans_message(&invalid),
+            );
+        }
+    }
+
     async fn set_selection_impl(
         &self,
         task_id: &TaskId,
@@ -1583,6 +1739,8 @@ impl<B: Backend> EngineService<B> {
         files_for: Option<&TaskId>,
     ) -> Result<Snapshot, EngineError> {
         self.ensure_running()?;
+        // A hand edit of bans.txt applies on the next snapshot poll.
+        self.refresh_bans().await;
         // Read the sequence first: an event published while the tasks are being
         // collected must be ahead of this snapshot, so the subscriber refetches
         // instead of silently missing the change.
@@ -2345,6 +2503,22 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
         Box::pin(self.peers_impl(task_id))
     }
 
+    fn ban_peer<'a>(&'a self, ip: &'a str) -> EngineFuture<'a, Vec<String>> {
+        Box::pin(self.ban_peer_impl(ip))
+    }
+
+    fn unban_peer<'a>(&'a self, ip: &'a str) -> EngineFuture<'a, Vec<String>> {
+        Box::pin(self.unban_peer_impl(ip))
+    }
+
+    fn list_bans(&self) -> EngineFuture<'_, Vec<String>> {
+        Box::pin(self.list_bans_impl())
+    }
+
+    fn bans_file(&self) -> EngineFuture<'_, PathBuf> {
+        Box::pin(self.bans_file_impl())
+    }
+
     fn set_selection<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -2447,6 +2621,95 @@ mod tests {
             downloaded: 0,
             pieces: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn ip_bans_are_applied_persisted_and_reapplied_at_startup() {
+        let dir = temp_dir("engine-ip-bans");
+        let engine = service(&dir, FakeBackend::new(key(40))).await;
+        assert!(engine.list_bans().await.expect("empty list").is_empty());
+
+        let list = engine.ban_peer("203.0.113.7").await.expect("ban v4");
+        assert_eq!(list, vec!["203.0.113.7"]);
+        // The mapped spelling is the same ban, not a second one.
+        let list = engine
+            .ban_peer("::ffff:203.0.113.7")
+            .await
+            .expect("duplicate ban");
+        assert_eq!(list, vec!["203.0.113.7"]);
+        let list = engine.ban_peer("2001:db8::1").await.expect("ban v6");
+        assert_eq!(list, vec!["203.0.113.7", "2001:db8::1"]);
+        assert_eq!(
+            engine.backend().ip_filter().len(),
+            2,
+            "the session filter carries both bans"
+        );
+        assert!(engine.ban_peer("not-an-ip").await.is_err());
+        assert!(engine.ban_peer("0.0.0.0").await.is_err());
+
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert!(
+            snapshot
+                .activity
+                .iter()
+                .any(|entry| entry.message == "Zbanowano IP 203.0.113.7"),
+            "a manual ban lands in the activity log: {:?}",
+            snapshot.activity
+        );
+        engine.shutdown().await.expect("shutdown");
+        drop(engine);
+
+        // A fresh service on the same state dir reapplies the filter
+        // before any task is restored.
+        let engine = service(&dir, FakeBackend::new(key(40))).await;
+        assert_eq!(
+            engine.list_bans().await.expect("restored list"),
+            vec!["203.0.113.7", "2001:db8::1"]
+        );
+        assert_eq!(engine.backend().ip_filter().len(), 2);
+
+        let list = engine.unban_peer("203.0.113.7").await.expect("unban");
+        assert_eq!(list, vec!["2001:db8::1"]);
+        assert_eq!(engine.backend().ip_filter().len(), 1);
+        let list = engine
+            .unban_peer("203.0.113.7")
+            .await
+            .expect("unban again is a no-op");
+        assert_eq!(list, vec!["2001:db8::1"]);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_hand_edit_of_bans_txt_applies_on_the_next_snapshot() {
+        let dir = temp_dir("engine-bans-hand-edit");
+        let engine = service(&dir, FakeBackend::new(key(41))).await;
+        engine.ban_peer("203.0.113.7").await.expect("ban");
+
+        // The user replaces the file by hand: old ban gone, new one in,
+        // one broken line that must be skipped and reported.
+        std::fs::write(
+            dir.join("bans.txt"),
+            "# moje\n198.51.100.23\nto-nie-ip\n",
+        )
+        .expect("hand edit");
+        let snapshot = engine.snapshot().await.expect("snapshot reloads");
+        assert_eq!(
+            engine.list_bans().await.expect("list"),
+            vec!["198.51.100.23"]
+        );
+        assert_eq!(engine.backend().ip_filter().len(), 1);
+        assert!(
+            snapshot
+                .activity
+                .iter()
+                .any(|entry| entry.message.contains("bans.txt")
+                    && entry.message.contains("to-nie-ip")),
+            "the broken line is reported: {:?}",
+            snapshot.activity
+        );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

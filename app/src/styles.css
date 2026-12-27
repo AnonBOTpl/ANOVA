@@ -2260,6 +2260,18 @@ body.panel-resize {
   letter-spacing: 0.04em;
 }
 
+.peer-action-error {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--bad);
+}
+
+/* Ban list note in Settings. */
+.ban-error {
+  margin: 0;
+  color: var(--bad);
+}
+
 .twisty {
   display: inline-grid;
   place-items: center;

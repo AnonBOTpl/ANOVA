@@ -14,6 +14,11 @@ minor versions.
 - Peers tab in the details panel: connected peers of the selected task
   with IP, port, connection type, flags, client, progress, rates and
   totals, in sortable, resizable columns.
+- Ban a peer IP from the Peers tab (right-click a row). Bans live in
+  a plain text `bans.txt` (one IP per line, `#` comments) that
+  Settings opens in your editor; hand edits apply without a restart,
+  invalid lines are skipped and reported in the activity log, and
+  unbanning is deleting the line.
 
 ### Fixed
 

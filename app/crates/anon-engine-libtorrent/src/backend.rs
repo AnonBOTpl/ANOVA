@@ -8,7 +8,7 @@
 //! port or a diagnostic peer connection) while the engine service owns
 //! another handle. The session thread stops when the last clone is dropped.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -303,6 +303,10 @@ impl Backend for LibtorrentBackend {
 
     fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()> {
         Box::pin(self.roundtrip(move |reply| Command::SetSessionLimits { limits, reply }))
+    }
+
+    fn set_ip_filter(&self, ranges: Vec<(IpAddr, IpAddr)>) -> EngineFuture<'_, ()> {
+        Box::pin(self.roundtrip(move |reply| Command::SetIpFilter { ranges, reply }))
     }
 
     fn shutdown(&self) -> EngineFuture<'_, ()> {

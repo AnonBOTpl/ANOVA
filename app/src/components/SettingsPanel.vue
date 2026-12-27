@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { t, lang, setLang } from "../i18n";
-import { computed, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import DialogFrame from "./DialogFrame.vue";
 import { THEMES, themeById, type ThemeId } from "../theme";
 import { invoke } from "../ipc";
+import { describeError } from "../format";
 import type { SettingsDto } from "../types";
 // Single source of truth for the version: bumped by scripts/set-version.ps1
 // together with tauri.conf.json and Cargo.toml.
@@ -75,6 +76,40 @@ function saveDownloadDir(): void {
   const path = downloadDir.value.trim();
   if (!path) return;
   emit("download-dir", path);
+}
+
+/* Banned peer IPs live in bans.txt, a plain text file the user edits
+   by hand; Settings only opens it and shows how many addresses it
+   holds. The count polls while the dialog is open, so an edit in the
+   editor shows up here without reopening Settings. */
+const bansCount = ref<number | null>(null);
+const bansError = ref<string | null>(null);
+let bansTimer: number | null = null;
+
+async function loadBansCount(): Promise<void> {
+  try {
+    bansCount.value = (await invoke<string[]>("list_bans")).length;
+    bansError.value = null;
+  } catch (error) {
+    bansError.value = `${t("Nie udało się wczytać listy banów")}: ${describeError(error)}`;
+  }
+}
+
+onMounted(() => {
+  void loadBansCount();
+  bansTimer = window.setInterval(() => void loadBansCount(), 2000);
+});
+onUnmounted(() => {
+  if (bansTimer !== null) window.clearInterval(bansTimer);
+});
+
+async function openBansFile(): Promise<void> {
+  try {
+    await invoke("open_bans_file");
+    bansError.value = null;
+  } catch (error) {
+    bansError.value = `${t("Nie udało się otworzyć listy banów")}: ${describeError(error)}`;
+  }
 }
 </script>
 
@@ -174,6 +209,23 @@ function saveDownloadDir(): void {
           <option value="pl">{{ t("Polski") }}</option>
           <option value="en">English</option>
         </select>
+      </div>
+      <div class="section">
+        <h3>{{ t("Zbanowane adresy IP") }}</h3>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button type="button" @click="openBansFile">{{ t("Otwórz listę banów") }}</button>
+          <span v-if="bansCount !== null" class="hint">
+            {{ t("Zbanowanych adresów") }}: {{ bansCount }}
+          </span>
+        </div>
+        <p v-if="bansError" class="ban-error">{{ bansError }}</p>
+        <p class="hint">
+          {{
+            t(
+              "Lista banów to plik tekstowy bans.txt: jedno IP na linię, komentarze po #. Zmiany działają bez restartu, a odbanowanie to usunięcie linii. Prawy klik na uczestniku dopisuje jego IP.",
+            )
+          }}
+        </p>
       </div>
       <div class="section">
         <h3>{{ t("Kategorie") }}</h3>

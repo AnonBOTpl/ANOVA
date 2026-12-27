@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,8 +24,8 @@ use anon_engine_core::{
     TrackerUpdateKind, peer_flag_letters, peer_is_connected,
 };
 use rbtorrent::{
-    AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
-    TorrentHandle,
+    AddTorrentParams, Alert, DownloadPriority, IpFilter, RemoveFlags, Session, SettingsPack,
+    TorrentFlags, TorrentHandle,
 };
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::oneshot;
@@ -126,6 +126,10 @@ pub(crate) enum Command {
     },
     SetSessionLimits {
         limits: SessionLimits,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
+    SetIpFilter {
+        ranges: Vec<(IpAddr, IpAddr)>,
         reply: oneshot::Sender<Result<(), EngineError>>,
     },
     ListenPort {
@@ -788,6 +792,9 @@ async fn handle(
             reply,
         } => {
             let _ = reply.send(apply_session_limits(session, &mut state.limits, new_limits));
+        }
+        Command::SetIpFilter { ranges, reply } => {
+            let _ = reply.send(apply_ip_filter(session, &ranges));
         }
         Command::ListenPort { reply } => {
             let _ = reply.send(listen_port(session));
@@ -1493,6 +1500,20 @@ fn apply_engine_limits(session: &Session, download: i32, upload: i32) -> Result<
         .download_rate_limit(download)
         .upload_rate_limit(upload);
     session.apply_settings(&settings).map_err(map_engine_error)
+}
+
+/// Rebuilds the session IP filter from every blocked range (bans.txt
+/// singles plus ipfilter.dat ranges) and applies it at once. This is
+/// the ban filter (`set_ip_filter`), not the peer-class filter from
+/// `config.rs` that puts LAN peers under the rate limits; the two are
+/// independent in libtorrent. An empty list is a fresh filter that
+/// allows everyone again.
+fn apply_ip_filter(session: &Session, ranges: &[(IpAddr, IpAddr)]) -> Result<(), EngineError> {
+    let mut filter = IpFilter::new().map_err(map_engine_error)?;
+    for (first, last) in ranges {
+        filter.add_rule(*first, *last, true).map_err(map_engine_error)?;
+    }
+    session.set_ip_filter(&filter).map_err(map_engine_error)
 }
 
 /// Sums the payload counters of every attached torrent and feeds the governor.

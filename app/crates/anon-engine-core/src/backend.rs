@@ -5,6 +5,8 @@
 //! happens behind this trait, but the result is a [`TorrentKey`], never an
 //! engine handle.
 
+use std::net::IpAddr;
+
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::activity::{ActivityCategory, ActivityLevel};
@@ -213,6 +215,13 @@ pub trait Backend: Send + Sync + 'static {
     fn status<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Option<BackendStatus>>;
 
     fn set_session_limits(&self, limits: SessionLimits) -> EngineFuture<'_, ()>;
+
+    /// Replaces the session IP filter with exactly these blocked
+    /// ranges (single-address ranges for bans, wider ones from an
+    /// ipfilter file); an empty list lets everyone in again. Applied
+    /// at startup and after every change, so the filter always matches
+    /// the files the user edits.
+    fn set_ip_filter(&self, ranges: Vec<(IpAddr, IpAddr)>) -> EngineFuture<'_, ()>;
 
     fn shutdown(&self) -> EngineFuture<'_, ()>;
 }
