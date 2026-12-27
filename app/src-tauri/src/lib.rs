@@ -98,6 +98,11 @@ pub struct Settings {
     /// maximized window does not come back small after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowGeometry>,
+    /// Last app version whose release notes the user has seen (or the
+    /// version of the first start). Missing means first start: the
+    /// current version is recorded without showing the changelog banner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -140,6 +145,7 @@ impl Settings {
             check_updates: default_check_updates(),
             ipfilter_path: None,
             window: None,
+            last_seen_version: None,
         };
         let Ok(contents) = fs::read(path) else {
             return LoadedSettings {
@@ -1322,6 +1328,65 @@ fn set_check_updates(
     Ok(settings.clone())
 }
 
+#[tauri::command]
+fn set_last_seen_version(
+    state: tauri::State<'_, AppState>,
+    version: String,
+) -> Result<Settings, IpcError> {
+    let valid = !version.is_empty()
+        && version.len() <= 32
+        && version
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.');
+    if !valid {
+        return Err(IpcError::new("invalid_input", "not a version number"));
+    }
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    settings.last_seen_version = Some(version);
+    settings
+        .save(&state.settings_path)
+        .map_err(IpcError::from)?;
+    Ok(settings.clone())
+}
+
+/// Opens an https link from the release notes in the default browser.
+/// Only https is accepted, so note text cannot launch local programs.
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), IpcError> {
+    if !url.starts_with("https://") || url.len() > 2048 {
+        return Err(IpcError::new("invalid_input", "not an https url"));
+    }
+    open_url(&url)
+}
+
+fn open_url(url: &str) -> Result<(), IpcError> {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command.spawn().map_err(|error| {
+        IpcError::new("internal", format!("could not open {url}: {error}"))
+    })?;
+    Ok(())
+}
+
 /// Opens the GitHub release page for a version in the default browser.
 /// The URL is built here from a validated version, never taken from the UI.
 #[tauri::command]
@@ -1335,28 +1400,7 @@ fn open_release_page(version: String) -> Result<(), IpcError> {
         return Err(IpcError::new("invalid_input", "not a version number"));
     }
     let url = format!("https://github.com/AnonBOTpl/ANOVA/releases/tag/v{version}");
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = std::process::Command::new("explorer");
-        command.arg(&url);
-        command
-    };
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = std::process::Command::new("open");
-        command.arg(&url);
-        command
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = {
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(&url);
-        command
-    };
-    command.spawn().map_err(|error| {
-        IpcError::new("internal", format!("could not open {url}: {error}"))
-    })?;
-    Ok(())
+    open_url(&url)
 }
 
 /// Brings the main window back from the tray.
@@ -1767,6 +1811,8 @@ pub fn run() {
             set_theme,
             set_close_to_tray,
             set_check_updates,
+            set_last_seen_version,
+            open_external_url,
             open_release_page,
             diagnostics
         ])
@@ -1854,6 +1900,7 @@ mod tests {
                 check_updates: default_check_updates(),
                 ipfilter_path: None,
                 window: None,
+                last_seen_version: None,
             }),
             totals_path: dir.join("totals.json"),
             totals: Mutex::new(Totals::default()),

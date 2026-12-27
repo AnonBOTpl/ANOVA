@@ -28,7 +28,12 @@ import {
   type SelectionState,
 } from "./task-selection";
 import { applyTheme, cacheTheme, cachedTheme, DEFAULT_THEME, type ThemeId } from "./theme";
-import { fetchNewerVersion } from "./update";
+import {
+  fetchNewerVersion,
+  fetchReleaseNotes,
+  renderMarkdownLite,
+  shouldShowChangelog,
+} from "./update";
 import { version as appVersion } from "../package.json";
 import type {
   ActivityEventDto,
@@ -50,6 +55,11 @@ const sequence = ref(0);
 const limits = ref<LimitsDto>({ downloadBps: 0, uploadBps: 0 });
 const settings = ref<SettingsDto | null>(null);
 const newerVersion = ref<string | null>(null);
+/** Set after an update until the changelog banner/dialog is closed. */
+const updatedToVersion = ref<string | null>(null);
+const changelogOpen = ref(false);
+const changelogNotes = ref<string | null>(null);
+const changelogLoading = ref(false);
 const theme = ref<ThemeId>(DEFAULT_THEME);
 const selection = ref<SelectionState>(emptySelection());
 const addMode = ref<"magnet" | "torrent" | null>(null);
@@ -503,6 +513,43 @@ function openReleasePage(): void {
   );
 }
 
+/** Records the running version as seen; the banner never returns for it. */
+function markVersionSeen(): void {
+  updatedToVersion.value = null;
+  changelogOpen.value = false;
+  void invoke<SettingsDto>("set_last_seen_version", { version: appVersion })
+    .then((saved) => {
+      settings.value = saved;
+    })
+    .catch((error: unknown) => pushLog(`update: ${describeError(error)}`, true));
+}
+
+async function openChangelog(): Promise<void> {
+  changelogOpen.value = true;
+  changelogNotes.value = null;
+  changelogLoading.value = true;
+  changelogNotes.value = await fetchReleaseNotes(appVersion);
+  changelogLoading.value = false;
+}
+
+/** Links in the notes open in the browser, never inside the app window. */
+function onChangelogClick(event: MouseEvent): void {
+  const anchor = (event.target as HTMLElement).closest("a[data-external]");
+  if (!anchor) return;
+  event.preventDefault();
+  const url = anchor.getAttribute("data-external");
+  if (!url) return;
+  void invoke("open_external_url", { url }).catch((error: unknown) =>
+    pushLog(`update: ${describeError(error)}`, true),
+  );
+}
+
+function openCurrentReleasePage(): void {
+  void invoke("open_release_page", { version: appVersion }).catch(
+    (error: unknown) => pushLog(`update: ${describeError(error)}`, true),
+  );
+}
+
 async function saveDownloadDir(path: string): Promise<void> {
   await run("set_download_dir", async () => {
     settings.value = await invoke<SettingsDto>("set_download_dir", { path });
@@ -873,6 +920,14 @@ onMounted(async () => {
   await run("start", async () => {
     disposers = await subscribe(applySnapshot, onEngineEvent);
     settings.value = await invoke<SettingsDto>("settings");
+    if (!settings.value.lastSeenVersion) {
+      // First start: record the version silently, no changelog banner.
+      settings.value = await invoke<SettingsDto>("set_last_seen_version", {
+        version: appVersion,
+      });
+    } else if (shouldShowChangelog(settings.value.lastSeenVersion, appVersion)) {
+      updatedToVersion.value = appVersion;
+    }
     theme.value = applyTheme(settings.value.theme);
     cacheTheme(theme.value);
     if (settings.value.checkUpdates) {
@@ -899,6 +954,13 @@ onUnmounted(() => {
 <template>
   <div class="app">
     <TitleBar />
+    <div v-if="updatedToVersion" class="update-banner" role="status">
+      <span>{{ t("Zaktualizowano do") }} {{ updatedToVersion }}</span>
+      <button type="button" @click="openChangelog">{{ t("Zobacz, co nowego") }}</button>
+      <button type="button" class="update-dismiss" :aria-label="t('Zamknij')" @click="markVersionSeen">
+        ×
+      </button>
+    </div>
     <div v-if="newerVersion" class="update-banner" role="status">
       <span>{{ t("Dostępna ANOVA") }} {{ newerVersion }}</span>
       <button type="button" @click="openReleasePage">{{ t("Zobacz wydanie") }}</button>
@@ -1142,6 +1204,31 @@ onUnmounted(() => {
       @already-added="onAlreadyAdded"
     />
 
+    <div v-if="changelogOpen" class="overlay" @click.self="markVersionSeen">
+      <div class="dialog changelog" role="dialog" aria-modal="true">
+        <h2>{{ t("Co nowego w ANOVA") }} {{ appVersion }}</h2>
+        <div class="form">
+          <p v-if="changelogLoading" class="hint">{{ t("Wczytywanie…") }}</p>
+          <div
+            v-else-if="changelogNotes"
+            class="changelog-notes"
+            @click="onChangelogClick"
+            v-html="renderMarkdownLite(changelogNotes)"
+          ></div>
+          <p v-else class="hint">
+            {{ t("Nie udało się pobrać notatek wydania.") }}
+            <button type="button" @click="openCurrentReleasePage">
+              {{ t("Zobacz wydanie") }}
+            </button>
+          </p>
+          <div class="dialog-actions">
+            <button type="button" class="primary" @click="markVersionSeen">
+              {{ t("Zamknij") }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
     <SettingsPanel
       v-if="settingsOpen && settings"
       :settings="settings"

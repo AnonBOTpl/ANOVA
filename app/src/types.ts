@@ -154,6 +154,8 @@ export interface SettingsDto {
   checkUpdates: boolean;
   /** Chosen eMule-style ipfilter.dat blocklist, if any. */
   ipfilterPath: string | null;
+  /** Last version whose release notes were seen; null on first start. */
+  lastSeenVersion: string | null;
 }
 
 /** One line of the window's own log, shown in the bottom panel. */

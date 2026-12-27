@@ -9,6 +9,13 @@ minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- After an update, a banner offers the release notes of the new
+  version ("Updated to X.Y.Z — see what's new"), fetched from GitHub
+  Releases and shown in a dialog. Closing it records the version as
+  seen; a first install stays silent.
+
 ### Fixed
 
 - The per-file fragment bar is gone: Files now shows a plain progress

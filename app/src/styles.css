@@ -2130,6 +2130,48 @@ body.panel-resize {
   margin-left: auto;
 }
 
+.dialog.changelog {
+  width: 640px;
+}
+
+.changelog-notes {
+  max-height: 55vh;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.changelog-notes h3,
+.changelog-notes h4,
+.changelog-notes h5,
+.changelog-notes h6 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+.changelog-notes p {
+  margin: 6px 0;
+}
+
+.changelog-notes ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.changelog-notes li {
+  margin: 3px 0;
+}
+
+.changelog-notes code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+.changelog-notes a {
+  color: var(--accent);
+}
+
 .file-progress {
   display: flex;
   align-items: center;
