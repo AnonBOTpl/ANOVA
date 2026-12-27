@@ -17,6 +17,10 @@ const props = defineProps<{
   task: TaskDto | null;
 }>();
 
+const emit = defineEmits<{
+  (event: "count", count: number): void;
+}>();
+
 const peers = ref<PeerDto[]>([]);
 const loaded = ref(false);
 let timer: number | null = null;
@@ -33,6 +37,7 @@ async function poll(): Promise<void> {
     if (props.task?.taskId === taskId) {
       peers.value = next;
       loaded.value = true;
+      emit("count", next.length);
     }
   } catch {
     // A failed poll keeps the last list; the next tick retries.

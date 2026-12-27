@@ -34,7 +34,7 @@ pub use dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEvent, EngineEventKind,
     FileEntry, FilePriority, FileSelection, Peer, PeerFlagState, PreviewSnapshot, PreviewStart,
     Snapshot, TorrentSnapshot, Tracker, TrackerState, TrackerStatus, TrackerStatusUpdate,
-    TrackerUpdateKind, peer_flag_letters, validate_trackers,
+    TrackerUpdateKind, peer_flag_letters, peer_is_connected, validate_trackers,
 };
 pub use engine::{EngineService, TorrentEngine};
 pub use error::EngineError;

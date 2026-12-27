@@ -46,6 +46,15 @@ const emit = defineEmits<{
 }>();
 
 const tab = ref<"files" | "summary" | "trackers" | "peers" | "activity">("files");
+// The Peers badge follows the filtered list once it has loaded; before
+// that it shows the snapshot's connected-peer count.
+const peersListCount = ref<number | null>(null);
+watch(
+  () => props.task?.taskId,
+  () => {
+    peersListCount.value = null;
+  },
+);
 
 // Activity filters: calm by default, peers/pieces opt-in.
 const activityCategories = ref<Set<ActivityCategory>>(new Set(DEFAULT_ACTIVITY_CATEGORIES));
@@ -249,7 +258,7 @@ function applyLimits(): void {
         role="tab"
         :aria-selected="tab === 'peers'"
         @click="tab = 'peers'"
-      >{{ t("Uczestnicy") }}<span class="count">{{ task?.peers ?? 0 }}</span>
+      >{{ t("Uczestnicy") }}<span class="count">{{ peersListCount ?? task?.peers ?? 0 }}</span>
       </button>
       <button
         type="button"
@@ -435,7 +444,7 @@ function applyLimits(): void {
     </div>
 
     <div v-else-if="tab === 'peers'" class="panel-scroll">
-      <PeersPanel :task="task" />
+      <PeersPanel :task="task" @count="peersListCount = $event" />
     </div>
 
     <div v-else class="activity-pane">

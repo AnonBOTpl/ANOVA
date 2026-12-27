@@ -21,7 +21,7 @@ use anon_engine_core::{
     ActivityCategory, ActivityLevel, AdvancedOptions, BackendAddRequest, BackendEvent,
     BackendStatus, EngineError, EngineState, FileEntry, Peer, PeerFlagState, SessionLimits,
     TaskId, TorrentKey, TorrentLimits, TorrentSource, TorrentState, Tracker, TrackerStatusUpdate,
-    TrackerUpdateKind, peer_flag_letters,
+    TrackerUpdateKind, peer_flag_letters, peer_is_connected,
 };
 use rbtorrent::{
     AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -427,7 +427,7 @@ fn relay_alerts(
             if let Alert::PeerInfo(info) = &alert {
                 captured_peers = Some((
                     task_id.clone(),
-                    info.peers().iter().map(peer_from_info).collect(),
+                    info.peers().iter().filter_map(peer_from_info).collect(),
                 ));
             }
             continue;
@@ -1232,7 +1232,9 @@ async fn peers(
 }
 
 /// One libtorrent peer-info snapshot as the domain peer the UI shows.
-fn peer_from_info(info: &rbtorrent::PeerInfo) -> Peer {
+/// Peers still dialing or handshaking are dropped: the tab lists only
+/// connected peers.
+fn peer_from_info(info: &rbtorrent::PeerInfo) -> Option<Peer> {
     let flags = info.flags();
     let source = info.source();
     let state = PeerFlagState {
@@ -1251,6 +1253,9 @@ fn peer_from_info(info: &rbtorrent::PeerInfo) -> Peer {
         from_dht: source.contains(rbtorrent::PeerSourceFlags::DHT),
         from_pex: source.contains(rbtorrent::PeerSourceFlags::PEX),
     };
+    if !peer_is_connected(&state) {
+        return None;
+    }
     let connection = if info
         .connection_type()
         .contains(rbtorrent::ConnectionType::WEB_SEED)
@@ -1265,7 +1270,7 @@ fn peer_from_info(info: &rbtorrent::PeerInfo) -> Peer {
         "BT"
     };
     let endpoint = info.remote_endpoint();
-    Peer {
+    Some(Peer {
         ip: endpoint.map(|addr| addr.ip().to_string()).unwrap_or_default(),
         port: endpoint.map(|addr| addr.port()).unwrap_or(0),
         connection: connection.to_owned(),
@@ -1276,7 +1281,7 @@ fn peer_from_info(info: &rbtorrent::PeerInfo) -> Peer {
         upload_rate: info.payload_up_speed().max(0) as u32,
         downloaded_bytes: info.total_download().max(0) as u64,
         uploaded_bytes: info.total_upload().max(0) as u64,
-    }
+    })
 }
 
 fn set_file_priorities(

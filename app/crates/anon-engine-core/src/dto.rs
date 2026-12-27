@@ -314,6 +314,15 @@ pub fn peer_flag_letters(state: &PeerFlagState) -> String {
     letters.join(" ")
 }
 
+/// Whether the peer connection is established.
+///
+/// libtorrent's peer-info list also carries peers still dialing or
+/// handshaking (flag "?", no client, 0% progress); the Peers tab shows
+/// only connected peers, like qBittorrent.
+pub fn peer_is_connected(state: &PeerFlagState) -> bool {
+    !state.handshake && !state.connecting
+}
+
 pub fn validate_trackers(trackers: &[Tracker]) -> Result<(), EngineError> {
     let mut seen = HashSet::new();
     for tracker in trackers {
@@ -883,5 +892,26 @@ mod tests {
             ..PeerFlagState::default()
         };
         assert_eq!(peer_flag_letters(&state), "");
+    }
+
+    #[test]
+    fn only_established_peers_count_as_connected() {
+        let established = PeerFlagState {
+            outgoing: true,
+            ..PeerFlagState::default()
+        };
+        assert!(peer_is_connected(&established));
+        let handshaking = PeerFlagState {
+            handshake: true,
+            outgoing: true,
+            ..PeerFlagState::default()
+        };
+        assert!(!peer_is_connected(&handshaking));
+        let connecting = PeerFlagState {
+            connecting: true,
+            outgoing: true,
+            ..PeerFlagState::default()
+        };
+        assert!(!peer_is_connected(&connecting));
     }
 }
