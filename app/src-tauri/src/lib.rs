@@ -1512,6 +1512,14 @@ fn save_geometry_values(
 /// Builds and runs the window. Called once from `main`.
 pub fn run() {
     tauri::Builder::default()
+        // Single instance first: a second launch (e.g. from the Start menu
+        // while ANOVA sits in the tray) restores this window instead of
+        // opening another copy with its own engine session. The app takes
+        // no command-line arguments, so there is nothing to forward yet;
+        // when magnet/.torrent arguments arrive, handle them here.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_dir = app.path().app_data_dir()?;

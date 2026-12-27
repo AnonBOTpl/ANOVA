@@ -9,6 +9,12 @@ minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- Launching ANOVA again while it is already running (for example in
+  the tray) now brings the existing window back instead of opening a
+  second copy.
+
 ## [0.12.0] - 2026-12-26
 
 ### Added
