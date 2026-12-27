@@ -32,9 +32,7 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
 > oficjalnej strony Releases powyżej, wybierz **Więcej informacji →
 > Uruchom mimo to**.
 
-> **Status: 0.13.0.** Wersje przed 1.0.0 są
-> przedpremierowe, więc zachowanie może się jeszcze zmieniać między
-> wersjami.
+> **Status: 1.0.0.** Pierwsze stabilne wydanie.
 
 ## 📸 Zrzuty ekranu
 

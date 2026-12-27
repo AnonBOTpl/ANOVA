@@ -31,8 +31,7 @@ changed in each version.
 > for a new, unsigned installer. If you downloaded it from the official
 > Releases page above, choose **More info → Run anyway** to continue.
 
-> **Status: 0.13.0.** Versions before 1.0.0 are
-> pre-release, so behaviour may still change between minor versions.
+> **Status: 1.0.0.** The first stable release.
 
 ## 📸 Screenshots
 

@@ -4,10 +4,11 @@ All notable changes to ANOVA are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and ANOVA follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Versions before 1.0.0 are pre-release: behaviour may still change between
-minor versions.
+## [1.0.0] - 2026-12-27
 
-## [Unreleased]
+ANOVA 1.0.0: the first stable release. Peers and IP bans, tray and
+update checks, polished screenshots and a social preview, plus the
+fixes below.
 
 ### Added
 
