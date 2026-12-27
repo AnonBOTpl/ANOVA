@@ -198,6 +198,7 @@ let settings: SettingsDto = {
   theme: "grafit",
   closeToTray: true,
   checkUpdates: true,
+  ipfilterPath: null,
 };
 
 let sequence = 0;
@@ -301,6 +302,16 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
           uploadedBytes: 8 * 1024 * 1024,
         },
       ] as T;
+    case "pick_ipfilter_file":
+      return "D:\\Archiwum\\ipfilter.dat" as T;
+    case "set_ipfilter_file":
+      settings = {
+        ...settings,
+        ipfilterPath: typeof args?.path === "string" ? args.path : null,
+      };
+      return (settings.ipfilterPath ? 12345 : 0) as T;
+    case "ipfilter_count":
+      return (settings.ipfilterPath ? 12345 : 0) as T;
     case "open_bans_file":
       return undefined as T;
     case "list_bans":

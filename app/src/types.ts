@@ -154,6 +154,8 @@ export interface SettingsDto {
   closeToTray: boolean;
   /** Ask GitHub at startup whether a newer release exists. */
   checkUpdates: boolean;
+  /** Chosen eMule-style ipfilter.dat blocklist, if any. */
+  ipfilterPath: string | null;
 }
 
 /** One line of the window's own log, shown in the bottom panel. */

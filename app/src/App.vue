@@ -490,6 +490,12 @@ async function saveCheckUpdates(enabled: boolean): Promise<void> {
   });
 }
 
+/** The Settings panel already saved it through the shell; keep the
+    local copy in step so reopening shows the same path. */
+function noteIpfilterPath(path: string | null): void {
+  if (settings.value) settings.value = { ...settings.value, ipfilterPath: path };
+}
+
 function openReleasePage(): void {
   if (!newerVersion.value) return;
   void invoke("open_release_page", { version: newerVersion.value }).catch(
@@ -1147,6 +1153,7 @@ onUnmounted(() => {
       @categories="saveCategories"
       @close-to-tray="saveCloseToTray"
       @check-updates="saveCheckUpdates"
+      @ipfilter-path="noteIpfilterPath"
     />
 
     <div

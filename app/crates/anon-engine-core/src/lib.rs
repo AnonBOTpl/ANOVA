@@ -17,6 +17,7 @@ mod error;
 mod events;
 #[cfg(test)]
 mod fake;
+mod ipfilter;
 mod limits;
 mod registry;
 mod state;
@@ -41,6 +42,7 @@ pub use dto::{
 pub use engine::{EngineService, TorrentEngine};
 pub use error::EngineError;
 pub use events::{EventStream, EventStreamError};
+pub use ipfilter::{IpFilterFile, ParsedIpFilter, parse_ipfilter_text};
 pub use limits::{MAX_LIMIT_BPS, SessionLimits, TorrentLimits, validate_limit_bps};
 pub use registry::{AddDecision, TaskRegistry};
 pub use state::{EngineState, TorrentState};

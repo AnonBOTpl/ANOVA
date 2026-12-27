@@ -20,6 +20,7 @@ const emit = defineEmits<{
   (event: "categories", categories: SettingsDto["categories"]): void;
   (event: "close-to-tray", enabled: boolean): void;
   (event: "check-updates", enabled: boolean): void;
+  (event: "ipfilter-path", path: string | null): void;
 }>();
 
 const downloadDir = ref(props.settings.downloadDir);
@@ -83,12 +84,15 @@ function saveDownloadDir(): void {
    holds. The count polls while the dialog is open, so an edit in the
    editor shows up here without reopening Settings. */
 const bansCount = ref<number | null>(null);
+const ipfilterCount = ref<number | null>(null);
+const ipfilterPath = ref<string | null>(props.settings.ipfilterPath);
 const bansError = ref<string | null>(null);
 let bansTimer: number | null = null;
 
 async function loadBansCount(): Promise<void> {
   try {
     bansCount.value = (await invoke<string[]>("list_bans")).length;
+    ipfilterCount.value = await invoke<number>("ipfilter_count");
     bansError.value = null;
   } catch (error) {
     bansError.value = `${t("Nie udało się wczytać listy banów")}: ${describeError(error)}`;
@@ -102,6 +106,25 @@ onMounted(() => {
 onUnmounted(() => {
   if (bansTimer !== null) window.clearInterval(bansTimer);
 });
+
+async function pickIpfilterFile(): Promise<void> {
+  const picked = await invoke<string | null>("pick_ipfilter_file", {
+    start: ipfilterPath.value,
+  }).catch(() => null);
+  if (!picked) return;
+  await applyIpfilterPath(picked);
+}
+
+async function applyIpfilterPath(path: string | null): Promise<void> {
+  try {
+    ipfilterCount.value = await invoke<number>("set_ipfilter_file", { path });
+    ipfilterPath.value = path;
+    emit("ipfilter-path", path);
+    bansError.value = null;
+  } catch (error) {
+    bansError.value = `${t("Nie udało się wczytać ipfilter.dat")}: ${describeError(error)}`;
+  }
+}
 
 async function openBansFile(): Promise<void> {
   try {
@@ -216,11 +239,30 @@ async function openBansFile(): Promise<void> {
             {{ t("Zbanowanych adresów") }}: {{ bansCount }}
           </span>
         </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button type="button" @click="pickIpfilterFile">
+            {{ t("Wybierz plik ipfilter.dat") }}
+          </button>
+          <button v-if="ipfilterPath" type="button" @click="applyIpfilterPath(null)">
+            {{ t("Wyczyść") }}
+          </button>
+          <span v-if="ipfilterPath && ipfilterCount !== null" class="hint">
+            {{ t("Reguł ipfilter") }}: {{ ipfilterCount }}
+          </span>
+        </div>
+        <p v-if="ipfilterPath" class="hint ban-path" :title="ipfilterPath">{{ ipfilterPath }}</p>
         <p v-if="bansError" class="ban-error">{{ bansError }}</p>
         <p class="hint">
           {{
             t(
               "Lista banów to plik tekstowy bans.txt: jedno IP na linię, komentarze po #. Zmiany działają bez restartu, a odbanowanie to usunięcie linii. Prawy klik na uczestniku dopisuje jego IP.",
+            )
+          }}
+        </p>
+        <p class="hint">
+          {{
+            t(
+              "Plik ipfilter.dat (format eMule, jak w qBittorrent) dokłada zakresy adresów do tego samego filtra; poziom poniżej 127 blokuje.",
             )
           }}
         </p>

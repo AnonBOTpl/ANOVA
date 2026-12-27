@@ -2295,6 +2295,12 @@ body.panel-resize {
   color: var(--bad);
 }
 
+.ban-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .twisty {
   display: inline-grid;
   place-items: center;

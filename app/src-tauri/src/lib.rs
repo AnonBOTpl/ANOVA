@@ -90,6 +90,10 @@ pub struct Settings {
     /// Ask GitHub once at startup whether a newer release exists.
     #[serde(default = "default_check_updates")]
     pub check_updates: bool,
+    /// Chosen eMule-style `ipfilter.dat` blocklist, if any. Its ranges
+    /// join `bans.txt` in the session IP filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipfilter_path: Option<String>,
     /// Last window geometry (physical pixels), restored at startup so a
     /// maximized window does not come back small after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -134,6 +138,7 @@ impl Settings {
             theme: default_theme(),
             close_to_tray: default_close_to_tray(),
             check_updates: default_check_updates(),
+            ipfilter_path: None,
             window: None,
         };
         let Ok(contents) = fs::read(path) else {
@@ -1106,6 +1111,59 @@ async fn open_bans_file(state: tauri::State<'_, AppState>) -> Result<(), IpcErro
     Ok(())
 }
 
+/// Chooses (or clears) the `ipfilter.dat` blocklist: the engine loads
+/// it into the session filter first, and only then is the path saved,
+/// so settings never point at a file the filter refused. Returns the
+/// number of blocking ranges.
+#[tauri::command]
+async fn set_ipfilter_file(
+    state: tauri::State<'_, AppState>,
+    path: Option<String>,
+) -> Result<usize, IpcError> {
+    let count = state
+        .engine
+        .set_ipfilter_file(path.clone().map(PathBuf::from))
+        .await
+        .map_err(IpcError::from)?;
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    settings.ipfilter_path = path;
+    settings.save(&state.settings_path).map_err(IpcError::from)?;
+    Ok(count)
+}
+
+#[tauri::command]
+async fn ipfilter_count(state: tauri::State<'_, AppState>) -> Result<usize, IpcError> {
+    state.engine.ipfilter_count().await.map_err(IpcError::from)
+}
+
+/// Native file picker for the blocklist, like the folder picker.
+#[tauri::command]
+async fn pick_ipfilter_file(
+    app: tauri::AppHandle,
+    start: Option<String>,
+) -> Result<Option<String>, IpcError> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("Wybierz plik ipfilter.dat")
+        .add_filter("ipfilter.dat", &["dat", "txt"]);
+    if let Some(dir) = start
+        .as_deref()
+        .and_then(|path| Path::new(path).parent())
+        .filter(|dir| dir.is_dir())
+    {
+        builder = builder.set_directory(dir);
+    }
+    let picked = tokio::task::spawn_blocking(move || builder.blocking_pick_file())
+        .await
+        .map_err(|error| IpcError::new("engine", format!("file picker failed: {error}")))?;
+    Ok(picked.map(|path| path.to_string()))
+}
+
 #[tauri::command]
 async fn set_selection(
     state: tauri::State<'_, AppState>,
@@ -1609,6 +1667,17 @@ pub fn run() {
             };
             let engine = Arc::new(engine);
 
+            // The ipfilter ranges join bans.txt in the filter before
+            // any task is restored, like the bans themselves.
+            if let Some(path) = &settings.ipfilter_path {
+                if let Err(error) = tauri::async_runtime::block_on(
+                    engine.set_ipfilter_file(Some(PathBuf::from(path))),
+                ) {
+                    warnings.push(format!(
+                        "ipfilter.dat at {path} could not be loaded: {error}"
+                    ));
+                }
+            }
             let stream = engine.subscribe();
             for (task_id, error) in tauri::async_runtime::block_on(engine.restore()) {
                 warnings.push(format!("task {task_id} stays not running: {error}"));
@@ -1686,6 +1755,9 @@ pub fn run() {
             unban_peer,
             list_bans,
             open_bans_file,
+            set_ipfilter_file,
+            ipfilter_count,
+            pick_ipfilter_file,
             set_selection,
             set_torrent_limits,
             set_session_limits,
@@ -1778,9 +1850,10 @@ mod tests {
                 download_dir: download.to_string_lossy().into_owned(),
                 categories: Vec::new(),
                 theme: default_theme(),
-            close_to_tray: default_close_to_tray(),
-            check_updates: default_check_updates(),
-            window: None,
+                close_to_tray: default_close_to_tray(),
+                check_updates: default_check_updates(),
+                ipfilter_path: None,
+                window: None,
             }),
             totals_path: dir.join("totals.json"),
             totals: Mutex::new(Totals::default()),

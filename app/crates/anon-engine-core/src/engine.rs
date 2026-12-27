@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::activity::{ActivityCategory, ActivityLevel, ActivityLog};
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::bans::{BanStore, parse_ban_ip};
+use crate::ipfilter::IpFilterFile;
 use crate::dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEventKind, FileEntry,
     FileSelection, Peer, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot, Tracker,
@@ -129,6 +130,14 @@ pub trait TorrentEngine {
     /// so the shell can open it in the default editor.
     fn bans_file(&self) -> EngineFuture<'_, PathBuf>;
 
+    /// Points the session IP filter at an eMule-style `ipfilter.dat`
+    /// (or clears it with `None`), on top of `bans.txt`. Returns the
+    /// number of blocking ranges loaded.
+    fn set_ipfilter_file(&self, path: Option<PathBuf>) -> EngineFuture<'_, usize>;
+
+    /// Blocking ranges currently loaded from the ipfilter file.
+    fn ipfilter_count(&self) -> EngineFuture<'_, usize>;
+
     fn set_selection<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -220,6 +229,9 @@ pub struct EngineService<B: Backend> {
     /// backend call that applies the new filter, so two changes cannot
     /// apply out of order.
     bans: tokio::sync::Mutex<BanStore>,
+    /// The chosen `ipfilter.dat` and its ranges. Always locked after
+    /// `bans`, never before, so the combined filter cannot deadlock.
+    ipfilter: tokio::sync::Mutex<IpFilterFile>,
     /// Preview handles: known to the session, never to the task store. Shared
     /// with the event pump so preview alerts never look like task alerts.
     previews: Arc<Mutex<HashMap<TaskId, PreviewEntry>>>,
@@ -280,6 +292,7 @@ impl<B: Backend> EngineService<B> {
             pump: Mutex::new(Some(pump)),
             limits: Mutex::new(limits),
             bans: tokio::sync::Mutex::new(bans),
+            ipfilter: tokio::sync::Mutex::new(IpFilterFile::new()),
             previews,
             tracker_statuses,
             names,
@@ -1540,6 +1553,17 @@ impl<B: Backend> EngineService<B> {
         self.backend.peers(task_id).await
     }
 
+    /// Every blocked range: bans.txt singles plus ipfilter.dat ranges,
+    /// as the one session IP filter.
+    fn combined_ranges(
+        bans: &BanStore,
+        ipfilter: &IpFilterFile,
+    ) -> Vec<(std::net::IpAddr, std::net::IpAddr)> {
+        let mut ranges = bans.ranges();
+        ranges.extend_from_slice(ipfilter.ranges());
+        ranges
+    }
+
     async fn ban_peer_impl(&self, ip: &str) -> Result<Vec<String>, EngineError> {
         self.ensure_running()?;
         let ip = parse_ban_ip(ip)?;
@@ -1550,7 +1574,12 @@ impl<B: Backend> EngineService<B> {
         // Persisted first, then applied; if the session refuses the new
         // filter, the durable list rolls back so the file never promises
         // a ban the running session does not enforce.
-        if let Err(error) = self.backend.set_ip_filter(bans.ranges()).await {
+        let ipfilter = self.ipfilter.lock().await;
+        if let Err(error) = self
+            .backend
+            .set_ip_filter(Self::combined_ranges(&bans, &ipfilter))
+            .await
+        {
             let _ = bans.remove(ip);
             return Err(error);
         }
@@ -1572,7 +1601,12 @@ impl<B: Backend> EngineService<B> {
         if !bans.remove(ip)? {
             return Ok(bans.list());
         }
-        if let Err(error) = self.backend.set_ip_filter(bans.ranges()).await {
+        let ipfilter = self.ipfilter.lock().await;
+        if let Err(error) = self
+            .backend
+            .set_ip_filter(Self::combined_ranges(&bans, &ipfilter))
+            .await
+        {
             let _ = bans.add(ip);
             return Err(error);
         }
@@ -1589,7 +1623,7 @@ impl<B: Backend> EngineService<B> {
 
     async fn list_bans_impl(&self) -> Result<Vec<String>, EngineError> {
         self.ensure_running()?;
-        self.refresh_bans().await;
+        self.refresh_ip_filter().await;
         Ok(self.bans.lock().await.list())
     }
 
@@ -1598,28 +1632,88 @@ impl<B: Backend> EngineService<B> {
         self.bans.lock().await.ensure_file()
     }
 
-    /// Picks up a hand edit of `bans.txt`. Called from the snapshot
-    /// poll (about once a second while the window is open), which is
-    /// the simplest reliable watcher: a stamp check, no extra thread.
-    /// Failures land in the activity log and never fail the snapshot.
-    async fn refresh_bans(&self) {
+    async fn set_ipfilter_file_impl(
+        &self,
+        path: Option<PathBuf>,
+    ) -> Result<usize, EngineError> {
+        self.ensure_running()?;
+        let bans = self.bans.lock().await;
+        let mut ipfilter = self.ipfilter.lock().await;
+        let previous = ipfilter.path().map(|path| path.to_path_buf());
+        let invalid = ipfilter.set_path(path)?;
+        if let Err(error) = self
+            .backend
+            .set_ip_filter(Self::combined_ranges(&bans, &ipfilter))
+            .await
+        {
+            // Roll the choice back so the state matches the filter the
+            // session is actually enforcing.
+            let _ = ipfilter.set_path(previous);
+            return Err(error);
+        }
+        let count = ipfilter.count();
+        drop(ipfilter);
+        drop(bans);
+        if invalid > 0 {
+            self.record_activity(
+                None,
+                ActivityCategory::Peer,
+                ActivityLevel::Warning,
+                format!("Pominięto błędne linie w ipfilter.dat: {invalid}"),
+            );
+        }
+        Ok(count)
+    }
+
+    async fn ipfilter_count_impl(&self) -> Result<usize, EngineError> {
+        self.ensure_running()?;
+        self.refresh_ip_filter().await;
+        Ok(self.ipfilter.lock().await.count())
+    }
+
+    /// Picks up a hand edit of `bans.txt` or the ipfilter file. Called
+    /// from the snapshot poll (about once a second while the window is
+    /// open), which is the simplest reliable watcher: a stamp check,
+    /// no extra thread. Failures land in the activity log and never
+    /// fail the snapshot.
+    async fn refresh_ip_filter(&self) {
         let mut bans = self.bans.lock().await;
-        let invalid = match bans.reload_if_changed() {
-            Ok(None) => return,
-            Ok(Some(invalid)) => invalid,
+        let mut ipfilter = self.ipfilter.lock().await;
+        let bans_change = bans.reload_if_changed();
+        let ipfilter_change = ipfilter.reload_if_changed();
+        let bans_invalid = match &bans_change {
+            Ok(None) => None,
+            Ok(Some(invalid)) => Some(invalid.clone()),
             Err(error) => {
-                drop(bans);
                 self.record_activity(
                     None,
                     ActivityCategory::Error,
                     ActivityLevel::Warning,
                     format!("Nie udało się wczytać bans.txt: {error}"),
                 );
-                return;
+                None
             }
         };
-        let ranges = bans.ranges();
-        let count = ranges.len();
+        let ipfilter_invalid = match &ipfilter_change {
+            Ok(None) => None,
+            Ok(Some(invalid)) => Some(*invalid),
+            Err(error) => {
+                self.record_activity(
+                    None,
+                    ActivityCategory::Error,
+                    ActivityLevel::Warning,
+                    format!("Nie udało się wczytać ipfilter.dat: {error}"),
+                );
+                None
+            }
+        };
+        if bans_invalid.is_none() && ipfilter_invalid.is_none() {
+            return;
+        }
+        let ranges = Self::combined_ranges(&bans, &ipfilter);
+        let bans_count = bans.list().len();
+        let ipfilter_count = ipfilter.count();
+        drop(ipfilter);
         drop(bans);
         if let Err(error) = self.backend.set_ip_filter(ranges).await {
             self.record_activity(
@@ -1630,19 +1724,39 @@ impl<B: Backend> EngineService<B> {
             );
             return;
         }
-        self.record_activity(
-            None,
-            ActivityCategory::Peer,
-            ActivityLevel::Info,
-            format!("Przeładowano listę banów z bans.txt, zbanowanych adresów: {count}"),
-        );
-        if !invalid.is_empty() {
+        if let Some(invalid) = bans_invalid {
             self.record_activity(
                 None,
                 ActivityCategory::Peer,
-                ActivityLevel::Warning,
-                invalid_bans_message(&invalid),
+                ActivityLevel::Info,
+                format!(
+                    "Przeładowano listę banów z bans.txt, zbanowanych adresów: {bans_count}"
+                ),
             );
+            if !invalid.is_empty() {
+                self.record_activity(
+                    None,
+                    ActivityCategory::Peer,
+                    ActivityLevel::Warning,
+                    invalid_bans_message(&invalid),
+                );
+            }
+        }
+        if let Some(invalid) = ipfilter_invalid {
+            self.record_activity(
+                None,
+                ActivityCategory::Peer,
+                ActivityLevel::Info,
+                format!("Przeładowano ipfilter.dat, reguł: {ipfilter_count}"),
+            );
+            if invalid > 0 {
+                self.record_activity(
+                    None,
+                    ActivityCategory::Peer,
+                    ActivityLevel::Warning,
+                    format!("Pominięto błędne linie w ipfilter.dat: {invalid}"),
+                );
+            }
         }
     }
 
@@ -1739,8 +1853,9 @@ impl<B: Backend> EngineService<B> {
         files_for: Option<&TaskId>,
     ) -> Result<Snapshot, EngineError> {
         self.ensure_running()?;
-        // A hand edit of bans.txt applies on the next snapshot poll.
-        self.refresh_bans().await;
+        // A hand edit of bans.txt or ipfilter.dat applies on the next
+        // snapshot poll.
+        self.refresh_ip_filter().await;
         // Read the sequence first: an event published while the tasks are being
         // collected must be ahead of this snapshot, so the subscriber refetches
         // instead of silently missing the change.
@@ -2519,6 +2634,14 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
         Box::pin(self.bans_file_impl())
     }
 
+    fn set_ipfilter_file(&self, path: Option<PathBuf>) -> EngineFuture<'_, usize> {
+        Box::pin(self.set_ipfilter_file_impl(path))
+    }
+
+    fn ipfilter_count(&self) -> EngineFuture<'_, usize> {
+        Box::pin(self.ipfilter_count_impl())
+    }
+
     fn set_selection<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -2708,6 +2831,48 @@ mod tests {
             "the broken line is reported: {:?}",
             snapshot.activity
         );
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ipfilter_ranges_join_bans_in_one_filter_and_reload() {
+        let dir = temp_dir("engine-ipfilter");
+        let engine = service(&dir, FakeBackend::new(key(42))).await;
+        engine.ban_peer("203.0.113.7").await.expect("ban");
+
+        let path = dir.join("ipfilter.dat");
+        std::fs::write(
+            &path,
+            "010.000.000.000 - 010.255.255.255 , 000 , LAN-ish\n\
+             192.168.000.000 - 192.168.255.255 , 127 , trusted\n",
+        )
+        .expect("write ipfilter");
+        let count = engine
+            .set_ipfilter_file(Some(path.clone()))
+            .await
+            .expect("set ipfilter");
+        assert_eq!(count, 1, "only the level below 127 blocks");
+        assert_eq!(
+            engine.backend().ip_filter().len(),
+            2,
+            "one ban plus one range in a single filter"
+        );
+
+        // Editing the file applies on the next snapshot poll.
+        std::fs::write(
+            &path,
+            "010.000.000.000 - 010.255.255.255 , 000 , a\n\
+             172.016.000.000 - 172.031.255.255 , 000 , b\n",
+        )
+        .expect("hand edit");
+        engine.snapshot().await.expect("snapshot reloads");
+        assert_eq!(engine.ipfilter_count().await.expect("count"), 2);
+        assert_eq!(engine.backend().ip_filter().len(), 3);
+
+        let count = engine.set_ipfilter_file(None).await.expect("clear");
+        assert_eq!(count, 0);
+        assert_eq!(engine.backend().ip_filter().len(), 1, "the ban stays");
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }

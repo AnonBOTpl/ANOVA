@@ -333,5 +333,11 @@ export default {
  "Pominięto błędne linie w bans.txt": "Skipped invalid lines in bans.txt",
  "Przeładowano listę banów z bans.txt, zbanowanych adresów": "Reloaded the ban list from bans.txt, banned addresses",
  "Nie udało się wczytać bans.txt": "Could not read bans.txt",
- "Nie udało się zastosować listy banów": "Could not apply the ban list"
+ "Nie udało się zastosować listy banów": "Could not apply the ban list",
+ "Wybierz plik ipfilter.dat": "Choose an ipfilter.dat file",
+ "Reguł ipfilter": "ipfilter rules",
+ "Plik ipfilter.dat (format eMule, jak w qBittorrent) dokłada zakresy adresów do tego samego filtra; poziom poniżej 127 blokuje.": "An ipfilter.dat file (eMule format, as in qBittorrent) adds address ranges to the same filter; a level below 127 blocks.",
+ "Nie udało się wczytać ipfilter.dat": "Could not load ipfilter.dat",
+ "Pominięto błędne linie w ipfilter.dat": "Skipped invalid lines in ipfilter.dat",
+ "Przeładowano ipfilter.dat, reguł": "Reloaded ipfilter.dat, rules"
 };

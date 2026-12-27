@@ -19,6 +19,10 @@ minor versions.
   Settings opens in your editor; hand edits apply without a restart,
   invalid lines are skipped and reported in the activity log, and
   unbanning is deleting the line.
+- Optional eMule-style `ipfilter.dat` blocklist chosen in Settings:
+  its ranges (level below 127) join `bans.txt` in the same session
+  IP filter, the rule count is shown, and editing the file reloads
+  it without a restart.
 
 ### Fixed
 
