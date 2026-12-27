@@ -18,6 +18,7 @@ mod events;
 mod fake;
 mod limits;
 mod registry;
+mod search;
 mod state;
 mod store;
 mod task_id;
@@ -41,6 +42,9 @@ pub use error::EngineError;
 pub use events::{EventStream, EventStreamError};
 pub use limits::{MAX_LIMIT_BPS, SessionLimits, TorrentLimits, validate_limit_bps};
 pub use registry::{AddDecision, TaskRegistry};
+pub use search::{
+    SearchError, SearchFuture, SearchQuery, SearchResult, SearchSource, merge_results,
+};
 pub use state::{EngineState, TorrentState};
 pub use store::{TaskRecord, TaskStore, TorrentSource};
 pub use task_id::TaskId;

@@ -373,6 +373,52 @@ select,
   padding: 0 14px;
 }
 
+/* ---------- torrent search view ---------- */
+
+.search-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.search-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line2);
+  background: var(--panel);
+}
+
+.search-form {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.search-query {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-pill);
+  padding: 0 14px;
+}
+
+.search-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.search-empty {
+  margin: 0;
+  padding: 28px 12px;
+  color: var(--dim);
+  text-align: center;
+}
+
 .bar-limits {
   display: flex;
   align-items: center;

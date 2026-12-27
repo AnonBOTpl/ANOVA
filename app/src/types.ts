@@ -137,6 +137,23 @@ export interface SettingsDto {
   closeToTray: boolean;
   /** Ask GitHub at startup whether a newer release exists. */
   checkUpdates: boolean;
+  /** Torrent search is opt-in; off until enabled in settings. */
+  searchEnabled: boolean;
+  /** The search privacy notice was accepted once. */
+  searchPrivacyAccepted: boolean;
+}
+
+/** One torrent found by a search source (mirrors core `SearchResult`). */
+export interface SearchResultDto {
+  title: string;
+  sizeBytes: number | null;
+  seeders: number | null;
+  leechers: number | null;
+  source: string;
+  magnet: string | null;
+  infoHash: string | null;
+  category: string | null;
+  publishedAt: number | null;
 }
 
 /** One line of the window's own log, shown in the bottom panel. */

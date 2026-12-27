@@ -198,6 +198,8 @@ let settings: SettingsDto = {
   theme: "grafit",
   closeToTray: true,
   checkUpdates: true,
+  searchEnabled: false,
+  searchPrivacyAccepted: false,
 };
 
 let sequence = 0;
@@ -286,6 +288,15 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "set_check_updates":
       settings = { ...settings, checkUpdates: Boolean(args?.enabled ?? settings.checkUpdates) };
       return structuredClone(settings) as T;
+    case "set_search_enabled": {
+      const enabled = Boolean(args?.enabled ?? settings.searchEnabled);
+      settings = {
+        ...settings,
+        searchEnabled: enabled,
+        searchPrivacyAccepted: settings.searchPrivacyAccepted || enabled,
+      };
+      return structuredClone(settings) as T;
+    }
     case "open_release_page":
       return undefined as T;
     case "set_download_dir":

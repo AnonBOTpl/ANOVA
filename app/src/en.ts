@@ -297,5 +297,15 @@ export default {
  "schowek": "clipboard",
  "skopiowano magnet": "copied magnet",
  "wyeksportowano .torrent": "exported .torrent",
- "eksport .torrent": ".torrent export"
+ "eksport .torrent": ".torrent export",
+ "Wyszukiwarka torrentów": "Torrent search",
+ "Szukaj torrentów…": "Search torrents…",
+ "Szukaj torrentów": "Search torrents",
+ "Wpisz zapytanie, aby przeszukać źródła.": "Type a query to search the sources.",
+ "Brak wyników.": "No results.",
+ "Włącz wyszukiwarkę torrentów": "Enable torrent search",
+ "Zapytania trafiają do zewnętrznych źródeł (Knaben, własny Torznab), które widzą treść zapytania i Twój adres IP. Przy pierwszym włączeniu ANOVA pokaże komunikat o prywatności.": "Queries go to outside sources (Knaben, your own Torznab), which see the query text and your IP address. ANOVA shows a privacy notice the first time you enable it.",
+ "Zapytania wyszukiwarki będą wysyłane do zewnętrznych źródeł: indeksu Knaben oraz — jeśli go skonfigurujesz — Twojego własnego źródła Torznab (Jackett/Prowlarr). Źródła widzą treść zapytania i Twój adres IP. ANOVA nie ukrywa adresu IP.": "Search queries will be sent to outside sources: the Knaben index and, if you configure one, your own Torznab source (Jackett/Prowlarr). The sources see the query text and your IP address. ANOVA does not hide your IP address.",
+ "Wyszukiwarka jest wyłączona, dopóki jej nie włączysz. Możesz ją wyłączyć w ustawieniach w każdej chwili.": "Search stays off until you enable it. You can turn it off in settings at any time.",
+ "Rozumiem, włącz wyszukiwarkę": "I understand, enable search"
 };
