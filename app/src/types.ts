@@ -26,7 +26,7 @@ export interface FileDto {
   /** 0 = do not download, 1 = low, 4 = normal, 7 = high. */
   priority: number;
   downloaded: number;
-  /** Owned ranges as permille of the file. */
+  /** Owned ranges as permyriad (0-10000) of the file. */
   pieces?: [number, number][];
 }
 

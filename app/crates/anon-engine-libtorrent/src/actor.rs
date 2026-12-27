@@ -1168,8 +1168,12 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
                             continue;
                         }
                         downloaded += end - start;
-                        let from = (start * 1000 / size) as u16;
-                        let to = ((end * 1000).div_ceil(size)).min(1000) as u16;
+                        // Permyriad (0-10000), not permille: a 4 MiB piece of
+                        // a 6 GiB file is 0.65 permille and rounded up to a
+                        // full permille it painted ~1.5x too wide, so a few
+                        // dozen scattered pieces looked like tens of percent.
+                        let from = (start * 10_000 / size) as u16;
+                        let to = ((end * 10_000).div_ceil(size)).min(10_000) as u16;
                         match pieces.last_mut() {
                             Some((_, prev_to)) if *prev_to >= from => {
                                 *prev_to = (*prev_to).max(to);

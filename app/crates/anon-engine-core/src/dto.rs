@@ -440,7 +440,7 @@ pub struct FileEntry {
     pub priority: u8,
     /// Bytes of this file already downloaded (piece granularity).
     pub downloaded: u64,
-    /// Owned piece ranges as permille (0-1000) of the file, for the bar.
+    /// Owned piece ranges as permyriad (0-10000) of the file, for the bar.
     pub pieces: Vec<(u16, u16)>,
 }
 

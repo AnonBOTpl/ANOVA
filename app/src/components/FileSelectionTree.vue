@@ -348,19 +348,25 @@ function onRowDoubleClick(row: TreeRow): void {
   if (props.priorities) emit("open", row, false);
 }
 
-/** Owned ranges as permille segments; a handful of spans per row instead
+/** Owned ranges as permyriad segments; a handful of spans per row instead
  * of 100 bucket spans (300 files meant 30k DOM nodes re-rendered per poll). */
 function progressSegments(row: TreeRow): { left: string; width: string }[] {
-  const ranges =
-    row.pieces.length > 0 ? row.pieces : [[0, progressPercent(row) * 10] as [number, number]];
+  const fallback = row.size > 0 ? Math.min(10_000, (row.downloaded / row.size) * 10_000) : 10_000;
+  const ranges = row.pieces.length > 0 ? row.pieces : [[0, fallback] as [number, number]];
   return ranges
     .filter(([from, to]) => to > from)
-    .map(([from, to]) => ({ left: `${from / 10}%`, width: `${(to - from) / 10}%` }));
+    .map(([from, to]) => ({ left: `${from / 100}%`, width: `${(to - from) / 100}%` }));
 }
 
-function progressPercent(row: TreeRow): number {
-  if (row.size <= 0) return 100;
-  return Math.min(100, Math.floor((row.downloaded / row.size) * 100));
+/** Percent text: one decimal below 10%, so 1.9% does not read as 1%. */
+function progressPercentLabel(row: TreeRow): string {
+  if (row.size <= 0) return "100%";
+  const percent = Math.min(100, (row.downloaded / row.size) * 100);
+  const digits = percent < 10 ? 1 : 0;
+  return `${percent.toLocaleString("pl-PL", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}%`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -641,7 +647,7 @@ function selectNone(): void {
                 ></span>
               </span>
             </span>
-            <span v-else-if="key === 'percent'" class="num">{{ progressPercent(row) }}%</span>
+            <span v-else-if="key === 'percent'" class="num">{{ progressPercentLabel(row) }}</span>
             <span v-else>{{ t(priorityLabel(row.priority)) }}</span>
           </template>
         </template>
