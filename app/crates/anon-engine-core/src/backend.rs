@@ -11,7 +11,7 @@ use crate::activity::{ActivityCategory, ActivityLevel};
 use crate::store::TorrentSource;
 use crate::{
     AddInput, AdvancedOptions, EngineError, EngineFuture, EngineState, FileEntry, FilePriority,
-    SessionLimits, TaskId, TorrentKey, TorrentLimits, Tracker, TrackerStatusUpdate,
+    Peer, SessionLimits, TaskId, TorrentKey, TorrentLimits, Tracker, TrackerStatusUpdate,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +175,10 @@ pub trait Backend: Send + Sync + 'static {
 
     /// Files known from the metadata; empty while the metadata is missing.
     fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>>;
+
+    /// Peers connected to the task right now; empty while paused or when
+    /// the task is not attached to the engine.
+    fn peers<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<Peer>>;
 
     fn set_selection<'a>(&'a self, task_id: &'a TaskId, selected: Vec<u32>)
     -> EngineFuture<'a, ()>;

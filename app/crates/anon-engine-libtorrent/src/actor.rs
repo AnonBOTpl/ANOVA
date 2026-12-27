@@ -19,8 +19,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anon_engine_core::{
     ActivityCategory, ActivityLevel, AdvancedOptions, BackendAddRequest, BackendEvent,
-    BackendStatus, EngineError, EngineState, FileEntry, SessionLimits, TaskId, TorrentKey,
-    TorrentLimits, TorrentSource, TorrentState, Tracker, TrackerStatusUpdate, TrackerUpdateKind,
+    BackendStatus, EngineError, EngineState, FileEntry, Peer, PeerFlagState, SessionLimits,
+    TaskId, TorrentKey, TorrentLimits, TorrentSource, TorrentState, Tracker, TrackerStatusUpdate,
+    TrackerUpdateKind, peer_flag_letters,
 };
 use rbtorrent::{
     AddTorrentParams, Alert, DownloadPriority, RemoveFlags, Session, SettingsPack, TorrentFlags,
@@ -94,6 +95,10 @@ pub(crate) enum Command {
     Files {
         task_id: TaskId,
         reply: oneshot::Sender<Result<Vec<FileEntry>, EngineError>>,
+    },
+    Peers {
+        task_id: TaskId,
+        reply: oneshot::Sender<Result<Vec<Peer>, EngineError>>,
     },
     SetSelection {
         task_id: TaskId,
@@ -195,7 +200,7 @@ fn run(
             let command = tokio::select! {
                 command = commands.recv() => command,
                 batch = alerts.next_batch() => {
-                    relay_alerts(batch, &state.keys, &mut state.pending, state.sink.as_ref());
+                    let _ = relay_alerts(batch, &state.keys, &mut state.pending, state.sink.as_ref());
                     continue;
                 }
                 _ = ticker.tick() => {
@@ -366,9 +371,12 @@ fn relay_alerts(
     keys: &HashMap<TaskId, TorrentKey>,
     pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>, bool)>,
     sink: Option<&UnboundedSender<BackendEvent>>,
-) {
+) -> Option<(TaskId, Vec<Peer>)> {
+    // A peer-info alert is an answer to a `Peers` command, not an event:
+    // it is captured and handed back to whoever is waiting for it.
+    let mut captured_peers = None;
     let Ok(batch) = batch else {
-        return;
+        return captured_peers;
     };
     for alert in batch.iter() {
         let raw = alert.raw();
@@ -393,7 +401,8 @@ fn relay_alerts(
                 | rbtorrent::AlertType::ScrapeFailed
         );
         let activity = activity_for(kind, raw);
-        if !metadata && !failed && !tracker && !storage && activity.is_none() {
+        let peer_info = matches!(kind, rbtorrent::AlertType::PeerInfo);
+        if !metadata && !failed && !tracker && !storage && !peer_info && activity.is_none() {
             continue;
         }
         if session_wide(kind) {
@@ -414,6 +423,15 @@ fn relay_alerts(
         let Some(task_id) = task_for(keys, handle.info_hashes()) else {
             continue;
         };
+        if peer_info {
+            if let Alert::PeerInfo(info) = &alert {
+                captured_peers = Some((
+                    task_id.clone(),
+                    info.peers().iter().map(peer_from_info).collect(),
+                ));
+            }
+            continue;
+        }
         if let (Some(sink), Some((category, level, message))) = (sink, activity) {
             let _ = sink.send(BackendEvent::Activity {
                 task_id: Some(task_id.clone()),
@@ -473,6 +491,7 @@ fn relay_alerts(
             let _ = sink.send(BackendEvent::TrackerStatus { task_id, update });
         }
     }
+    captured_peers
 }
 
 /// The fullest text a failed storage move carries: the error's own words,
@@ -720,6 +739,19 @@ async fn handle(
         Command::Files { task_id, reply } => {
             let _ = reply.send(files(session, &state.keys, &task_id));
         }
+        Command::Peers { task_id, reply } => {
+            let _ = reply.send(
+                peers(
+                    alerts,
+                    session,
+                    &mut state.keys,
+                    &mut state.pending,
+                    state.sink.as_ref(),
+                    &task_id,
+                )
+                .await,
+            );
+        }
         Command::SetSelection {
             task_id,
             selected,
@@ -871,7 +903,7 @@ async fn add(
                 }
                 return Ok(());
             }
-            batch = alerts.next_batch() => relay_alerts(batch, keys, pending, sink),
+            batch = alerts.next_batch() => { let _ = relay_alerts(batch, keys, pending, sink); }
             () = &mut timeout => {
                 return Err(EngineError::Engine {
                     message: "the engine did not accept the torrent within 30 s".to_owned(),
@@ -1162,6 +1194,89 @@ fn files(
     task_id: &TaskId,
 ) -> Result<Vec<FileEntry>, EngineError> {
     collect_files(&find_handle(session, keys, task_id)?)
+}
+
+/// Asks libtorrent for the task's peer list and waits for the answer.
+///
+/// The answer is a peer-info alert on the same stream everything else
+/// uses, so other alerts arriving meanwhile are relayed as usual. A task
+/// the engine does not hold (restored, never resumed) simply has no
+/// peers; a missing answer within the timeout is an empty list rather
+/// than an error the tab would have to explain every second.
+async fn peers(
+    alerts: &mut rbtorrent::Alerts<'_>,
+    session: &Session,
+    keys: &mut HashMap<TaskId, TorrentKey>,
+    pending: &mut HashMap<TaskId, (Vec<u32>, Vec<anon_engine_core::FilePriority>, bool)>,
+    sink: Option<&UnboundedSender<BackendEvent>>,
+    task_id: &TaskId,
+) -> Result<Vec<Peer>, EngineError> {
+    let Ok(handle) = find_handle(session, keys, task_id) else {
+        return Ok(Vec::new());
+    };
+    handle.post_peer_info();
+    let timeout = tokio::time::sleep(Duration::from_secs(2));
+    tokio::pin!(timeout);
+    loop {
+        tokio::select! {
+            batch = alerts.next_batch() => {
+                if let Some((answered, peers)) = relay_alerts(batch, keys, pending, sink)
+                    && &answered == task_id
+                {
+                    return Ok(peers);
+                }
+            }
+            () = &mut timeout => return Ok(Vec::new()),
+        }
+    }
+}
+
+/// One libtorrent peer-info snapshot as the domain peer the UI shows.
+fn peer_from_info(info: &rbtorrent::PeerInfo) -> Peer {
+    let flags = info.flags();
+    let source = info.source();
+    let state = PeerFlagState {
+        interesting: flags.contains(rbtorrent::PeerFlags::INTERESTING),
+        choked: flags.contains(rbtorrent::PeerFlags::CHOKED),
+        remote_interested: flags.contains(rbtorrent::PeerFlags::REMOTE_INTERESTED),
+        remote_choked: flags.contains(rbtorrent::PeerFlags::REMOTE_CHOKED),
+        optimistic_unchoke: flags.contains(rbtorrent::PeerFlags::OPTIMISTIC_UNCHOKE),
+        snubbed: flags.contains(rbtorrent::PeerFlags::SNUBBED),
+        outgoing: flags.contains(rbtorrent::PeerFlags::OUTGOING_CONNECTION),
+        handshake: flags.contains(rbtorrent::PeerFlags::HANDSHAKE),
+        connecting: flags.contains(rbtorrent::PeerFlags::CONNECTING),
+        utp: flags.contains(rbtorrent::PeerFlags::UTP_SOCKET),
+        encrypted: flags.contains(rbtorrent::PeerFlags::RC4_ENCRYPTED)
+            || flags.contains(rbtorrent::PeerFlags::SSL_SOCKET),
+        from_dht: source.contains(rbtorrent::PeerSourceFlags::DHT),
+        from_pex: source.contains(rbtorrent::PeerSourceFlags::PEX),
+    };
+    let connection = if info
+        .connection_type()
+        .contains(rbtorrent::ConnectionType::WEB_SEED)
+        || info
+            .connection_type()
+            .contains(rbtorrent::ConnectionType::HTTP_SEED)
+    {
+        "Web seed"
+    } else if state.utp {
+        "µTP"
+    } else {
+        "BT"
+    };
+    let endpoint = info.remote_endpoint();
+    Peer {
+        ip: endpoint.map(|addr| addr.ip().to_string()).unwrap_or_default(),
+        port: endpoint.map(|addr| addr.port()).unwrap_or(0),
+        connection: connection.to_owned(),
+        flags: peer_flag_letters(&state),
+        client: info.client(),
+        progress_permille: (info.progress_ppm().clamp(0, 1_000_000) / 1_000) as u32,
+        download_rate: info.payload_down_speed().max(0) as u32,
+        upload_rate: info.payload_up_speed().max(0) as u32,
+        downloaded_bytes: info.total_download().max(0) as u64,
+        uploaded_bytes: info.total_upload().max(0) as u64,
+    }
 }
 
 fn set_file_priorities(

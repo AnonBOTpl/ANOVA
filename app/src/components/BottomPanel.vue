@@ -2,6 +2,7 @@
 import { t } from "../i18n";
 import { computed, ref, watch } from "vue";
 import FileSelectionTree from "./FileSelectionTree.vue";
+import PeersPanel from "./PeersPanel.vue";
 import {
   agoLabel,
   etaLabel,
@@ -44,7 +45,7 @@ const emit = defineEmits<{
   (event: "remove-trackers", urls: string[]): void;
 }>();
 
-const tab = ref<"files" | "summary" | "trackers" | "activity">("files");
+const tab = ref<"files" | "summary" | "trackers" | "peers" | "activity">("files");
 
 // Activity filters: calm by default, peers/pieces opt-in.
 const activityCategories = ref<Set<ActivityCategory>>(new Set(DEFAULT_ACTIVITY_CATEGORIES));
@@ -246,6 +247,13 @@ function applyLimits(): void {
       <button
         type="button"
         role="tab"
+        :aria-selected="tab === 'peers'"
+        @click="tab = 'peers'"
+      >{{ t("Uczestnicy") }}<span class="count">{{ task?.peers ?? 0 }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
         :aria-selected="tab === 'activity'"
         @click="tab = 'activity'"
       >{{ t("Aktywność") }}<span v-if="activityAttention > 0" class="count">{{ activityAttention }}</span>
@@ -424,6 +432,10 @@ function applyLimits(): void {
           </button>
         </div>
       </div>
+    </div>
+
+    <div v-else-if="tab === 'peers'" class="panel-scroll">
+      <PeersPanel :task="task" />
     </div>
 
     <div v-else class="activity-pane">

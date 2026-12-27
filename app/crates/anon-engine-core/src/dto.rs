@@ -219,6 +219,101 @@ pub fn filter_trackers(trackers: Vec<Tracker>) -> (Vec<Tracker>, Vec<String>) {
     (kept, dropped)
 }
 
+/// One connected peer of one task, as the Peers tab shows it.
+///
+/// Built by the adapter from a libtorrent peer-info alert; the core never
+/// sees the engine's own flag bits, only the letters they map to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peer {
+    /// Remote IP address as text; empty for peers without an endpoint (I2P).
+    pub ip: String,
+    pub port: u16,
+    /// Transport label: "BT", "µTP" or "Web seed".
+    pub connection: String,
+    /// qBittorrent-style flag letters, e.g. "D H P"; see
+    /// [`peer_flag_letters`].
+    pub flags: String,
+    /// Client identification string; empty until the handshake names it.
+    pub client: String,
+    /// How much of the torrent the peer has, in permille (0..=1000).
+    pub progress_permille: u32,
+    /// Payload rates to and from this peer, bytes per second.
+    pub download_rate: u32,
+    pub upload_rate: u32,
+    /// Payload bytes exchanged with this peer this session.
+    pub downloaded_bytes: u64,
+    pub uploaded_bytes: u64,
+}
+
+/// The peer state the flag letters are derived from, in domain terms.
+///
+/// The adapter fills this from libtorrent's peer flags and source flags;
+/// keeping the mapping here makes it testable without the engine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PeerFlagState {
+    /// We want pieces this peer has.
+    pub interesting: bool,
+    /// The peer chokes us.
+    pub choked: bool,
+    /// The peer wants pieces we have.
+    pub remote_interested: bool,
+    /// We choke the peer.
+    pub remote_choked: bool,
+    pub optimistic_unchoke: bool,
+    pub snubbed: bool,
+    /// We dialed the peer; false means it connected to us.
+    pub outgoing: bool,
+    pub handshake: bool,
+    pub connecting: bool,
+    pub utp: bool,
+    pub encrypted: bool,
+    pub from_dht: bool,
+    pub from_pex: bool,
+}
+
+/// qBittorrent-style flag letters for one peer, space-separated.
+///
+/// D/d: downloading from the peer / interested but choked by it.
+/// U/u: uploading to the peer / it is interested but choked by us.
+/// O optimistic unchoke, S snubbed, I incoming connection,
+/// ? handshake or connecting, X found via PEX, H found via DHT,
+/// E encrypted, P µTP transport.
+pub fn peer_flag_letters(state: &PeerFlagState) -> String {
+    let mut letters: Vec<&str> = Vec::new();
+    if state.interesting {
+        letters.push(if state.choked { "d" } else { "D" });
+    }
+    if state.remote_interested {
+        letters.push(if state.remote_choked { "u" } else { "U" });
+    }
+    if state.optimistic_unchoke {
+        letters.push("O");
+    }
+    if state.snubbed {
+        letters.push("S");
+    }
+    if !state.outgoing {
+        letters.push("I");
+    }
+    if state.handshake || state.connecting {
+        letters.push("?");
+    }
+    if state.from_pex {
+        letters.push("X");
+    }
+    if state.from_dht {
+        letters.push("H");
+    }
+    if state.encrypted {
+        letters.push("E");
+    }
+    if state.utp {
+        letters.push("P");
+    }
+    letters.join(" ")
+}
+
 pub fn validate_trackers(trackers: &[Tracker]) -> Result<(), EngineError> {
     let mut seen = HashSet::new();
     for tracker in trackers {
@@ -743,5 +838,50 @@ mod tests {
     fn progress_never_exceeds_one() {
         // A selection change can leave more bytes done than wanted.
         assert_eq!(snapshot(1_000, 4_000).progress(), Some(1.0));
+    }
+
+    #[test]
+    fn peer_flags_map_to_qbittorrent_letters() {
+        // Downloading over µTP from a DHT peer we dialed.
+        let state = PeerFlagState {
+            interesting: true,
+            outgoing: true,
+            utp: true,
+            from_dht: true,
+            ..PeerFlagState::default()
+        };
+        assert_eq!(peer_flag_letters(&state), "D H P");
+        // Interested but choked, incoming, found via PEX.
+        let state = PeerFlagState {
+            interesting: true,
+            choked: true,
+            from_pex: true,
+            ..PeerFlagState::default()
+        };
+        assert_eq!(peer_flag_letters(&state), "d I X");
+        // Uploading, optimistic unchoke, encrypted.
+        let state = PeerFlagState {
+            remote_interested: true,
+            optimistic_unchoke: true,
+            outgoing: true,
+            encrypted: true,
+            ..PeerFlagState::default()
+        };
+        assert_eq!(peer_flag_letters(&state), "U O E");
+        // They want pieces but we choke them; still handshaking.
+        let state = PeerFlagState {
+            remote_interested: true,
+            remote_choked: true,
+            handshake: true,
+            outgoing: true,
+            ..PeerFlagState::default()
+        };
+        assert_eq!(peer_flag_letters(&state), "u ?");
+        // A plain outgoing connection with no interest either way.
+        let state = PeerFlagState {
+            outgoing: true,
+            ..PeerFlagState::default()
+        };
+        assert_eq!(peer_flag_letters(&state), "");
     }
 }

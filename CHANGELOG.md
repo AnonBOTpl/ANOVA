@@ -9,6 +9,12 @@ minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- Peers tab in the details panel: connected peers of the selected task
+  with IP, port, connection type, flags, client, progress, rates and
+  totals, in sortable, resizable columns.
+
 ### Fixed
 
 - Launching ANOVA again while it is already running (for example in

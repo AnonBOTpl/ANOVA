@@ -19,7 +19,7 @@ use crate::activity::{ActivityCategory, ActivityLevel, ActivityLog};
 use crate::backend::{Backend, BackendAddRequest, BackendEvent};
 use crate::dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEventKind, FileEntry,
-    FileSelection, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot, Tracker,
+    FileSelection, Peer, PreviewSnapshot, PreviewStart, Snapshot, TorrentSnapshot, Tracker,
     TrackerStatus, validate_trackers,
 };
 use crate::events::{EventBus, EventStream};
@@ -107,6 +107,9 @@ pub trait TorrentEngine {
     ) -> EngineFuture<'a, ()>;
 
     fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>>;
+
+    /// Peers connected to the task right now; empty while paused.
+    fn peers<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<Peer>>;
 
     fn set_selection<'a>(
         &'a self,
@@ -1481,6 +1484,12 @@ impl<B: Backend> EngineService<B> {
         self.backend.files(task_id).await
     }
 
+    async fn peers_impl(&self, task_id: &TaskId) -> Result<Vec<Peer>, EngineError> {
+        self.ensure_running()?;
+        self.record(task_id)?;
+        self.backend.peers(task_id).await
+    }
+
     async fn set_selection_impl(
         &self,
         task_id: &TaskId,
@@ -2330,6 +2339,10 @@ impl<B: Backend> TorrentEngine for EngineService<B> {
 
     fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>> {
         Box::pin(self.files_impl(task_id))
+    }
+
+    fn peers<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<Peer>> {
+        Box::pin(self.peers_impl(task_id))
     }
 
     fn set_selection<'a>(

@@ -273,6 +273,33 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
   switch (command) {
     case "snapshot":
       return mockSnapshot() as T;
+    case "peers":
+      return [
+        {
+          ip: "203.0.113.7",
+          port: 6881,
+          connection: "µTP",
+          flags: "D H P",
+          client: "qBittorrent 5.0.0",
+          progressPermille: 1000,
+          downloadRate: 512 * 1024,
+          uploadRate: 0,
+          downloadedBytes: 42 * 1024 * 1024,
+          uploadedBytes: 0,
+        },
+        {
+          ip: "198.51.100.23",
+          port: 51413,
+          connection: "BT",
+          flags: "u I X",
+          client: "Transmission 4.0.5",
+          progressPermille: 437,
+          downloadRate: 0,
+          uploadRate: 128 * 1024,
+          downloadedBytes: 0,
+          uploadedBytes: 8 * 1024 * 1024,
+        },
+      ] as T;
     case "settings":
       return structuredClone(settings) as T;
     case "diagnostics":

@@ -26,8 +26,8 @@ use anon_engine_core::{
 };
 use anon_engine_libtorrent::{LibtorrentBackend, SessionConfig};
 use ipc::{
-    AddOutcomeDto, CommitPreviewDto, EventEnvelope, FileDto, IpcError, LimitsDto, PreviewDto,
-    PreviewStartDto, SnapshotDto,
+    AddOutcomeDto, CommitPreviewDto, EventEnvelope, FileDto, IpcError, LimitsDto, PeerDto,
+    PreviewDto, PreviewStartDto, SnapshotDto,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -1064,6 +1064,18 @@ async fn files(
     Ok(files.into_iter().map(FileDto::from).collect())
 }
 
+/// Peers of one task, polled by the Peers tab while it is open. Kept out
+/// of the snapshot: only the selected task, only while the tab shows.
+#[tauri::command]
+async fn peers(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+) -> Result<Vec<PeerDto>, IpcError> {
+    let task_id = parse_task_id(&task_id)?;
+    let peers = state.engine.peers(&task_id).await.map_err(IpcError::from)?;
+    Ok(peers.into_iter().map(PeerDto::from).collect())
+}
+
 #[tauri::command]
 async fn set_selection(
     state: tauri::State<'_, AppState>,
@@ -1639,6 +1651,7 @@ pub fn run() {
             export_torrent,
             remove,
             files,
+            peers,
             set_selection,
             set_torrent_limits,
             set_session_limits,

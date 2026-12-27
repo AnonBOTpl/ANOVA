@@ -7,7 +7,7 @@
 
 use anon_engine_core::{
     ActivityEvent, AddOutcome, AdvancedOptions, EngineError, EngineEvent, EngineEventKind,
-    FileEntry, PreviewSnapshot, PreviewStart, SessionLimits, Snapshot, TorrentLimits,
+    FileEntry, Peer, PreviewSnapshot, PreviewStart, SessionLimits, Snapshot, TorrentLimits,
     TorrentSnapshot, TorrentState, Tracker, TrackerStatus,
 };
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,39 @@ pub struct FileDto {
     pub priority: u8,
     pub downloaded: u64,
     pub pieces: Vec<(u16, u16)>,
+}
+
+/// One connected peer, as the Peers tab lists it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerDto {
+    pub ip: String,
+    pub port: u16,
+    pub connection: String,
+    pub flags: String,
+    pub client: String,
+    pub progress_permille: u32,
+    pub download_rate: u32,
+    pub upload_rate: u32,
+    pub downloaded_bytes: u64,
+    pub uploaded_bytes: u64,
+}
+
+impl From<Peer> for PeerDto {
+    fn from(peer: Peer) -> PeerDto {
+        PeerDto {
+            ip: peer.ip,
+            port: peer.port,
+            connection: peer.connection,
+            flags: peer.flags,
+            client: peer.client,
+            progress_permille: peer.progress_permille,
+            download_rate: peer.download_rate,
+            upload_rate: peer.upload_rate,
+            downloaded_bytes: peer.downloaded_bytes,
+            uploaded_bytes: peer.uploaded_bytes,
+        }
+    }
 }
 
 impl From<FileEntry> for FileDto {

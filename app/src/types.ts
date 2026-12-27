@@ -98,6 +98,23 @@ export interface TrackerStatusDto {
   updatedAt: number;
 }
 
+/** One connected peer of the selected task, polled while the tab is open. */
+export interface PeerDto {
+  ip: string;
+  port: number;
+  /** "BT", "µTP" or "Web seed". */
+  connection: string;
+  /** qBittorrent-style flag letters, e.g. "D H P". */
+  flags: string;
+  client: string;
+  /** How much of the torrent the peer has, in permille (0..1000). */
+  progressPermille: number;
+  downloadRate: number;
+  uploadRate: number;
+  downloadedBytes: number;
+  uploadedBytes: number;
+}
+
 export type ActivityCategory = "task" | "tracker" | "peer" | "piece" | "hash" | "error";
 export type ActivityLevel = "info" | "warning" | "error";
 

@@ -11,7 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 use crate::{
-    AddInput, AdvancedOptions, EngineError, EngineFuture, FileEntry, SessionLimits, TaskId,
+    AddInput, AdvancedOptions, EngineError, EngineFuture, FileEntry, Peer, SessionLimits, TaskId,
     TorrentKey, TorrentLimits, Tracker,
 };
 
@@ -293,6 +293,11 @@ impl Backend for FakeBackend {
         self.record("files");
         let files = self.files.lock().expect("fake lock").clone();
         Box::pin(async move { Ok(files) })
+    }
+
+    fn peers<'a>(&'a self, _task_id: &'a TaskId) -> EngineFuture<'a, Vec<Peer>> {
+        self.record("peers");
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn set_selection<'a>(

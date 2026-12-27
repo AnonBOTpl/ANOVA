@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anon_engine_core::{
     AddInput, AdvancedOptions, Backend, BackendAddRequest, BackendEvent, BackendStatus,
-    EngineError, EngineFuture, FileEntry, SessionLimits, TaskId, TorrentKey, TorrentLimits,
+    EngineError, EngineFuture, FileEntry, Peer, SessionLimits, TaskId, TorrentKey, TorrentLimits,
     Tracker,
 };
 use rbtorrent::AddTorrentParams;
@@ -237,6 +237,11 @@ impl Backend for LibtorrentBackend {
     fn files<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<FileEntry>> {
         let task_id = task_id.clone();
         Box::pin(self.roundtrip(move |reply| Command::Files { task_id, reply }))
+    }
+
+    fn peers<'a>(&'a self, task_id: &'a TaskId) -> EngineFuture<'a, Vec<Peer>> {
+        let task_id = task_id.clone();
+        Box::pin(self.roundtrip(move |reply| Command::Peers { task_id, reply }))
     }
 
     fn set_selection<'a>(

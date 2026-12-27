@@ -32,9 +32,9 @@ pub use activity::{
 pub use backend::{Backend, BackendAddRequest, BackendEvent, BackendStatus};
 pub use dto::{
     AddInput, AddOptions, AddOutcome, AdvancedOptions, CommitOptions, EngineEvent, EngineEventKind,
-    FileEntry, FilePriority, FileSelection, PreviewSnapshot, PreviewStart, Snapshot,
-    TorrentSnapshot, Tracker, TrackerState, TrackerStatus, TrackerStatusUpdate, TrackerUpdateKind,
-    validate_trackers,
+    FileEntry, FilePriority, FileSelection, Peer, PeerFlagState, PreviewSnapshot, PreviewStart,
+    Snapshot, TorrentSnapshot, Tracker, TrackerState, TrackerStatus, TrackerStatusUpdate,
+    TrackerUpdateKind, peer_flag_letters, validate_trackers,
 };
 pub use engine::{EngineService, TorrentEngine};
 pub use error::EngineError;
