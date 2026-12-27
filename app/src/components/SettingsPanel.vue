@@ -116,15 +116,15 @@ async function openBansFile(): Promise<void> {
 <template>
   <DialogFrame
     :title="t('Ustawienia')"
-    :width="660"
+    :width="920"
     :height="500"
     :min-width="420"
     :min-height="320"
     auto-height
     @close="emit('close')"
   >
-    <div class="form">
-      <div class="section">
+    <div class="form settings-form">
+      <div class="section section-wide">
         <h3>{{ t("Motyw") }}</h3>
         <div class="themes">
           <button
@@ -201,8 +201,6 @@ async function openBansFile(): Promise<void> {
         <p class="hint">{{ t("Przy starcie ANOVA pyta GitHub o najnowszą wersję. Nic nie pobiera sama.") }}</p>
       </div>
 
-      <div class="dialog-actions">
-      </div>
       <div class="section">
         <h3>{{ t("Język") }} / Language</h3>
         <select :value="lang" @change="setLang(($event.target as HTMLSelectElement).value as 'pl' | 'en')">
@@ -227,7 +225,7 @@ async function openBansFile(): Promise<void> {
           }}
         </p>
       </div>
-      <div class="section">
+      <div class="section section-wide">
         <h3>{{ t("Kategorie") }}</h3>
         <div v-for="entry in categories" :key="entry.name" style="display:flex;gap:6px;align-items:center">
           <span style="min-width:90px">{{ t(entry.name) }}</span>

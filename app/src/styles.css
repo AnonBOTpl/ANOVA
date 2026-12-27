@@ -1545,6 +1545,29 @@ button.danger:hover:not(:disabled) {
   gap: 6px;
 }
 
+/* Settings: two columns once the dialog is wide (it clamps to the app
+   window, so small windows fall back to one column below). */
+.dialog .form.settings-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 28px;
+  align-items: start;
+}
+
+.settings-form .section-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-form .section + .section {
+  padding-top: 0;
+  border-top: 0;
+}
+
+@media (max-width: 760px) {
+  .dialog .form.settings-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .section + .section {
   padding-top: 10px;
   border-top: 1px solid var(--line2);

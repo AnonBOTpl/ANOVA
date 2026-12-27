@@ -22,6 +22,10 @@ minor versions.
 
 ### Fixed
 
+- Right-clicking empty areas no longer shows the WebView's native
+  menu; ANOVA's own menus and text fields (paste/copy) still work.
+- The Settings dialog is wider and lays its sections out in two
+  columns, so it stops scrolling on a normal window.
 - Launching ANOVA again while it is already running (for example in
   the tray) now brings the existing window back instead of opening a
   second copy.
