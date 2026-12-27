@@ -34,11 +34,13 @@ changed in each version.
 
 ## 📸 Screenshots
 
-![Main window](docs/screenshots/main-window-en.png)
+![Files, priorities, progress](docs/screenshots/anova-files-en.png)
 
-![Add torrent window](docs/screenshots/add-window-en.png)
+![Task summary](docs/screenshots/anova-summary-en.png)
 
-![Settings](docs/screenshots/settings-en.png)
+![Peers, flags, bans](docs/screenshots/anova-peers-en.png)
+
+![Themes, tray, updates](docs/screenshots/anova-settings-en.png)
 
 ## ✨ Features
 

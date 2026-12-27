@@ -36,11 +36,13 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
 
 ## 📸 Zrzuty ekranu
 
-![Okno główne](docs/screenshots/main-window-pl.png)
+![Pliki, priorytety, postęp](docs/screenshots/anova-pliki-pl.png)
 
-![Okno dodawania](docs/screenshots/add-window-pl.png)
+![Podsumowanie zadania](docs/screenshots/anova-podsumowanie-pl.png)
 
-![Ustawienia](docs/screenshots/settings-pl.png)
+![Uczestnicy, flagi, bany](docs/screenshots/anova-uczestnicy-pl.png)
+
+![Motywy, zasobnik, aktualizacje](docs/screenshots/anova-ustawienia-pl.png)
 
 ## ✨ Funkcje
 
