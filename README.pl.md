@@ -7,8 +7,8 @@
 **Spokojny, nowoczesny klient BitTorrent dla Windows**
 Zbudowany w Ruście, Tauri 2 i Vue 3 na silniku libtorrent.
 
-[![Wydanie](https://img.shields.io/github/v/release/AnonBOTpl/ANOVA?label=wydanie&color=amber)](https://github.com/AnonBOTpl/ANOVA/releases/latest)
-[![Pobrania](https://img.shields.io/github/downloads/AnonBOTpl/ANOVA/total?label=pobrania&color=amber)](https://github.com/AnonBOTpl/ANOVA/releases)
+[![Wydanie](https://img.shields.io/github/v/release/AnonBOTpl/ANOVA?label=wydanie&color=f5a623)](https://github.com/AnonBOTpl/ANOVA/releases/latest)
+[![Pobrania](https://img.shields.io/github/downloads/AnonBOTpl/ANOVA/total?label=pobrania&color=f5a623)](https://github.com/AnonBOTpl/ANOVA/releases)
 [![Licencja: MIT](https://img.shields.io/badge/licencja-MIT-blue.svg)](LICENSE)
 [![Platforma](https://img.shields.io/badge/platforma-Windows-0078D6?logo=windows&logoColor=white)](#-pobieranie)
 [![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
