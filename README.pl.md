@@ -30,7 +30,7 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
 > oficjalnej strony Releases powyżej, wybierz **Więcej informacji →
 > Uruchom mimo to**.
 
-> **Status: 0.12.0.** Wersje przed 1.0.0 są
+> **Status: 0.13.0.** Wersje przed 1.0.0 są
 > przedpremierowe, więc zachowanie może się jeszcze zmieniać między
 > wersjami.
 
@@ -63,6 +63,9 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
   dostępne. Trackery sortują się po stanie i można je usuwać zbiorczo.
   ANOVA ogłasza się do każdego tieru trackerów, więc wklejona publiczna
   lista daje peerów ze wszystkich wpisów, nie tylko pierwszego.
+- Zakładka Uczestnicy: połączeni peerzy wybranego zadania, sortowalne
+  kolumny, banowanie IP prawoklikiem do pliku `bans.txt` i opcjonalna
+  lista blokad `ipfilter.dat` w formacie eMule.
 - Szczegółowa Aktywność z kategoriami, poziomami i filtrami; powtórki
   łączą się w jeden wpis zamiast zalewać log.
 - Przenoszenie danych zadania do innego katalogu albo wskazanie

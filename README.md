@@ -29,7 +29,7 @@ changed in each version.
 > for a new, unsigned installer. If you downloaded it from the official
 > Releases page above, choose **More info → Run anyway** to continue.
 
-> **Status: 0.12.0.** Versions before 1.0.0 are
+> **Status: 0.13.0.** Versions before 1.0.0 are
 > pre-release, so behaviour may still change between minor versions.
 
 ## 📸 Screenshots
@@ -62,6 +62,9 @@ changed in each version.
   available. Trackers are sorted by state and can be removed in bulk.
   ANOVA announces to every tracker tier, so a pasted public tracker list
   contributes peers from all of its entries, not just the first one.
+- Peers tab: connected peers of the selected task with sortable columns,
+  right-click IP banning into a plain text `bans.txt`, and optional
+  eMule-style `ipfilter.dat` blocklist support.
 - Detailed activity log with categories, levels and filters; repeated
   events merge into one entry instead of flooding the log.
 - Move a task's data to another folder, or point a task at data that is
