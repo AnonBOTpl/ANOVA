@@ -27,8 +27,8 @@ use crate::dto::{
 use crate::events::{EventBus, EventStream};
 use crate::store::{TaskRecord, TorrentSource};
 use crate::{
-    AddDecision, EngineError, EngineFuture, SessionLimits, TaskId, TaskRegistry, TorrentKey,
-    TorrentLimits, TorrentState,
+    AddDecision, EngineError, EngineFuture, EngineState, SessionLimits, TaskId, TaskRegistry,
+    TorrentKey, TorrentLimits, TorrentState,
 };
 
 pub trait TorrentEngine {
@@ -1920,8 +1920,17 @@ impl<B: Backend> EngineService<B> {
                     uploaded_bytes: status.uploaded_bytes,
                     // libtorrent's rate is a trailing average: after pause it
                     // decays for seconds and reads as still transferring.
-                    // A paused task reports zero immediately.
-                    download_rate: if record.paused { 0 } else { status.download_rate },
+                    // A paused task reports zero immediately, and so does a
+                    // complete one: nothing is left to download, yet the
+                    // average kept showing the last download speed while
+                    // seeding. Upload is untouched.
+                    download_rate: if record.paused
+                        || matches!(status.state, EngineState::Finished | EngineState::Seeding)
+                    {
+                        0
+                    } else {
+                        status.download_rate
+                    },
                     upload_rate: if record.paused { 0 } else { status.upload_rate },
                     limits: record.limits,
                     trackers: record.trackers.clone().unwrap_or_default(),
@@ -3516,6 +3525,27 @@ mod tests {
         let event = next_event(&mut events).await;
         assert_eq!(event.sequence, 3);
         assert!(snapshot.sequence < event.sequence);
+        engine.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_seeding_task_reports_zero_download_rate_but_keeps_upload() {
+        let dir = temp_dir("engine-seeding-rate");
+        let backend = FakeBackend::new(key(17));
+        let mut status = awaiting_selection(1_000);
+        status.state = EngineState::Seeding;
+        // libtorrent's trailing average still shows the last download
+        // speed after completion; the snapshot must not repeat it.
+        status.download_rate = 5_000_000;
+        status.upload_rate = 123_456;
+        backend.set_status(Some(status));
+        let engine = service(&dir, backend).await;
+        engine.add(magnet(), options(&dir)).await.expect("add");
+
+        let snapshot = engine.snapshot().await.expect("snapshot");
+        assert_eq!(snapshot.tasks[0].download_rate, 0);
+        assert_eq!(snapshot.tasks[0].upload_rate, 123_456);
         engine.shutdown().await.expect("shutdown");
         let _ = std::fs::remove_dir_all(&dir);
     }
