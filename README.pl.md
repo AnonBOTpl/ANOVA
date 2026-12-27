@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🌌 ANOVA
+<img src="docs/social-preview.png" alt="ANOVA" width="640">
+
+# ANOVA
 
 **Spokojny, nowoczesny klient BitTorrent dla Windows**
 Zbudowany w Ruście, Tauri 2 i Vue 3 na silniku libtorrent.
