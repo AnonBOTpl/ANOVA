@@ -90,14 +90,6 @@ pub struct Settings {
     /// Ask GitHub once at startup whether a newer release exists.
     #[serde(default = "default_check_updates")]
     pub check_updates: bool,
-    /// Torrent search is opt-in: queries go to outside indexes, so the
-    /// feature stays off until the user turns it on in settings.
-    #[serde(default)]
-    pub search_enabled: bool,
-    /// The user accepted the search privacy notice once; enabling search
-    /// again does not ask a second time.
-    #[serde(default)]
-    pub search_privacy_accepted: bool,
     /// Last window geometry (physical pixels), restored at startup so a
     /// maximized window does not come back small after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,8 +134,6 @@ impl Settings {
             theme: default_theme(),
             close_to_tray: default_close_to_tray(),
             check_updates: default_check_updates(),
-            search_enabled: false,
-            search_privacy_accepted: false,
             window: None,
         };
         let Ok(contents) = fs::read(path) else {
@@ -1232,38 +1222,15 @@ fn set_check_updates(
     Ok(settings.clone())
 }
 
-fn set_search_enabled_of(state: &AppState, enabled: bool) -> Result<Settings, IpcError> {
-    let mut settings = state
-        .settings
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    settings.search_enabled = enabled;
-    if enabled {
-        // The UI shows the privacy notice before the first enable and only
-        // calls this after the user accepts it.
-        settings.search_privacy_accepted = true;
-    }
-    settings
-        .save(&state.settings_path)
-        .map_err(IpcError::from)?;
-    Ok(settings.clone())
-}
-
-#[tauri::command]
-fn set_search_enabled(
-    state: tauri::State<'_, AppState>,
-    enabled: bool,
-) -> Result<Settings, IpcError> {
-    set_search_enabled_of(state.inner(), enabled)
-}
-
 /// Opens the GitHub release page for a version in the default browser.
 /// The URL is built here from a validated version, never taken from the UI.
 #[tauri::command]
 fn open_release_page(version: String) -> Result<(), IpcError> {
     let valid = !version.is_empty()
         && version.len() <= 32
-        && version.chars().all(|c| c.is_ascii_digit() || c == '.');
+        && version
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.');
     if !valid {
         return Err(IpcError::new("invalid_input", "not a version number"));
     }
@@ -1286,9 +1253,9 @@ fn open_release_page(version: String) -> Result<(), IpcError> {
         command.arg(&url);
         command
     };
-    command
-        .spawn()
-        .map_err(|error| IpcError::new("internal", format!("could not open {url}: {error}")))?;
+    command.spawn().map_err(|error| {
+        IpcError::new("internal", format!("could not open {url}: {error}"))
+    })?;
     Ok(())
 }
 
@@ -1473,10 +1440,7 @@ fn save_geometry_values(
     let previous = settings.window;
     let geometry = if maximized {
         match previous {
-            Some(old) => WindowGeometry {
-                maximized: true,
-                ..old
-            },
+            Some(old) => WindowGeometry { maximized: true, ..old },
             // Maximizing straight from the default size: no normal
             // geometry was ever saved, and returning here lost the
             // maximized flag entirely (window came back small).
@@ -1684,7 +1648,6 @@ pub fn run() {
             set_theme,
             set_close_to_tray,
             set_check_updates,
-            set_search_enabled,
             open_release_page,
             diagnostics
         ])
@@ -1726,10 +1689,7 @@ mod tests {
         assert!(path_within(&save, &save));
         assert!(!path_within(&save, &sibling), "lookalike sibling");
         assert!(
-            !path_within(
-                &save,
-                &save.join("..").join("downloads-evil").join("film.mkv")
-            ),
+            !path_within(&save, &save.join("..").join("downloads-evil").join("film.mkv")),
             "dot-dot escape"
         );
         let _ = fs::remove_dir_all(&dir);
@@ -1771,11 +1731,9 @@ mod tests {
                 download_dir: download.to_string_lossy().into_owned(),
                 categories: Vec::new(),
                 theme: default_theme(),
-                close_to_tray: default_close_to_tray(),
-                check_updates: default_check_updates(),
-                search_enabled: false,
-                search_privacy_accepted: false,
-                window: None,
+            close_to_tray: default_close_to_tray(),
+            check_updates: default_check_updates(),
+            window: None,
             }),
             totals_path: dir.join("totals.json"),
             totals: Mutex::new(Totals::default()),

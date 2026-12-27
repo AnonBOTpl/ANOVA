@@ -3,7 +3,6 @@ import { t } from "./i18n";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import AddPanel from "./components/AddPanel.vue";
 import BottomPanel from "./components/BottomPanel.vue";
-import SearchPanel from "./components/SearchPanel.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import TaskTable from "./components/TaskTable.vue";
 import TitleBar from "./components/TitleBar.vue";
@@ -67,10 +66,6 @@ async function onTorrentFilePicked(event: Event): Promise<void> {
   addMode.value = "torrent";
 }
 const settingsOpen = ref(false);
-/** The search view replaces the task list; tasks stay one click away. */
-const searchOpen = ref(false);
-/** Privacy notice shown before search is enabled for the first time. */
-const searchPrivacyOpen = ref(false);
 const events = ref<LogEntry[]>([]);
 /** Merged activity entries from the engine snapshot. */
 const activity = ref<ActivityEventDto[]>([]);
@@ -493,28 +488,6 @@ async function saveCheckUpdates(enabled: boolean): Promise<void> {
   await run("set_check_updates", async () => {
     settings.value = await invoke<SettingsDto>("set_check_updates", { enabled });
   });
-}
-
-async function saveSearchEnabled(enabled: boolean): Promise<void> {
-  // First enable asks first: queries leave the machine, so the user reads
-  // the privacy notice before anything is switched on.
-  if (enabled && settings.value && !settings.value.searchPrivacyAccepted) {
-    searchPrivacyOpen.value = true;
-    return;
-  }
-  await applySearchEnabled(enabled);
-}
-
-async function applySearchEnabled(enabled: boolean): Promise<void> {
-  await run("set_search_enabled", async () => {
-    settings.value = await invoke<SettingsDto>("set_search_enabled", { enabled });
-    if (!enabled) searchOpen.value = false;
-  });
-}
-
-async function acceptSearchPrivacy(): Promise<void> {
-  searchPrivacyOpen.value = false;
-  await applySearchEnabled(true);
 }
 
 function openReleasePage(): void {
@@ -998,21 +971,6 @@ onUnmounted(() => {
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3 5h10M6 5V3h4v2M5 5l1 8h4l1-8" />
           </svg>{{ t("Usuń") }}</button>
-        <template v-if="settings?.searchEnabled">
-          <span class="sep" aria-hidden="true"></span>
-          <button
-            type="button"
-            :disabled="!available || busy"
-            :aria-pressed="searchOpen"
-            :title="t('Wyszukiwarka torrentów')"
-            @click="searchOpen = !searchOpen"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.5" />
-              <path d="M10.5 10.5L14 14" />
-            </svg>{{ t("Szukaj") }}
-          </button>
-        </template>
         <span class="spacer"></span>
         <button
           type="button"
@@ -1030,7 +988,7 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <section v-if="!searchOpen" class="taskbar" aria-label="Filtry i limity">
+    <section class="taskbar" aria-label="Filtry i limity">
       <div class="filters" role="group" :aria-label="t('Filtr zadań')">
         <button
           v-for="entry in filterOptions"
@@ -1065,7 +1023,6 @@ onUnmounted(() => {
     <p v-if="!available" class="notice">
       Ten widok wymaga okna ANOVA (brak window.__TAURI__).
     </p>
-    <SearchPanel v-else-if="searchOpen" @back="searchOpen = false" />
     <TaskTable
       v-else
       :tasks="visibleTasks"
@@ -1079,7 +1036,7 @@ onUnmounted(() => {
     />
 
     <div
-      v-if="available && !searchOpen"
+      v-if="available"
       class="panel-splitter"
       role="separator"
       aria-orientation="horizontal"
@@ -1088,7 +1045,7 @@ onUnmounted(() => {
       @pointerdown="startPanelResize"
     ></div>
     <BottomPanel
-      v-if="available && !searchOpen"
+      v-if="available"
       :task="selectedTask"
       :activity="activityEntries"
       :style="{ flexBasis: `${bottomHeight}px`, height: `${bottomHeight}px` }"
@@ -1190,7 +1147,6 @@ onUnmounted(() => {
       @categories="saveCategories"
       @close-to-tray="saveCloseToTray"
       @check-updates="saveCheckUpdates"
-      @search-enabled="saveSearchEnabled"
     />
 
     <div
@@ -1332,27 +1288,6 @@ onUnmounted(() => {
           <div class="dialog-actions">
             <button type="button" :disabled="busy" @click="closeRemove">{{ t("Anuluj") }}</button>
             <button type="button" class="danger" :disabled="busy" @click="confirmRemove">{{ t("Usuń") }}</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="searchPrivacyOpen" class="overlay">
-      <div
-        class="dialog confirm"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="search-privacy-title"
-      >
-        <h2 id="search-privacy-title">{{ t("Wyszukiwarka torrentów") }}</h2>
-        <div class="form">
-          <p class="confirm-text">
-            {{ t("Zapytania wyszukiwarki będą wysyłane do zewnętrznych źródeł: indeksu Knaben oraz — jeśli go skonfigurujesz — Twojego własnego źródła Torznab (Jackett/Prowlarr). Źródła widzą treść zapytania i Twój adres IP. ANOVA nie ukrywa adresu IP.") }}
-          </p>
-          <p class="hint">{{ t("Wyszukiwarka jest wyłączona, dopóki jej nie włączysz. Możesz ją wyłączyć w ustawieniach w każdej chwili.") }}</p>
-          <div class="dialog-actions">
-            <button type="button" :disabled="busy" @click="searchPrivacyOpen = false">{{ t("Anuluj") }}</button>
-            <button type="button" class="primary" :disabled="busy" @click="acceptSearchPrivacy">{{ t("Rozumiem, włącz wyszukiwarkę") }}</button>
           </div>
         </div>
       </div>

@@ -19,7 +19,6 @@ const emit = defineEmits<{
   (event: "categories", categories: SettingsDto["categories"]): void;
   (event: "close-to-tray", enabled: boolean): void;
   (event: "check-updates", enabled: boolean): void;
-  (event: "search-enabled", enabled: boolean): void;
 }>();
 
 const downloadDir = ref(props.settings.downloadDir);
@@ -165,19 +164,6 @@ function saveDownloadDir(): void {
           {{ t("Sprawdzaj aktualizacje") }}
         </label>
         <p class="hint">{{ t("Przy starcie ANOVA pyta GitHub o najnowszą wersję. Nic nie pobiera sama.") }}</p>
-      </div>
-
-      <div class="section">
-        <h3>{{ t("Wyszukiwarka torrentów") }}</h3>
-        <label class="check">
-          <input
-            type="checkbox"
-            :checked="settings.searchEnabled"
-            @change="emit('search-enabled', ($event.target as HTMLInputElement).checked)"
-          />
-          {{ t("Włącz wyszukiwarkę torrentów") }}
-        </label>
-        <p class="hint">{{ t("Zapytania trafiają do zewnętrznych źródeł (Knaben, własny Torznab), które widzą treść zapytania i Twój adres IP. Przy pierwszym włączeniu ANOVA pokaże komunikat o prywatności.") }}</p>
       </div>
 
       <div class="dialog-actions">
