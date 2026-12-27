@@ -2751,7 +2751,6 @@ mod tests {
             selected: true,
             priority: 4,
             downloaded: 0,
-            pieces: Vec::new(),
         }
     }
 

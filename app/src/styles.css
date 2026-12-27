@@ -2145,16 +2145,10 @@ body.panel-resize {
   overflow: hidden;
 }
 
-.file-progress-bar .segment {
-  position: absolute;
-  top: 0;
-  height: 100%;
-  background: var(--accent);
-}
-
 .file-progress-bar > span {
   display: block;
   height: 100%;
+  background: var(--accent);
 }
 
 .priority-cell {

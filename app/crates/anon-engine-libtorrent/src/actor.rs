@@ -1136,10 +1136,9 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
     for file in info.files() {
         let index = file.index();
         let size = file.size().max(0) as u64;
-        // Per-file progress from the piece map: count owned pieces in the
-        // file's range. Edge pieces are shared, so this is piece-granular,
+        // Per-file progress from the piece map: sum the file's share of
+        // owned pieces. Edge pieces are shared, so this is piece-granular,
         // which is exactly what a progress bar needs.
-        let mut pieces: Vec<(u16, u16)> = Vec::new();
         let downloaded = if size == 0 {
             0
         } else {
@@ -1147,11 +1146,10 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
             let last = info.map_file(index, (size - 1) as i64, 1);
             match (first, last) {
                 (Some(first), Some(last)) => {
-                    // Map owned pieces to the file's own byte ranges.
-                    // Counting pieces instead lied for files spanning few
-                    // pieces: one owned edge piece painted half the bar,
-                    // and downloaded counted the whole piece even when
-                    // only a sliver of it belongs to this file.
+                    // Count only this file's share of each owned piece:
+                    // counting whole pieces lied for files spanning few
+                    // pieces, where an owned edge piece may hold only a
+                    // sliver of this file.
                     let file_offset =
                         first.piece as u64 * piece_length + first.start.max(0) as u64;
                     let mut downloaded = 0u64;
@@ -1168,18 +1166,6 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
                             continue;
                         }
                         downloaded += end - start;
-                        // Permyriad (0-10000), not permille: a 4 MiB piece of
-                        // a 6 GiB file is 0.65 permille and rounded up to a
-                        // full permille it painted ~1.5x too wide, so a few
-                        // dozen scattered pieces looked like tens of percent.
-                        let from = (start * 10_000 / size) as u16;
-                        let to = ((end * 10_000).div_ceil(size)).min(10_000) as u16;
-                        match pieces.last_mut() {
-                            Some((_, prev_to)) if *prev_to >= from => {
-                                *prev_to = (*prev_to).max(to);
-                            }
-                            _ => pieces.push((from, to)),
-                        }
                     }
                     downloaded.min(size)
                 }
@@ -1193,7 +1179,6 @@ fn collect_files(handle: &TorrentHandle<'_>) -> Result<Vec<FileEntry>, EngineErr
             selected: handle.file_priority(index).value() != 0,
             priority: handle.file_priority(index).value(),
             downloaded,
-            pieces,
         });
     }
     Ok(files)

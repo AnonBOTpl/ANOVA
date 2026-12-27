@@ -348,14 +348,10 @@ function onRowDoubleClick(row: TreeRow): void {
   if (props.priorities) emit("open", row, false);
 }
 
-/** Owned ranges as permyriad segments; a handful of spans per row instead
- * of 100 bucket spans (300 files meant 30k DOM nodes re-rendered per poll). */
-function progressSegments(row: TreeRow): { left: string; width: string }[] {
-  const fallback = row.size > 0 ? Math.min(10_000, (row.downloaded / row.size) * 10_000) : 10_000;
-  const ranges = row.pieces.length > 0 ? row.pieces : [[0, fallback] as [number, number]];
-  return ranges
-    .filter(([from, to]) => to > from)
-    .map(([from, to]) => ({ left: `${from / 100}%`, width: `${(to - from) / 100}%` }));
+/** Plain progress fill, proportional to the downloaded share. */
+function progressWidth(row: TreeRow): string {
+  const percent = row.size > 0 ? Math.min(100, (row.downloaded / row.size) * 100) : 100;
+  return `${percent}%`;
 }
 
 /** Percent text: one decimal below 10%, so 1.9% does not read as 1%. */
@@ -639,12 +635,7 @@ function selectNone(): void {
             <span v-if="key === 'size'" class="num">{{ formatBytes(row.size) }}</span>
             <span v-else-if="key === 'progress'" class="file-progress">
               <span class="file-progress-bar">
-                <span
-                  v-for="(segment, index) in progressSegments(row)"
-                  :key="index"
-                  class="segment"
-                  :style="segment"
-                ></span>
+                <span :style="{ width: progressWidth(row) }"></span>
               </span>
             </span>
             <span v-else-if="key === 'percent'" class="num">{{ progressPercentLabel(row) }}</span>

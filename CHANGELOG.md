@@ -11,9 +11,9 @@ minor versions.
 
 ### Fixed
 
-- The per-file piece bar no longer exaggerates scattered pieces on
-  large files (permyriad ranges instead of permille), and the file
-  percent shows one decimal below 10%.
+- The per-file fragment bar is gone: Files now shows a plain progress
+  bar proportional to the downloaded share, and the file percent shows
+  one decimal below 10%.
 - A completed, seeding task reports zero download speed immediately
   instead of keeping the last average; upload is unchanged.
 - English UI leftovers: tracker statuses, the Summary seed/peers/

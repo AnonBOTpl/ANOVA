@@ -140,7 +140,7 @@ const tasks: TaskDto[] = [
     state: { type: "paused" },
     paused: true,
     files: [
-      { index: 0, path: "archiwum-zdjec/rodzina-2024.zip", size: 2 * GiB, selected: true, priority: 4, downloaded: 2 * GiB, pieces: [[0, 3800], [4200, 5100]] },
+      { index: 0, path: "archiwum-zdjec/rodzina-2024.zip", size: 2 * GiB, selected: true, priority: 4, downloaded: 2 * GiB },
       { index: 1, path: "archiwum-zdjec/filmy.zip", size: 4 * GiB, selected: false, priority: 0, downloaded: 0 },
     ],
     totalBytes: 6 * GiB,

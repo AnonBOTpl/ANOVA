@@ -71,7 +71,6 @@ pub struct FileDto {
     pub selected: bool,
     pub priority: u8,
     pub downloaded: u64,
-    pub pieces: Vec<(u16, u16)>,
 }
 
 /// One connected peer, as the Peers tab lists it.
@@ -116,7 +115,6 @@ impl From<FileEntry> for FileDto {
             selected: file.selected,
             priority: file.priority,
             downloaded: file.downloaded,
-            pieces: file.pieces,
         }
     }
 }
@@ -681,7 +679,6 @@ mod tests {
                 selected: false,
                 priority: 0,
                 downloaded: 0,
-                pieces: Vec::new(),
             }],
             trackers: vec![Tracker::new("udp://tracker.example:80/announce", 0)],
             downloaded_bytes: 0,
