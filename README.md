@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/social-preview.png" alt="ANOVA" width="640">
+<img src="docs/icon.png" alt="ANOVA" width="128">
 
 # ANOVA
 
