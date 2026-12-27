@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { t } from "../i18n";
+import { lang, t } from "../i18n";
 import { computed, ref, watch } from "vue";
 import FileSelectionTree from "./FileSelectionTree.vue";
 import PeersPanel from "./PeersPanel.vue";
@@ -316,7 +316,7 @@ function applyLimits(): void {
           </b>
         </div>
         <div class="summary-item">
-          <span>Seed / peery / leech</span>
+          <span>{{ t("Seed / peery / leech") }}</span>
           <b>{{ task.seeds }} / {{ task.peers }} / {{ task.leechers }}</b>
         </div>
         <div class="summary-item">
@@ -334,7 +334,7 @@ function applyLimits(): void {
         </div>
         <div class="summary-item">
           <span>{{ t("Wybrane") }}</span>
-          <b>{{ formatBytes(task.wantedDoneBytes) }} z {{ formatBytes(task.wantedBytes) }}</b>
+          <b>{{ t("{done} z {total}").replace("{done}", formatBytes(task.wantedDoneBytes)).replace("{total}", formatBytes(task.wantedBytes)) }}</b>
         </div>
         <div class="summary-item">
           <span>{{ t("Kategoria") }}</span><b>{{ task.category ?? "—" }}</b>
@@ -349,7 +349,7 @@ function applyLimits(): void {
         </div>
         <div class="summary-item">
           <span>{{ t("Dodano") }}</span>
-          <b>{{ task.addedAtMs > 0 ? new Date(task.addedAtMs).toLocaleString("pl-PL", { dateStyle: "medium", timeStyle: "short" }) : "—" }}</b>
+          <b>{{ task.addedAtMs > 0 ? new Date(task.addedAtMs).toLocaleString(lang === "pl" ? "pl-PL" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—" }}</b>
         </div>
         <div class="summary-item wide">
           <span>{{ t("Katalog") }}</span><b :title="task.savePath">{{ task.savePath }}</b>

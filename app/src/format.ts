@@ -38,7 +38,7 @@ export function formatBytes(bytes: number): string {
 
 /** `0` is the engine's "no limit", never "zero bytes per second". */
 export function formatRate(bytesPerSecond: number): string {
-  return bytesPerSecond === 0 ? "brak limitu" : `${formatBytes(bytesPerSecond)}/s`;
+  return bytesPerSecond === 0 ? t("brak limitu") : `${formatBytes(bytesPerSecond)}/s`;
 }
 
 /** A task rate: here zero means idle, so it must not read as "no limit". */
@@ -47,14 +47,14 @@ export function formatSpeed(bytesPerSecond: number): string {
 }
 
 export function stateLabel(state: TorrentState | undefined): string {
-  if (!state) return "Nieznany";
+  if (!state) return t("Nieznany");
   if (state.type === "error") return `${t("Błąd")}: ${t(state.message)}`;
   return t(STATE_LABELS[state.type] ?? state.type);
 }
 
 /** Row label: a move in flight outranks the torrent state. */
 export function taskStateLabel(task: Pick<TaskDto, "state" | "movingTo">): string {
-  return task.movingTo ? "Przenoszenie…" : stateLabel(task.state);
+  return task.movingTo ? t("Przenoszenie…") : stateLabel(task.state);
 }
 
 const TRACKER_LABELS: Record<TrackerState, string> = {
@@ -65,7 +65,7 @@ const TRACKER_LABELS: Record<TrackerState, string> = {
 };
 
 export function trackerStateLabel(state: TrackerState | undefined): string {
-  return TRACKER_LABELS[state ?? "unknown"];
+  return t(TRACKER_LABELS[state ?? "unknown"]);
 }
 
 export function trackerStateTone(state: TrackerState | undefined): StateTone {
@@ -90,7 +90,7 @@ export function agoLabel(updatedAt: number, nowSeconds: number): string {
   if (minutes < 60) return `${minutes} ${t("min temu")}`;
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours} ${t("godz. temu")}`;
-  return `${Math.round(hours / 24)} dni temu`;
+  return `${Math.round(hours / 24)} ${t("dni temu")}`;
 }
 
 export function stateTone(state: TorrentState | undefined): StateTone {
@@ -134,7 +134,7 @@ function formatDuration(totalSeconds: number): string {
   if (seconds < 60) return `${seconds} s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
-  return `${Math.floor(minutes / 60)} g ${minutes % 60} min`;
+  return `${Math.floor(minutes / 60)} ${t("g")} ${minutes % 60} min`;
 }
 
 /**

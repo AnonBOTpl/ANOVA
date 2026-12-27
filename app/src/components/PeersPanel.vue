@@ -367,7 +367,7 @@ function progressLabel(peer: PeerDto): string {
           <button
             type="button"
             class="column-grip"
-            :aria-label="`${t('Zmień szerokość kolumny')} ${PEER_COLUMN_LABELS[key]}`"
+            :aria-label="`${t('Zmień szerokość kolumny')} ${t(PEER_COLUMN_LABELS[key])}`"
             @pointerdown="startResize(key, $event)"
           />
         </span>

@@ -290,7 +290,7 @@ async function run(label: string, action: () => Promise<unknown>): Promise<void>
 /** The dialog commits its own preview; the window only reports and selects. */
 function onAdded(outcome: AddOutcomeDto): void {
   addMode.value = null;
-  pushLog(`dodano ${outcome.taskId.slice(0, 12)}${outcome.isDuplicate ? " (duplikat)" : ""}`);
+  pushLog(`${t("dodano")} ${outcome.taskId.slice(0, 12)}${outcome.isDuplicate ? ` (${t("duplikat")})` : ""}`);
   selection.value = selectOnly(outcome.taskId);
   scheduleRefresh();
 }
@@ -506,7 +506,7 @@ function openReleasePage(): void {
 async function saveDownloadDir(path: string): Promise<void> {
   await run("set_download_dir", async () => {
     settings.value = await invoke<SettingsDto>("set_download_dir", { path });
-    pushLog(`katalog pobierania: ${settings.value.downloadDir}`);
+    pushLog(`${t("katalog pobierania")}: ${settings.value.downloadDir}`);
   });
 }
 
@@ -1027,7 +1027,7 @@ onUnmounted(() => {
     </section>
 
     <p v-if="!available" class="notice">
-      Ten widok wymaga okna ANOVA (brak window.__TAURI__).
+      {{ t("Ten widok wymaga okna ANOVA (brak window.__TAURI__).") }}
     </p>
     <TaskTable
       v-else
@@ -1082,7 +1082,7 @@ onUnmounted(() => {
           ↑ {{ formatSpeed(totalUpRate) }}
         </span>
       </span>
-      <div class="bar-limits" title="Globalny limit sesji; 0 oznacza brak limitu">
+      <div class="bar-limits" :title="t('Globalny limit sesji; 0 oznacza brak limitu')">
         <span class="limits-label">{{ t("Limity sesji") }}</span>
         <label>
           <span class="rate-down">↓</span>

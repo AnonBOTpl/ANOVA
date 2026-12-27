@@ -339,5 +339,16 @@ export default {
  "Plik ipfilter.dat (format eMule, jak w qBittorrent) dokłada zakresy adresów do tego samego filtra; poziom poniżej 127 blokuje.": "An ipfilter.dat file (eMule format, as in qBittorrent) adds address ranges to the same filter; a level below 127 blocks.",
  "Nie udało się wczytać ipfilter.dat": "Could not load ipfilter.dat",
  "Pominięto błędne linie w ipfilter.dat": "Skipped invalid lines in ipfilter.dat",
- "Przeładowano ipfilter.dat, reguł": "Reloaded ipfilter.dat, rules"
+ "Przeładowano ipfilter.dat, reguł": "Reloaded ipfilter.dat, rules",
+ "Seed / peery / leech": "Seeds / peers / leeches",
+ "{done} z {total}": "{done} of {total}",
+ "brak limitu": "no limit",
+ "dni temu": "days ago",
+ "g": "h",
+ "duplikat": "duplicate",
+ "Globalny limit sesji; 0 oznacza brak limitu": "Global session limit; 0 means no limit",
+ "Ten widok wymaga okna ANOVA (brak window.__TAURI__).": "This view needs the ANOVA window (no window.__TAURI__).",
+ "zadanie": "task",
+ "zadania": "tasks",
+ "trackery": "trackers"
 };

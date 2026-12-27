@@ -480,7 +480,7 @@ function saveTrackers(next: TrackerDto[]): void {
           <span
             class="footer-summary"
             :title="destination || preview?.savePath || downloadDir || ''"
-          >{{ t("Wybrane") }}<b>{{ selected.length }} {{ t("z") }} {{ files.length }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
+          >{{ t("Wybrane") }}<b>{{ t("{done} z {total}").replace("{done}", String(selected.length)).replace("{total}", String(files.length)) }}</b> · <b>{{ formatBytes(chosenBytes) }}</b>
             · {{ preview?.savePath || downloadDir || "—" }}
           </span>
           <button type="button" :disabled="busy" @click="close">{{ t("Anuluj") }}</button>

@@ -17,6 +17,7 @@ import {
   trackerStateLabel,
   trackerStateTone,
 } from "../../src/format.ts";
+import { setLang } from "../../src/i18n.ts";
 import type { TaskDto } from "../../src/types.ts";
 
 function task(overrides: Partial<TaskDto> = {}): TaskDto {
@@ -57,6 +58,20 @@ test("tracker states word the last announce result", () => {
   assert.equal(trackerStateTone("working"), "done");
   assert.equal(trackerStateTone("error"), "err");
   assert.equal(trackerStateTone(undefined), "idle");
+});
+
+test("tracker states and leftovers translate in English", () => {
+  setLang("en");
+  try {
+    assert.equal(trackerStateLabel("working"), "Working");
+    assert.equal(trackerStateLabel("warning"), "Warning");
+    assert.equal(trackerStateLabel("error"), "Error");
+    assert.equal(trackerStateLabel(undefined), "Waiting");
+    assert.equal(formatRate(0), "no limit");
+    assert.equal(stateLabel(undefined), "Unknown");
+  } finally {
+    setLang("pl");
+  }
 });
 
 test("agoLabel words the tracker update age", () => {

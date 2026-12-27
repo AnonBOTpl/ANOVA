@@ -7,6 +7,19 @@ and ANOVA follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versions before 1.0.0 are pre-release: behaviour may still change between
 minor versions.
 
+## [Unreleased]
+
+### Fixed
+
+- The per-file piece bar no longer exaggerates scattered pieces on
+  large files (permyriad ranges instead of permille), and the file
+  percent shows one decimal below 10%.
+- A completed, seeding task reports zero download speed immediately
+  instead of keeping the last average; upload is unchanged.
+- English UI leftovers: tracker statuses, the Summary seed/peers/
+  leeches label and "selected of total", the added date locale, and
+  several smaller labels now translate.
+
 ## [0.13.0] - 2026-12-27
 
 ### Added

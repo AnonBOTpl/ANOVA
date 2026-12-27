@@ -108,11 +108,11 @@ export function idsInMarquee(rows: RowRect[], frame: Rect): string[] {
 
 /** Polish plural for the remove dialog: 1 zadanie, 3 zadania, 12 zadań. */
 export function taskCountLabel(count: number): string {
-  if (count === 1) return "1 zadanie";
+  if (count === 1) return `1 ${t("zadanie")}`;
   const last = count % 10;
   const lastTwo = count % 100;
   if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
-    return `${count} zadania`;
+    return `${count} ${t("zadania")}`;
   }
   return `${count} ${t("zadań")}`;
 }

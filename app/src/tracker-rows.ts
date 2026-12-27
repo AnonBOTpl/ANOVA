@@ -44,7 +44,7 @@ export function trackerCountLabel(count: number): string {
   const last = count % 10;
   const lastTwo = count % 100;
   if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
-    return `${count} trackery`;
+    return `${count} ${t("trackery")}`;
   }
   return `${count} ${t("trackerów")}`;
 }
