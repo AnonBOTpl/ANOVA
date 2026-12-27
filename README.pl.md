@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/icon.png" alt="ANOVA" width="128">
+<img src="app/src-tauri/icons/icon.png" alt="ANOVA" width="128">
 
 # ANOVA
 
