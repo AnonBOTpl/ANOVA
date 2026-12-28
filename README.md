@@ -16,6 +16,8 @@ Built with Rust, Tauri 2 and Vue 3 on top of the libtorrent engine.
 
 **[English](README.md) · [Polski](README.pl.md)**
 
+**🌐 Website: [anonbotpl.github.io/ANOVA](https://anonbotpl.github.io/ANOVA/)**
+
 </div>
 
 ## ⬇️ Download
