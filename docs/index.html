@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANOVA — a calm, modern BitTorrent client for Windows</title>
+<meta name="description" content="ANOVA is a calm, modern BitTorrent client for Windows. Built with Rust, Tauri 2 and Vue 3 on the libtorrent engine. Free and open source, MIT licensed.">
+<link rel="icon" href="https://github.com/AnonBOTpl/ANOVA/raw/main/app/src-tauri/icons/icon.png">
+<style>
+  :root{
+    --bg:#161310; --bg2:#1d1915; --card:#221d18; --card2:#28211b;
+    --line:#3a3128; --text:#f2ead9; --muted:#b8a98f; --faint:#8a7c66;
+    --amber:#f0a832; --amber2:#ffc95e; --cyan:#3fd2dd; --violet:#9a86f5;
+    --radius:16px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+    background:var(--bg);color:var(--text);line-height:1.55;
+    background-image:
+      radial-gradient(900px 480px at 50% -120px, rgba(240,168,50,.16), transparent 65%),
+      radial-gradient(700px 420px at 88% 6%, rgba(63,210,221,.08), transparent 60%),
+      radial-gradient(700px 460px at 8% 22%, rgba(154,134,245,.09), transparent 60%);
+    background-repeat:no-repeat;
+  }
+  a{color:var(--amber2);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 22px}
+
+  /* nav */
+  nav{position:sticky;top:0;z-index:20;backdrop-filter:blur(10px);
+    background:rgba(22,19,16,.82);border-bottom:1px solid var(--line)}
+  .nav-in{display:flex;align-items:center;gap:18px;height:60px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.14em;color:var(--text)}
+  .brand img{width:34px;height:34px}
+  .brand:hover{text-decoration:none}
+  .nav-links{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:.95rem}
+  .nav-links a{color:var(--muted)}
+  .nav-links a:hover{color:var(--text);text-decoration:none}
+  .lang{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .lang button{background:transparent;border:0;color:var(--muted);padding:5px 12px;
+    font:inherit;font-size:.85rem;font-weight:600;cursor:pointer}
+  .lang button.active{background:var(--amber);color:#241a08}
+  @media(max-width:640px){.nav-links a.hide-sm{display:none}}
+
+  /* hero */
+  header{padding:52px 0 30px;text-align:center}
+  .hero-logo{width:128px;height:128px;display:block;margin:0 auto 4px;
+    filter:drop-shadow(0 0 26px rgba(240,168,50,.35)) drop-shadow(0 0 46px rgba(63,210,221,.18))}
+  .pill{display:inline-block;border:1px solid var(--line);background:var(--bg2);
+    color:var(--amber2);border-radius:999px;padding:5px 14px;font-size:.85rem;font-weight:600}
+  h1{font-size:clamp(2.1rem,5.5vw,3.3rem);letter-spacing:.24em;text-indent:.24em;line-height:1.1;margin:8px 0 8px;
+    background:linear-gradient(92deg,var(--amber2),var(--amber) 45%,var(--cyan) 90%);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .tagline{font-size:clamp(1.15rem,2.6vw,1.45rem);font-weight:600}
+  .sub{color:var(--muted);max-width:640px;margin:14px auto 0}
+  .cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin:32px 0 14px}
+  .btn{display:inline-block;padding:14px 28px;border-radius:12px;font:inherit;font-weight:700;
+    font-size:1.02rem;cursor:pointer}
+  .btn:hover{text-decoration:none;transform:translateY(-1px)}
+  .btn-primary{background:linear-gradient(180deg,var(--amber2),var(--amber));color:#241a08;
+    box-shadow:0 8px 28px rgba(240,168,50,.28)}
+  .btn-ghost{border:1px solid var(--line);color:var(--text);background:var(--bg2)}
+  .cta-note{color:var(--faint);font-size:.9rem}
+  .badges{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:26px}
+  .badge{border:1px solid var(--line);background:var(--bg2);color:var(--muted);
+    border-radius:999px;padding:4px 13px;font-size:.83rem;font-weight:600}
+  .badge b{color:var(--text)}
+  .hero-shot{margin:44px auto 0;max-width:980px}
+  .slides{position:relative;border-radius:var(--radius);border:1px solid var(--line);
+    box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden;background:var(--bg2);cursor:zoom-in}
+  .slides img{width:100%;height:auto;display:block;opacity:0;transition:opacity .9s ease}
+  .slides img + img{position:absolute;inset:0;height:100%;object-fit:cover}
+  .slides img.active{opacity:1}
+  .slide-cap{color:var(--muted);font-size:.95rem;margin-top:14px;min-height:1.5em}
+  .slide-cap b{color:var(--text)}
+  .dots{display:flex;gap:8px;justify-content:center;margin-top:10px}
+  .dots button{width:10px;height:10px;border-radius:50%;border:0;padding:0;cursor:pointer;
+    background:var(--line);transition:background .3s,transform .3s}
+  .dots button.active{background:var(--amber);transform:scale(1.25)}
+  .zoom-hint{color:var(--faint);font-size:.82rem;margin-top:8px}
+  .lightbox{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;
+    background:rgba(10,8,6,.92);padding:26px;cursor:zoom-out}
+  .lightbox.open{display:flex}
+  .lightbox img{max-width:100%;max-height:100%;border-radius:12px;border:1px solid var(--line);
+    box-shadow:0 30px 80px rgba(0,0,0,.7)}
+  .modal{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+    background:rgba(10,8,6,.78);padding:22px}
+  .modal.open{display:flex}
+  .modal-card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);
+    border-radius:18px;max-width:680px;width:100%;max-height:88vh;display:flex;flex-direction:column;
+    box-shadow:0 30px 80px rgba(0,0,0,.65)}
+  .modal-head{display:flex;align-items:flex-start;gap:14px;padding:24px 26px 0}
+  .modal-head h2{text-align:left;font-size:1.45rem}
+  .modal-date{color:var(--faint);font-size:.88rem;margin-top:3px}
+  .modal-x{margin-left:auto;background:transparent;border:1px solid var(--line);color:var(--muted);
+    width:34px;height:34px;border-radius:10px;font-size:1rem;cursor:pointer;flex:none}
+  .modal-x:hover{color:var(--text)}
+  .modal-body{padding:16px 26px 6px;overflow-y:auto;color:var(--muted);font-size:.96rem}
+  .modal-body h3{color:var(--amber2);font-size:1.02rem;margin:18px 0 8px}
+  .modal-body h3:first-child{margin-top:2px}
+  .modal-body h4{color:var(--text);font-size:.98rem;margin:14px 0 6px}
+  .modal-body p{margin:8px 0}
+  .modal-body ul{margin:8px 0 8px 20px}
+  .modal-body li{margin:5px 0}
+  .modal-body code{color:var(--cyan);font-size:.9em}
+  .modal-body blockquote{border:1px solid rgba(240,168,50,.4);border-radius:12px;
+    padding:12px 16px;margin:16px 0;color:var(--muted)}
+  .modal-foot{display:flex;gap:12px;flex-wrap:wrap;padding:18px 26px 24px}
+  .modal-foot .btn{padding:11px 20px;font-size:.96rem}
+
+  /* sections */
+  section{padding:64px 0 8px}
+  h2{font-size:clamp(1.7rem,4vw,2.3rem);text-align:center;letter-spacing:.01em}
+  .section-sub{text-align:center;color:var(--muted);max-width:620px;margin:10px auto 38px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+  .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);
+    border-radius:var(--radius);padding:22px}
+  .card .ico{font-size:1.5rem;line-height:1;margin-bottom:12px}
+  .card h3{font-size:1.05rem;margin-bottom:7px}
+  .card p{color:var(--muted);font-size:.94rem}
+  .card code{color:var(--cyan);font-size:.88em}
+
+  .honest{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+  .honest .card{border:1px solid rgba(240,168,50,.5)}
+  .honest .card:nth-child(2){border-color:rgba(63,210,221,.45)}
+  .honest .card:nth-child(3){border-color:rgba(154,134,245,.5)}
+  section:has(.honest){padding-bottom:26px}
+  section:has(.download){padding:56px 0 84px}
+
+  .download{text-align:center;background:linear-gradient(180deg,var(--card2),var(--card));
+    border:1px solid var(--line);border-radius:20px;padding:48px 26px}
+  .download p{color:var(--muted);max-width:560px;margin:12px auto 0}
+  .download .cta{margin-bottom:0}
+
+  footer{border-top:1px solid var(--line);padding:30px 0 42px;color:var(--faint);font-size:.92rem}
+  .foot-in{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+  .foot-links{margin-left:auto;display:flex;gap:18px;flex-wrap:wrap}
+  .foot-links a{color:var(--muted)}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap nav-in">
+    <a class="brand" href="#"><img src="https://github.com/AnonBOTpl/ANOVA/raw/main/app/src-tauri/icons/icon.png" alt="">ANOVA</a>
+    <div class="nav-links">
+      <a class="hide-sm" href="#features" data-i18n="nav_features">Features</a>
+      <a class="hide-sm" href="https://github.com/AnonBOTpl/ANOVA" target="_blank" rel="noopener">GitHub</a>
+      <div class="lang" role="group" aria-label="Language">
+        <button id="lang-en" class="active" type="button">EN</button>
+        <button id="lang-pl" type="button">PL</button>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<header class="wrap">
+  <img class="hero-logo" src="https://github.com/AnonBOTpl/ANOVA/raw/main/app/src-tauri/icons/icon.png" alt="ANOVA logo">
+  <h1>ANOVA</h1>
+  <p class="tagline" data-i18n="tagline">A calm, modern BitTorrent client for Windows</p>
+  <p style="margin-top:16px"><span class="pill" id="version-pill">v1.0.0 — the latest stable release</span></p>
+  <p class="sub" data-i18n="sub">Magnet links and .torrent files, a clear view of files, trackers and peers, and nothing shouting for your attention. Built with Rust, Tauri 2 and Vue 3 on the libtorrent engine.</p>
+  <div class="cta">
+    <a class="btn btn-primary" id="cta-download" href="https://github.com/AnonBOTpl/ANOVA/releases/latest" target="_blank" rel="noopener">⬇ Download ANOVA 1.0.0</a>
+    <a class="btn btn-ghost" href="https://github.com/AnonBOTpl/ANOVA" target="_blank" rel="noopener" data-i18n="cta_github">View on GitHub</a>
+  </div>
+  <p class="cta-note" data-i18n="cta_note">Free and open source · ~5.5 MB installer · installs per user, no administrator rights needed</p>
+  <div class="badges">
+    <span class="badge"><b>Windows</b></span>
+    <span class="badge">Rust + Tauri 2 + Vue 3</span>
+    <span class="badge">libtorrent</span>
+    <span class="badge" data-i18n="badge_lang">Polish / English UI</span>
+    <span class="badge">MIT</span>
+  </div>
+  <figure class="hero-shot">
+    <div class="slides" id="slides" title="">
+      <img class="swap active" alt="ANOVA — files, priorities and progress"
+        src="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-files-en.png"
+        data-en="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-files-en.png"
+        data-pl="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-pliki-pl.png">
+      <img class="swap" alt="ANOVA — task summary" loading="lazy"
+        src="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-summary-en.png"
+        data-en="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-summary-en.png"
+        data-pl="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-podsumowanie-pl.png">
+      <img class="swap" alt="ANOVA — peers, flags and bans" loading="lazy"
+        src="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-peers-en.png"
+        data-en="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-peers-en.png"
+        data-pl="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-uczestnicy-pl.png">
+      <img class="swap" alt="ANOVA — settings, themes and tray" loading="lazy"
+        src="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-settings-en.png"
+        data-en="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-settings-en.png"
+        data-pl="https://github.com/AnonBOTpl/ANOVA/raw/main/docs/screenshots/anova-ustawienia-pl.png">
+    </div>
+    <figcaption class="slide-cap" id="slide-cap"></figcaption>
+    <div class="dots" id="dots"></div>
+    <p class="zoom-hint" data-i18n="zoom_hint">Click the screenshot to enlarge it</p>
+  </figure>
+</header>
+
+<section id="features" class="wrap">
+  <h2 data-i18n="feat_h">Everything you need, nothing you don't</h2>
+  <p class="section-sub" data-i18n="feat_sub">ANOVA does the everyday torrent work properly and stays out of the way the rest of the time.</p>
+  <div class="grid">
+    <div class="card"><div class="ico">🧲</div>
+      <h3 data-i18n="f1_h">Magnet &amp; .torrent, with a preview</h3>
+      <p data-i18n="f1_p">See the contents and pick files before anything downloads. Magnet links open the add window at once, with a metadata progress line and an “Add now” button.</p></div>
+    <div class="card"><div class="ico">🗂️</div>
+      <h3 data-i18n="f2_h">Files, priorities, real progress</h3>
+      <p data-i18n="f2_p">Per-file priorities and a progress bar that shows which parts of a file are already on disk. Sequential download lets you preview the start of a film early.</p></div>
+    <div class="card"><div class="ico">📡</div>
+      <h3 data-i18n="f3_h">Trackers you can read</h3>
+      <p data-i18n="f3_p">Every tracker shows whether it works, warns or fails, how many peers it returned and seed/leecher counts. ANOVA announces to every tracker tier.</p></div>
+    <div class="card"><div class="ico">👥</div>
+      <h3 data-i18n="f4_h">Peers, bans and blocklists</h3>
+      <p data-i18n-html="f4_p">Connected peers with sortable columns, right-click IP banning into a plain <code>bans.txt</code>, and optional eMule-style <code>ipfilter.dat</code> support.</p></div>
+    <div class="card"><div class="ico">🏷️</div>
+      <h3 data-i18n="f5_h">Categories and limits</h3>
+      <p data-i18n="f5_p">Categories with their own destination folders and filter pills. Global and per-torrent speed limits, set right in the add window.</p></div>
+    <div class="card"><div class="ico">📜</div>
+      <h3 data-i18n="f6_h">An activity log that stays readable</h3>
+      <p data-i18n="f6_p">Task, tracker, peer and error events with categories and filters. Repeated events merge into one entry instead of flooding the log.</p></div>
+    <div class="card"><div class="ico">🌙</div>
+      <h3 data-i18n="f7_h">Tray, restarts, updates</h3>
+      <p data-i18n="f7_p">Close the window and ANOVA keeps working in the system tray. Downloads survive restarts, and a quiet banner tells you when a new release is out.</p></div>
+    <div class="card"><div class="ico">🎨</div>
+      <h3 data-i18n="f8_h">Your layout, your language</h3>
+      <p data-i18n="f8_p">Reorder, resize and hide columns — the layout is remembered. Warm graphite and amber by default, a readable light theme, Polish and English interface.</p></div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2 data-i18n="honest_h">The honest part</h2>
+  <p class="section-sub" data-i18n="honest_sub">No marketing fog. Three things worth knowing before you download.</p>
+  <div class="honest">
+    <div class="card">
+      <h3 data-i18n="h1_h">ANOVA does not hide your IP</h3>
+      <p data-i18n="h1_p">Like other BitTorrent clients, it connects to peers directly. If you need anonymity, that is a job for a VPN or another tool — ANOVA will not pretend otherwise.</p></div>
+    <div class="card">
+      <h3 data-i18n="h2_h">The installer is not code-signed yet</h3>
+      <p data-i18n="h2_p">Windows SmartScreen may warn that it does not recognise the app. That is expected for a new, unsigned installer — download from the official Releases page and choose “More info → Run anyway”.</p></div>
+    <div class="card">
+      <h3 data-i18n="h3_h">Windows only, for now</h3>
+      <p data-i18n="h3_p">ANOVA is built and tested on Windows. The source is on GitHub under the MIT license; building it yourself needs the libtorrent engine dependencies, which are not in the repository yet.</p></div>
+  </div>
+</section>
+
+<section class="wrap">
+  <div class="download">
+    <h2 data-i18n="dl_h">Download ANOVA</h2>
+    <p data-i18n="dl_p">Grab the latest Windows installer from GitHub Releases. It installs per user — no administrator rights needed — and ANOVA will tell you when a newer version appears.</p>
+    <div class="cta">
+      <a class="btn btn-primary" id="dl-btn" href="https://github.com/AnonBOTpl/ANOVA/releases/latest" target="_blank" rel="noopener" data-i18n="dl_btn">⬇ Download for Windows</a>
+      <button class="btn btn-ghost" id="whats-new" type="button" data-i18n="dl_changelog">What's new</button>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot-in">
+    <span data-i18n="foot">ANOVA — a personal open-source project by AnonBOTpl. MIT licensed.</span>
+    <div class="foot-links">
+      <a href="https://github.com/AnonBOTpl/ANOVA" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/AnonBOTpl/ANOVA/releases/latest" target="_blank" rel="noopener" data-i18n="foot_releases">Releases</a>
+      <a href="https://github.com/AnonBOTpl/ANOVA/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      <a href="https://anonbotpl.github.io/" target="_blank" rel="noopener" data-i18n="foot_author">Author's page</a>
+    </div>
+  </div>
+</footer>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="modal-title">What's new</h2>
+        <p class="modal-date" id="modal-date"></p>
+      </div>
+      <button class="modal-x" id="modal-x" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+    <div class="modal-foot">
+      <a class="btn btn-primary" id="modal-download" href="https://github.com/AnonBOTpl/ANOVA/releases/latest" target="_blank" rel="noopener">⬇ Download</a>
+      <a class="btn btn-ghost" id="modal-full" href="https://github.com/AnonBOTpl/ANOVA/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Full changelog on GitHub</a>
+    </div>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-label="Screenshot">
+  <img id="lightbox-img" alt="">
+</div>
+
+<script>
+const PL = {
+  nav_features:"Funkcje",
+  zoom_hint:"Kliknij zrzut, aby go powiększyć",
+  tagline:"Spokojny, nowoczesny klient BitTorrent dla Windows",
+  sub:"Magnety i pliki .torrent, czytelny widok plików, trackerów i uczestników — i nic, co krzyczy o uwagę. Zbudowany w Ruście, Tauri 2 i Vue 3 na silniku libtorrent.",
+  cta_github:"Zobacz na GitHubie",
+  cta_note:"Darmowy i otwartoźródłowy · instalator ok. 5,5 MB · instaluje się dla bieżącego użytkownika, bez praw administratora",
+  badge_lang:"Interfejs polski / angielski",
+  feat_h:"Wszystko, czego potrzebujesz. Nic ponadto",
+  feat_sub:"ANOVA robi codzienną torrentową robotę porządnie i przez resztę czasu nie wchodzi w drogę.",
+  f1_h:"Magnet i .torrent, z podglądem",
+  f1_p:"Zobacz zawartość i wybierz pliki, zanim cokolwiek się pobierze. Magnet otwiera od razu okno dodawania, z linią postępu metadanych i przyciskiem „Dodaj teraz”.",
+  f2_h:"Pliki, priorytety, prawdziwy postęp",
+  f2_p:"Priorytety per plik i pasek postępu, który pokazuje, które części pliku są już na dysku. Pobieranie sekwencyjne pozwala podejrzeć początek filmu wcześniej.",
+  f3_h:"Trackery, które da się czytać",
+  f3_p:"Każdy tracker pokazuje, czy działa, ostrzega czy zgłasza błąd, ilu peerów zwrócił oraz liczby seed/leech. ANOVA ogłasza się do każdego tieru trackerów.",
+  f4_h:"Uczestnicy, bany i listy blokad",
+  f4_p:"Połączeni peerzy z sortowalnymi kolumnami, banowanie IP prawoklikiem do zwykłego pliku <code>bans.txt</code> i opcjonalna obsługa <code>ipfilter.dat</code> w formacie eMule.",
+  f5_h:"Kategorie i limity",
+  f5_p:"Kategorie z własnymi katalogami docelowymi i pigułkami filtrów. Limity prędkości globalne i per torrent, ustawiane wprost w oknie dodawania.",
+  f6_h:"Aktywność, która zostaje czytelna",
+  f6_p:"Zdarzenia zadań, trackerów, peerów i błędów z kategoriami i filtrami. Powtórki łączą się w jeden wpis zamiast zalewać log.",
+  f7_h:"Zasobnik, restarty, aktualizacje",
+  f7_p:"Zamknij okno, a ANOVA dalej pracuje w zasobniku systemowym. Pobrania przeżywają restarty, a spokojny baner powie Ci o nowym wydaniu.",
+  f8_h:"Twój układ, Twój język",
+  f8_p:"Przeciągaj, zmieniaj szerokość i ukrywaj kolumny — układ jest pamiętany. Domyślnie ciepły grafit z bursztynem, czytelny jasny motyw, interfejs polski i angielski.",
+  honest_h:"Uczciwa część",
+  honest_sub:"Bez marketingowej mgły. Trzy rzeczy, które warto wiedzieć przed pobraniem.",
+  h1_h:"ANOVA nie ukrywa Twojego IP",
+  h1_p:"Jak inne klienty BitTorrent łączy się z peerami bezpośrednio. Jeśli potrzebujesz anonimowości, to zadanie dla VPN-a albo innego narzędzia — ANOVA nie będzie udawać, że jest inaczej.",
+  h2_h:"Instalator nie jest jeszcze podpisany cyfrowo",
+  h2_p:"Windows SmartScreen może ostrzec, że nie rozpoznaje aplikacji. To normalne przy nowym, niepodpisanym instalatorze — pobieraj z oficjalnej strony Releases i wybierz „Więcej informacji → Uruchom mimo to”.",
+  h3_h:"Na razie tylko Windows",
+  h3_p:"ANOVA jest budowana i testowana na Windowsie. Kod źródłowy jest na GitHubie na licencji MIT; samodzielny build wymaga zależności silnika libtorrent, których nie ma jeszcze w repozytorium.",
+  dl_h:"Pobierz ANOVA",
+  dl_p:"Pobierz najnowszy instalator dla Windows z GitHub Releases. Instaluje się dla bieżącego użytkownika — bez praw administratora — a ANOVA sama powie Ci, gdy pojawi się nowsza wersja.",
+  dl_btn:"⬇ Pobierz dla Windows", dl_changelog:"Co nowego",
+  foot:"ANOVA — osobisty projekt open source autorstwa AnonBOTpl. Licencja MIT.",
+  foot_releases:"Wydania", foot_author:"Strona autora"
+};
+const EN = {};
+document.querySelectorAll("[data-i18n]").forEach(el => EN[el.dataset.i18n] = el.textContent);
+document.querySelectorAll("[data-i18n-html]").forEach(el => EN[el.dataset.i18nHtml] = el.innerHTML);
+
+/* slideshow */
+const CAPTIONS = {
+  en: [
+    "<b>Files</b> — priorities and per-file progress",
+    "<b>Summary</b> — category, trackers, pieces, info-hash",
+    "<b>Peers</b> — flags, clients, right-click IP bans",
+    "<b>Settings</b> — themes, tray, update checks"
+  ],
+  pl: [
+    "<b>Pliki</b> — priorytety i postęp per plik",
+    "<b>Podsumowanie</b> — kategoria, trackery, kawałki, info-hash",
+    "<b>Uczestnicy</b> — flagi, klienci, banowanie IP prawoklikiem",
+    "<b>Ustawienia</b> — motywy, zasobnik, sprawdzanie aktualizacji"
+  ]
+};
+const slideImgs = [...document.querySelectorAll("#slides img")];
+const dotsBox = document.getElementById("dots");
+const capBox = document.getElementById("slide-cap");
+let currentLang = "en", currentSlide = 0, slideTimer = null;
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+slideImgs.forEach((_, i) => {
+  const d = document.createElement("button");
+  d.type = "button";
+  d.setAttribute("aria-label", "Screenshot " + (i + 1));
+  d.addEventListener("click", () => { showSlide(i); restartSlides(); });
+  dotsBox.appendChild(d);
+});
+const dots = [...dotsBox.children];
+
+function updateCaption(){ capBox.innerHTML = CAPTIONS[currentLang][currentSlide]; }
+function showSlide(i){
+  currentSlide = (i + slideImgs.length) % slideImgs.length;
+  slideImgs.forEach((img, j) => img.classList.toggle("active", j === currentSlide));
+  dots.forEach((d, j) => d.classList.toggle("active", j === currentSlide));
+  updateCaption();
+}
+function restartSlides(){
+  clearInterval(slideTimer);
+  if (!reduceMotion) slideTimer = setInterval(() => showSlide(currentSlide + 1), 4200);
+}
+const slidesBox = document.getElementById("slides");
+slidesBox.addEventListener("mouseenter", () => clearInterval(slideTimer));
+slidesBox.addEventListener("mouseleave", restartSlides);
+showSlide(0);
+restartSlides();
+
+/* lightbox */
+const lightbox = document.getElementById("lightbox");
+const lightboxImg = document.getElementById("lightbox-img");
+slidesBox.addEventListener("click", () => {
+  lightboxImg.src = slideImgs[currentSlide].src;
+  lightboxImg.alt = slideImgs[currentSlide].alt;
+  lightbox.classList.add("open");
+  clearInterval(slideTimer);
+});
+lightbox.addEventListener("click", () => { lightbox.classList.remove("open"); restartSlides(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { lightbox.classList.remove("open"); restartSlides(); }
+});
+
+/* latest release tracking + what's-new modal */
+const EMBEDDED_NOTES = {
+  en: {
+    "v1.0.0": [
+      "ANOVA 1.0.0: the first stable release. Peers and IP bans, tray and update checks, polished screenshots and a social preview, plus the fixes below.",
+      "",
+      "### Added",
+      "",
+      "- After an update, a banner offers the release notes of the new version (\"Updated to X.Y.Z — see what's new\"), fetched from GitHub Releases and shown in a dialog. Closing it records the version as seen; a first install stays silent.",
+      "",
+      "### Fixed",
+      "",
+      "- The per-file fragment bar is gone: Files now shows a plain progress bar proportional to the downloaded share, and the file percent shows one decimal below 10%.",
+      "- A completed, seeding task reports zero download speed immediately instead of keeping the last average; upload is unchanged.",
+      "- English UI leftovers: tracker statuses, the Summary seed/peers/leeches label and \"selected of total\", the added date locale, and several smaller labels now translate.",
+      "",
+      "> **SmartScreen note:** the installer is not code-signed yet, so Windows SmartScreen may warn that it does not recognise the app. This is expected for a new, unsigned installer. If you downloaded it from the official Releases page, choose **More info → Run anyway** to continue."
+    ].join("\n")
+  },
+  pl: {
+    "v1.0.0": [
+      "ANOVA 1.0.0: pierwsze stabilne wydanie. Uczestnicy i banowanie IP, zasobnik i sprawdzanie aktualizacji, dopracowane zrzuty ekranu i social preview oraz poprawki poniżej.",
+      "",
+      "### Dodane",
+      "",
+      "- Po aktualizacji baner proponuje notatki nowej wersji („Zaktualizowano do X.Y.Z — zobacz, co nowego”), pobierane z GitHub Releases i pokazywane w oknie dialogowym. Zamknięcie zapisuje wersję jako widzianą; pierwsza instalacja milczy.",
+      "",
+      "### Poprawione",
+      "",
+      "- Zniknął pasek fragmentów per plik: zakładka Pliki pokazuje teraz zwykły pasek postępu proporcjonalny do pobranej części, a procent pliku poniżej 10% ma jedno miejsce po przecinku.",
+      "- Ukończone, seedujące zadanie od razu pokazuje zerową prędkość pobierania zamiast trzymać ostatnią średnią; wysyłanie bez zmian.",
+      "- Angielskie wstawki w interfejsie: statusy trackerów, etykieta seed/uczestnicy/leech w Podsumowaniu i „wybrano z”, format daty dodania oraz kilka mniejszych napisów teraz się tłumaczą.",
+      "",
+      "> **Uwaga o SmartScreenie:** instalator nie jest jeszcze podpisany cyfrowo, więc Windows SmartScreen może ostrzec, że nie rozpoznaje aplikacji. To normalne przy nowym, niepodpisanym instalatorze. Jeśli pobrałeś go z oficjalnej strony Releases, wybierz **Więcej informacji → Uruchom mimo to**."
+    ].join("\n")
+  }
+};
+const MODAL_TEXT = {
+  en: { title: v => "What's new in ANOVA " + v, full: "Full changelog on GitHub",
+        download: v => "⬇ Download " + v,
+        pill: v => "v" + v + " — the latest stable release",
+        cta: v => "⬇ Download ANOVA " + v,
+        fallback: "Release notes could not be loaded right now — the full changelog on GitHub has everything." },
+  pl: { title: v => "Co nowego w ANOVA " + v, full: "Pełny changelog na GitHubie",
+        download: v => "⬇ Pobierz " + v,
+        pill: v => "v" + v + " — najnowsze stabilne wydanie",
+        cta: v => "⬇ Pobierz ANOVA " + v,
+        fallback: "Nie udało się teraz pobrać notatek wydania — wszystko znajdziesz w pełnym changelogu na GitHubie." }
+};
+let release = { tag: "v1.0.0", version: "1.0.0", body: "", date: null,
+                url: "https://github.com/AnonBOTpl/ANOVA/releases/latest", asset: null };
+
+function renderVersion(){
+  const t = MODAL_TEXT[currentLang];
+  document.getElementById("version-pill").textContent = t.pill(release.version);
+  const cta = document.getElementById("cta-download");
+  cta.textContent = t.cta(release.version);
+  const href = release.asset || release.url;
+  cta.href = href;
+  document.getElementById("dl-btn").href = href;
+  const md = document.getElementById("modal-download");
+  md.href = href;
+  md.textContent = t.download(release.version);
+  document.getElementById("modal-full").textContent = t.full;
+}
+
+function escHtml(s){
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function mdInline(s){
+  return escHtml(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g,
+             '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+function mdToHtml(md){
+  const blocks = md.replace(/\r\n/g, "\n").split(/\n{2,}/);
+  let html = "";
+  for (const raw of blocks){
+    const block = raw.trim();
+    if (!block) continue;
+    const lines = block.split("\n");
+    if (/^#{2,3}\s/.test(lines[0]) && lines.length === 1){
+      const level = lines[0].startsWith("###") ? "h4" : "h3";
+      html += "<" + level + ">" + mdInline(lines[0].replace(/^#{2,3}\s+/, "")) + "</" + level + ">";
+    } else if (lines.every(l => /^>\s?/.test(l))){
+      html += "<blockquote>" + mdInline(lines.map(l => l.replace(/^>\s?/, "")).join(" ")) + "</blockquote>";
+    } else if (/^[-*]\s/.test(lines[0])){
+      const items = [];
+      for (const l of lines){
+        if (/^[-*]\s/.test(l)) items.push(l.replace(/^[-*]\s+/, ""));
+        else if (items.length) items[items.length - 1] += " " + l.trim();
+      }
+      html += "<ul>" + items.map(i => "<li>" + mdInline(i) + "</li>").join("") + "</ul>";
+    } else {
+      html += "<p>" + mdInline(lines.join(" ")) + "</p>";
+    }
+  }
+  return html;
+}
+function notesMarkdown(){
+  const body = (release.body || "").trim();
+  const split = body.split(/\n##\s*(?:Polski|Polish|PL)\s*\n/i);
+  const enPart = (split[0] || "").replace(/^##\s*(?:What's new|Co nowego)[^\n]*\n?/i, "").trim();
+  const plPart = (split[1] || "").trim();
+  if (currentLang === "pl")
+    return plPart || EMBEDDED_NOTES.pl[release.tag] || enPart;
+  return enPart || EMBEDDED_NOTES.en[release.tag] || plPart;
+}
+function renderModal(){
+  const t = MODAL_TEXT[currentLang];
+  document.getElementById("modal-title").textContent = t.title(release.version);
+  document.getElementById("modal-date").textContent = release.date
+    ? new Date(release.date).toLocaleDateString(currentLang === "pl" ? "pl-PL" : "en-GB",
+        { day: "numeric", month: "long", year: "numeric" })
+    : "";
+  const md = notesMarkdown();
+  document.getElementById("modal-body").innerHTML =
+    md ? mdToHtml(md) : "<p>" + escHtml(t.fallback) + "</p>";
+  renderVersion();
+}
+const modal = document.getElementById("modal");
+function openModal(){
+  renderModal();
+  modal.classList.add("open");
+  document.body.style.overflow = "hidden";
+}
+function closeModal(){
+  modal.classList.remove("open");
+  document.body.style.overflow = "";
+}
+document.getElementById("whats-new").addEventListener("click", openModal);
+document.getElementById("modal-x").addEventListener("click", closeModal);
+modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+
+renderVersion();
+fetch("https://api.github.com/repos/AnonBOTpl/ANOVA/releases/latest",
+      { headers: { "Accept": "application/vnd.github+json" } })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(data => {
+    release.tag = data.tag_name || release.tag;
+    release.version = release.tag.replace(/^v/i, "");
+    release.body = data.body || "";
+    release.date = data.published_at || null;
+    release.url = data.html_url || release.url;
+    const exe = (data.assets || []).find(a => /\.exe$/i.test(a.name));
+    release.asset = exe ? exe.browser_download_url : null;
+    renderVersion();
+    if (modal.classList.contains("open")) renderModal();
+  })
+  .catch(() => { /* offline or rate-limited: static 1.0.0 fallback stays */ });
+
+function setLang(lang){
+  currentLang = lang;
+  const dict = lang === "pl" ? PL : EN;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    if (dict[el.dataset.i18n]) el.textContent = dict[el.dataset.i18n];
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach(el => {
+    if (dict[el.dataset.i18nHtml]) el.innerHTML = dict[el.dataset.i18nHtml];
+  });
+  document.querySelectorAll("img.swap").forEach(img => { img.src = img.dataset[lang]; });
+  updateCaption();
+  renderVersion();
+  if (modal.classList.contains("open")) renderModal();
+  document.documentElement.lang = lang;
+  document.getElementById("lang-en").classList.toggle("active", lang === "en");
+  document.getElementById("lang-pl").classList.toggle("active", lang === "pl");
+  try { localStorage.setItem("anova-lang", lang); } catch(e) {}
+}
+document.getElementById("lang-en").addEventListener("click", () => setLang("en"));
+document.getElementById("lang-pl").addEventListener("click", () => setLang("pl"));
+const param = new URLSearchParams(location.search).get("lang");
+let saved = null;
+try { saved = localStorage.getItem("anova-lang"); } catch(e) {}
+if (param === "pl" || param === "en") setLang(param);
+else if (saved === "pl") setLang("pl");
+else if ((navigator.language || "").toLowerCase().startsWith("pl")) setLang("pl");
+</script>
+</body>
+</html>
