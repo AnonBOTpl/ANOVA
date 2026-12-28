@@ -63,7 +63,10 @@ async fn recheck_and_reannounce_work_on_an_attached_torrent() {
         )
         .await
         .expect("add");
-    let before = engine.snapshot().await.expect("snapshot");
+    let before = engine
+        .snapshot_for(Some(&outcome.task_id))
+        .await
+        .expect("snapshot");
     assert_eq!(before.tasks.len(), 1);
     assert!(!before.tasks[0].files.is_empty());
 
@@ -73,7 +76,10 @@ async fn recheck_and_reannounce_work_on_an_attached_torrent() {
         .await
         .expect("reannounce");
 
-    let after = engine.snapshot().await.expect("snapshot after");
+    let after = engine
+        .snapshot_for(Some(&outcome.task_id))
+        .await
+        .expect("snapshot after");
     assert_eq!(after.tasks.len(), 1);
     assert!(!after.tasks[0].files.is_empty());
     engine.shutdown().await.expect("shutdown");
@@ -245,7 +251,10 @@ async fn a_restart_reattaches_the_task_with_its_files() {
 
     let failures = engine.restore().await;
     assert!(failures.is_empty(), "restore failures: {failures:?}");
-    let after = engine.snapshot().await.expect("snapshot after restore");
+    let after = engine
+        .snapshot_for(Some(&task_id))
+        .await
+        .expect("snapshot after restore");
     assert_eq!(after.tasks.len(), 1);
     assert_eq!(after.tasks[0].task_id, task_id);
     assert_ne!(
@@ -433,7 +442,10 @@ async fn a_restart_restores_the_selection_of_a_magnet() {
 
     let started = Instant::now();
     loop {
-        let snapshot = engine.snapshot().await.expect("snapshot");
+        let snapshot = engine
+            .snapshot_for(Some(&task_id))
+            .await
+            .expect("snapshot");
         let task = &snapshot.tasks[0];
         if task.files.len() == 2 {
             assert!(
@@ -586,9 +598,15 @@ async fn native_resume_keeps_pieces_across_a_restart() {
     let failures = engine.restore().await;
     assert!(failures.is_empty(), "restore failures: {failures:?}");
 
+    let task_id = engine.snapshot().await.expect("snapshot").tasks[0]
+        .task_id
+        .clone();
     let started = Instant::now();
     loop {
-        let snapshot = engine.snapshot().await.expect("snapshot");
+        let snapshot = engine
+            .snapshot_for(Some(&task_id))
+            .await
+            .expect("snapshot");
         let task = &snapshot.tasks[0];
         if task.wanted_done_bytes > 0 {
             assert!(
@@ -796,7 +814,10 @@ async fn a_running_task_accepts_a_new_selection_in_both_directions() {
         .expect("select the second file");
     let started = Instant::now();
     loop {
-        let snapshot = engine.snapshot().await.expect("snapshot");
+        let snapshot = engine
+            .snapshot_for(Some(&outcome.task_id))
+            .await
+            .expect("snapshot");
         let task = &snapshot.tasks[0];
         if task.wanted_bytes == both && task.files.iter().all(|file| file.selected) {
             break;
@@ -833,7 +854,10 @@ async fn a_running_task_accepts_a_new_selection_in_both_directions() {
         .expect("deselect the second file");
     let started = Instant::now();
     loop {
-        let snapshot = engine.snapshot().await.expect("snapshot");
+        let snapshot = engine
+            .snapshot_for(Some(&outcome.task_id))
+            .await
+            .expect("snapshot");
         let task = &snapshot.tasks[0];
         if task.wanted_bytes == first && !task.files[1].selected {
             break;

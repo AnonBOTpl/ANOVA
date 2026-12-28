@@ -160,13 +160,13 @@
   <img class="hero-logo" src="https://github.com/AnonBOTpl/ANOVA/raw/main/app/src-tauri/icons/icon.png" alt="ANOVA logo">
   <h1>ANOVA</h1>
   <p class="tagline" data-i18n="tagline">A calm, modern BitTorrent client for Windows</p>
-  <p style="margin-top:16px"><span class="pill" id="version-pill">v1.0.0 — the latest stable release</span></p>
+  <p style="margin-top:16px"><span class="pill" id="version-pill">v1.0.1 — the latest stable release</span></p>
   <p class="sub" data-i18n="sub">Magnet links and .torrent files, a clear view of files, trackers and peers, and nothing shouting for your attention. Built with Rust, Tauri 2 and Vue 3 on the libtorrent engine.</p>
   <div class="cta">
-    <a class="btn btn-primary" id="cta-download" href="https://github.com/AnonBOTpl/ANOVA/releases/latest" target="_blank" rel="noopener">⬇ Download ANOVA 1.0.0</a>
+    <a class="btn btn-primary" id="cta-download" href="https://github.com/AnonBOTpl/ANOVA/releases/latest" target="_blank" rel="noopener">⬇ Download ANOVA 1.0.1</a>
     <a class="btn btn-ghost" href="https://github.com/AnonBOTpl/ANOVA" target="_blank" rel="noopener" data-i18n="cta_github">View on GitHub</a>
   </div>
-  <p class="cta-note" data-i18n="cta_note">Free and open source · ~5.5 MB installer · installs per user, no administrator rights needed</p>
+  <p class="cta-note" data-i18n="cta_note">Free and open source · installs per user, no administrator rights needed</p>
   <div class="badges">
     <span class="badge"><b>Windows</b></span>
     <span class="badge">Rust + Tauri 2 + Vue 3</span>
@@ -297,7 +297,7 @@ const PL = {
   tagline:"Spokojny, nowoczesny klient BitTorrent dla Windows",
   sub:"Magnety i pliki .torrent, czytelny widok plików, trackerów i uczestników — i nic, co krzyczy o uwagę. Zbudowany w Ruście, Tauri 2 i Vue 3 na silniku libtorrent.",
   cta_github:"Zobacz na GitHubie",
-  cta_note:"Darmowy i otwartoźródłowy · instalator ok. 5,5 MB · instaluje się dla bieżącego użytkownika, bez praw administratora",
+  cta_note:"Darmowy i otwartoźródłowy · instaluje się dla bieżącego użytkownika, bez praw administratora",
   badge_lang:"Interfejs polski / angielski",
   feat_h:"Wszystko, czego potrzebujesz. Nic ponadto",
   feat_sub:"ANOVA robi codzienną torrentową robotę porządnie i przez resztę czasu nie wchodzi w drogę.",
@@ -399,6 +399,20 @@ document.addEventListener("keydown", e => {
 /* latest release tracking + what's-new modal */
 const EMBEDDED_NOTES = {
   en: {
+    "v1.0.1": [
+      "ANOVA 1.0.1 ships with a brand-new installer: Anon Installer, built for ANOVA instead of the generic NSIS setup.",
+      "",
+      "### Changed",
+      "",
+      "- New installer and uninstaller with the ANOVA look: one dark window, automatic Polish/English, per-user install with no administrator rights, and in-place updates that detect the previous installation.",
+      "- The uninstaller can optionally remove settings and data.",
+      "- Honest trade-off: the new installer is larger than the old one (about 16 MB instead of 5.5 MB).",
+      "",
+      "### Fixed",
+      "- The engine test suite compiles and passes again after falling behind the 0.12 snapshot change. Application behaviour is unchanged.",
+      "",
+      "> **SmartScreen note:** the installer is not code-signed yet, so Windows SmartScreen may warn that it does not recognise the app. If you downloaded it from the official Releases page, choose **More info → Run anyway** to continue."
+    ].join("\n"),
     "v1.0.0": [
       "ANOVA 1.0.0: the first stable release. Peers and IP bans, tray and update checks, polished screenshots and a social preview, plus the fixes below.",
       "",
@@ -416,6 +430,20 @@ const EMBEDDED_NOTES = {
     ].join("\n")
   },
   pl: {
+    "v1.0.1": [
+      "ANOVA 1.0.1 wychodzi z zupełnie nowym instalatorem: Anon Installer, zbudowanym dla ANOVA zamiast generycznego NSIS.",
+      "",
+      "### Zmienione",
+      "",
+      "- Nowy instalator i deinstalator w stylu ANOVA: jedno ciemne okno, automatyczny język polski/angielski, instalacja dla bieżącego użytkownika bez praw administratora i aktualizacja w miejscu wykrywająca poprzednią instalację.",
+      "- Deinstalator może opcjonalnie usunąć ustawienia i dane.",
+      "- Uczciwy kompromis: nowy instalator jest większy od poprzedniego (ok. 16 MB zamiast 5,5 MB).",
+      "",
+      "### Naprawione",
+      "- Zestaw testów silnika znów się kompiluje i przechodzi po zmianie snapshotu w 0.12. Zachowanie aplikacji bez zmian.",
+      "",
+      "> **Uwaga o SmartScreenie:** instalator nie jest jeszcze podpisany cyfrowo, więc Windows SmartScreen może ostrzec, że nie rozpoznaje aplikacji. Jeśli pobrałeś go z oficjalnej strony Releases, wybierz **Więcej informacji → Uruchom mimo to**."
+    ].join("\n"),
     "v1.0.0": [
       "ANOVA 1.0.0: pierwsze stabilne wydanie. Uczestnicy i banowanie IP, zasobnik i sprawdzanie aktualizacji, dopracowane zrzuty ekranu i social preview oraz poprawki poniżej.",
       "",
@@ -445,7 +473,7 @@ const MODAL_TEXT = {
         cta: v => "⬇ Pobierz ANOVA " + v,
         fallback: "Nie udało się teraz pobrać notatek wydania — wszystko znajdziesz w pełnym changelogu na GitHubie." }
 };
-let release = { tag: "v1.0.0", version: "1.0.0", body: "", date: null,
+let release = { tag: "v1.0.1", version: "1.0.1", body: "", date: null,
                 url: "https://github.com/AnonBOTpl/ANOVA/releases/latest", asset: null };
 
 function renderVersion(){
@@ -548,7 +576,7 @@ fetch("https://api.github.com/repos/AnonBOTpl/ANOVA/releases/latest",
     renderVersion();
     if (modal.classList.contains("open")) renderModal();
   })
-  .catch(() => { /* offline or rate-limited: static 1.0.0 fallback stays */ });
+  .catch(() => { /* offline or rate-limited: static 1.0.1 fallback stays */ });
 
 function setLang(lang){
   currentLang = lang;

@@ -153,7 +153,10 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
         .expect("magnet add");
     assert!(!outcome.is_duplicate);
 
-    let before_peer = downloader.snapshot().await.expect("snapshot");
+    let before_peer = downloader
+        .snapshot_for(Some(&outcome.task_id))
+        .await
+        .expect("snapshot");
     let task = task_snapshot(&before_peer, &outcome.task_id);
     assert_eq!(
         task.state,
@@ -238,7 +241,10 @@ async fn a_magnet_reaches_the_file_list_without_downloading_payload() {
 
     sleep(Duration::from_secs(3)).await;
 
-    let after = downloader.snapshot().await.expect("snapshot");
+    let after = downloader
+        .snapshot_for(Some(&outcome.task_id))
+        .await
+        .expect("snapshot");
     let task = task_snapshot(&after, &outcome.task_id);
     assert_eq!(task.downloaded_bytes, 0, "payload arrived before selection");
     assert_eq!(task.state, TorrentState::AwaitingSelection);

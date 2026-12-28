@@ -33,7 +33,7 @@ changed in each version.
 > for a new, unsigned installer. If you downloaded it from the official
 > Releases page above, choose **More info → Run anyway** to continue.
 
-> **Status: 1.0.0.** The first stable release.
+> **Status: 1.0.1.** The first stable release, now with its own installer.
 
 ## 📸 Screenshots
 
@@ -145,7 +145,7 @@ app.bat build
 ```
 
 `app.bat` modes include `build` (debug), `release` (optimised binary),
-`installer` (NSIS setup), `test`, `test-core`, `test-engine`, `test-shell`,
+`installer` (legacy NSIS setup, kept as a fallback), `test`, `test-core`, `test-engine`, `test-shell`,
 `test-web`, `fmt` and `clippy`. Run `app.bat help` for the full list. Each
 run writes a log under `app/logs/`.
 

@@ -34,7 +34,7 @@ użytkownika — bez praw administratora. Zmiany w kolejnych wersjach opisuje
 > oficjalnej strony Releases powyżej, wybierz **Więcej informacji →
 > Uruchom mimo to**.
 
-> **Status: 1.0.0.** Pierwsze stabilne wydanie.
+> **Status: 1.0.1.** Pierwsze stabilne wydanie, teraz z własnym instalatorem.
 
 ## 📸 Zrzuty ekranu
 

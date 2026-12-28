@@ -1664,6 +1664,7 @@ mod tests {
             ),
             save_path: "C:\\downloads".to_owned(),
             selected: Vec::new(),
+            select_all: false,
             priorities: Vec::new(),
             paused: false,
             advanced,
@@ -1727,6 +1728,7 @@ mod tests {
         let on = params_for(
             &request(AdvancedOptions {
                 super_seeding: true,
+                sequential: false,
                 disable_pex: true,
                 disable_dht: true,
             }),
@@ -1765,21 +1767,24 @@ mod tests {
     }
 
     #[test]
-    fn advanced_flags_only_touch_their_three_bits() {
+    fn advanced_flags_only_touch_their_four_bits() {
         assert_eq!(advanced_flags(AdvancedOptions::default()).bits(), 0);
         assert_eq!(
             advanced_mask().bits(),
             TorrentFlags::SUPER_SEEDING.bits()
+                | TorrentFlags::SEQUENTIAL_DOWNLOAD.bits()
                 | TorrentFlags::DISABLE_PEX.bits()
                 | TorrentFlags::DISABLE_DHT.bits()
         );
 
         let flags = advanced_flags(AdvancedOptions {
             super_seeding: true,
+            sequential: true,
             disable_pex: false,
             disable_dht: true,
         });
         assert!(has(flags, TorrentFlags::SUPER_SEEDING));
+        assert!(has(flags, TorrentFlags::SEQUENTIAL_DOWNLOAD));
         assert!(!has(flags, TorrentFlags::DISABLE_PEX));
         assert!(has(flags, TorrentFlags::DISABLE_DHT));
     }

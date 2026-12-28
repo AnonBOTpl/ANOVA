@@ -215,7 +215,10 @@ async fn selecting_a_file_downloads_exactly_the_seeded_bytes() {
         .expect("selection of the other file");
     let started = Instant::now();
     loop {
-        let snapshot = engine.snapshot().await.expect("snapshot");
+        let snapshot = engine
+            .snapshot_for(Some(&outcome.task_id))
+            .await
+            .expect("snapshot");
         let task = &snapshot.tasks[0];
         if task.wanted_bytes == 2_097_152
             && task.files.len() == 2
@@ -244,7 +247,10 @@ async fn selecting_a_file_downloads_exactly_the_seeded_bytes() {
         .expect("selection of the first file again");
     let started = Instant::now();
     loop {
-        let snapshot = engine.snapshot().await.expect("snapshot");
+        let snapshot = engine
+            .snapshot_for(Some(&outcome.task_id))
+            .await
+            .expect("snapshot");
         let task = &snapshot.tasks[0];
         if task.wanted_bytes == 4_194_304 && task.files[0].selected && !task.files[1].selected {
             break;

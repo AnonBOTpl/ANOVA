@@ -225,7 +225,10 @@ async fn preview_commit_downloads_and_writes_resume_only_for_the_task() {
 
     let started = Instant::now();
     loop {
-        let snapshot = engine.snapshot().await.expect("snapshot");
+        let snapshot = engine
+            .snapshot_for(Some(&task_id))
+            .await
+            .expect("snapshot");
         assert_eq!(
             snapshot.tasks.len(),
             1,

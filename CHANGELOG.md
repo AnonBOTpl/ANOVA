@@ -4,6 +4,30 @@ All notable changes to ANOVA are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and ANOVA follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.0.1] - 2026-12-28
+
+ANOVA 1.0.1 ships with a brand-new installer: Anon Installer, built
+for ANOVA instead of the generic NSIS setup.
+
+### Changed
+
+- New installer and uninstaller with the ANOVA look: one dark window,
+  automatic Polish/English, per-user install with no administrator
+  rights, and in-place updates that detect the previous installation
+  (including installs made by the old NSIS installer).
+- The uninstaller can optionally remove settings and data, and asks
+  for administrator confirmation only if Windows-protected leftover
+  folders need cleaning up.
+- Honest trade-off: the new installer is larger than the old one
+  (about 16 MB instead of 5.5 MB).
+
+### Fixed
+
+- The engine test suite compiles and passes again: several tests
+  still used the pre-0.12 snapshot shape and missed the newer
+  `select_all` and `sequential` fields. Application behaviour is
+  unchanged.
+
 ## [1.0.0] - 2026-12-27
 
 ANOVA 1.0.0: the first stable release. Peers and IP bans, tray and
